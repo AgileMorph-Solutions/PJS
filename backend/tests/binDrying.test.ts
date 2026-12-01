@@ -316,7 +316,10 @@ describe("the Bin's own ledgers", () => {
     // What a person picks stays theirs: another warehouse as the Location.
     const picked = await add("n-ledger", { [ACTIVITY]: "Weight", Location: OTHER });
     expect(picked.json().values).toMatchObject({ Location: OTHER, "Linked Lot/Bin": BIN });
-    expect((await bin(BIN)).entries["n-ledger"]).toHaveLength(2);
+    // The form starts "Performed by" as the signed-in person (1 Dec 2026), but whoever is named instead is kept, not overwritten.
+    const someoneElse = await add("n-ledger", { [ACTIVITY]: "Triage", "Performed by": "Someone else" });
+    expect(someoneElse.json()).toMatchObject({ values: { "Performed by": "Someone else" }, enteredBy: "wi" });
+    expect((await bin(BIN)).entries["n-ledger"]).toHaveLength(3);
   });
 
   it("changes one entry and leaves the others; a field can be emptied", async () => {

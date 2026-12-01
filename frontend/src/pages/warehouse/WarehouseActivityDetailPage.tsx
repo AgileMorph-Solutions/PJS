@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useTracking } from "../../state/TrackingContext";
 import { useSite } from "../../state/SiteContext";
+import { useMe } from "../../state/AuthContext";
 import { useBin } from "../../state/useBins";
 import { DryingPanel } from "../../components/receipt/DryingPanel";
 import { StageEntryLedger } from "../../components/StageEntryLedger";
@@ -37,6 +38,7 @@ export function WarehouseActivityDetailPage() {
   const { binCode = "" } = useParams();
   const site = useSite();
   const { masters, receipts, refreshMasters } = useTracking();
+  const me = useMe();
   const { bin, loading, error, refetch } = useBin(binCode, site.warehouseName);
   const central = siteTypeOf(masters.warehouses, masters.aliases, site.warehouseName) === "CENTRAL";
   const listHref = `/${site.slug}/warehouse-activities`;
@@ -155,7 +157,7 @@ export function WarehouseActivityDetailPage() {
               key={id}
               stage={stageById[id]!}
               entries={bin.entries[id]}
-              defaults={() => binLedgerDefaults(id, bin.binCode, site.warehouseName)}
+              defaults={() => binLedgerDefaults(id, bin.binCode, site.warehouseName, me.displayName)}
               notes={BIN_LEDGER_NOTES[id]}
               choices={otherActivityChoices(id, siteBins, masters.warehouses)}
               onChoicesOpen={refreshMasters}
