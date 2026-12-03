@@ -42,7 +42,8 @@ SHORT = {TR: "Truck Reception", WR: "Warehouse Receiving", DB: "Drying Batch", A
 
 
 def col(sheet, column, zero_blank=False, kind=None):
-    """One column of a sheet: `column` is 1-based; `kind` keeps only activity-ledger rows of that activity type."""
+    """One column of a sheet: `column` is 1-based; `kind` keeps only activity-ledger rows of that activity type.
+    A `kind` starting with "^" must start the type: "Staking" (stacking) is also inside "Destaking"."""
     return {"sheet": sheet, "column": column, "zero_blank": zero_blank, "kind": kind}
 
 
@@ -88,6 +89,8 @@ MEASURES = [
     # Warehouse activities
     ("rebaggedBags", "Re-bagging", "bags", [col(AL, 5, True, "RECOND")]),
     ("destackedBags", "Destacking", "bags", [col(AL, 5, True, "DESTA")]),
+    # Bags stacked within the same Bin (3 Dec 2026, user): the ledger's "Staking" rows.
+    ("stackedBags", "Stacking", "bags", [col(AL, 5, True, "^STAK")]),
 ]
 
 
@@ -139,7 +142,8 @@ def rows_of(sheet):
 def values(spec):
     out = []
     for r in rows_of(spec["sheet"]):
-        if spec["kind"] and spec["kind"] not in str(r[1] if len(r) > 1 else "").upper():
+        kind, activity = spec["kind"], str(r[1] if len(r) > 1 else "").strip().upper()
+        if kind and not (activity.startswith(kind[1:]) if kind.startswith("^") else kind in activity):
             continue
         v = num(r[spec["column"] - 1]) if spec["column"] - 1 < len(r) else None
         if v is None or (spec["zero_blank"] and v == 0) or v < 0:

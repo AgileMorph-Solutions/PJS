@@ -91,6 +91,14 @@ describe("one value on its own", () => {
     expect(level("n-unload", "Pallets used (30 bags/pallet)", "60")).toBe("warn");
   });
 
+  it("manpower is a whole number of people, never negative, usually 1–100 (3 Dec 2026, user)", () => {
+    const M = "Manpower contractor / team";
+    for (const ok of ["1", "10", "100"]) expect(level("n-unload", M, ok), ok).toBeUndefined();
+    for (const bad of ["team A", "-3", "2.5", "0", "101"]) expect(level("n-unload", M, bad), bad).toBe("warn");
+    expect(checkValue("n-unload", M, "-3")?.message).toBe("Manpower contractor / team is below 0 people. Please check.");
+    expect(checkValue("n-unload", M, "150")?.message).toBe("Manpower contractor / team is above the usual range (1–100 people). Please check.");
+  });
+
   it("fiche number digits only, fiche code and plate format: each warns when it doesn't fit", () => {
     expect(level("n-verify", "FICHE", "72515")).toBeUndefined();
     expect(level("n-verify", "FICHE", "72-515")).toBe("warn");
@@ -167,6 +175,7 @@ describe("a field's short column heading", () => {
     expect(fieldShortLabel("n-ledger", "Date/time")).toBe("Date/time");
     expect(fieldShortLabel("n-otheract", "Re-bagging (damaged/torn bags)")).toBe("Re-bagging (bags)");
     expect(fieldShortLabel("n-otheract", "Destacking")).toBe("Destacking (bags)");
+    expect(fieldShortLabel("n-otheract", "Stacking")).toBe("Stacking (bags)");
     expect(fieldShortLabel("n-otheract", "Triage (quality + quantity + moisture check)")).toBe("Triage (MT)");
     expect(fieldShortLabel("n-otheract", "Movement between locations")).toBe("Movement between locations");
     expect(fieldShortLabel("n-otheract", "Linked location")).toBe("Linked location");
@@ -188,6 +197,14 @@ describe("other warehouse activities (20 Nov 2026)", () => {
     expect(checkValue("n-otheract", "Destacking", "40")).toBeUndefined();
     expect(checkValue("n-otheract", "Triage (quality + quantity + moisture check)", "two")?.message).toBe(`Triage must be a number, not "two".`);
     expect(checkValue("n-otheract", "Triage (quality + quantity + moisture check)", "1.5")).toBeUndefined();
+  });
+
+  it("stacking is whole bags within the same Bin, with its usual range from the ledger's Staking rows (3 Dec 2026)", () => {
+    expect(checkValue("n-otheract", "Stacking", "500")).toBeUndefined();
+    expect(checkValue("n-otheract", "Stacking", "ten")?.message).toBe(`Stacking must be a number, not "ten".`);
+    expect(checkValue("n-otheract", "Stacking", "2.5")?.message).toBe("Stacking must be a whole number.");
+    expect(checkValue("n-otheract", "Stacking", "-4")?.message).toBe("Stacking is below 0 bags. Please check.");
+    expect(checkValue("n-otheract", "Stacking", String(U.stackedBags.max + 1))?.message).toMatch(/above the usual range/);
   });
 });
 

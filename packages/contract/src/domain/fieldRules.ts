@@ -12,6 +12,8 @@
  * - a cut-test sample is 1,000 g (KOR_FACTOR in receiptMath.ts is per 1,000 g): no part can weigh more.
  * - a pallet carries 30 bags, so the pallets of a truck are its usual bags ÷ 30.
  * - Closing stock and the activity ledger's quantity have no workbook column to derive a range from: only "not negative".
+ * - Manpower contractor / team is the number of people unloading. No workbook column holds it, so its usual range, 1–100,
+ *   was set by the user (3 Dec 2026), not derived.
  * The client is still to confirm the limits; to change one, change the rule in tools/derive-field-ranges.py and run it.
  *
  * Uploaded workbooks are judged the same way: a real data problem is reported, not refused.
@@ -127,6 +129,8 @@ export const FIELD_RULES: Record<string, Record<string, Rule>> = {
     "Tally Clerk bag count": bags(U.truckBags),
     "Pallets used (30 bags/pallet)": { number: { integer: true, min: 0, unit: "pallets", usual: scaled(U.truckBags, 1 / 30) } },
     "New Jute Bag Used": bags(U.newJuteBags),
+    // A headcount: whole, never negative; 1–100 people is usual (3 Dec 2026, user — no workbook column to derive it from).
+    "Manpower contractor / team": { number: { integer: true, min: 0, unit: "people", usual: { min: 1, max: 100 } } },
   },
   "n-grn": {
     "GRN Weight (kept separate from Gross/Net/Paid)": weight(U.grnKg),
@@ -149,6 +153,7 @@ export const FIELD_RULES: Record<string, Record<string, Rule>> = {
   "n-otheract": {
     "Re-bagging (damaged/torn bags)": bags(U.rebaggedBags),
     Destacking: bags(U.destackedBags),
+    Stacking: bags(U.stackedBags),
     // Triage is done on a drying-and-sorting lot (the Drying & Sorting reports): its tonnes are that lot's kilograms ÷ 1,000.
     "Triage (quality + quantity + moisture check)": { number: { positive: true, unit: "MT", usual: scaled(U.dryingKg, 1 / 1000) } },
   },
@@ -194,6 +199,8 @@ const FIELD_NAMES: Record<string, Record<string, string>> = {
   },
   "n-grn": { PRICE: "Price" },
   "n-drying": { "Moisture % — before drying": "Moisture before drying", "Moisture % — after drying": "Moisture after drying" },
+  // The form says "Stacking of bags in the same Bin" so people know what it is; a table heading or a warning needs less.
+  "n-otheract": { Stacking: "Stacking" },
 };
 
 /**

@@ -134,9 +134,11 @@ describe("every one of the 71 (stage, field) pairs round-trips", () => {
     it(`survives a write of ${JSON.stringify(sentinel)}`, async () => {
       for (const [stageId, spec] of Object.entries(STAGE_FIELD_MAP)) {
         const fields = Object.fromEntries(spec.fields.map((f) => [f.label, sentinel]));
-        const rec = await setStageFields(RECEIPT, stageId, fields, { bypassValidation: true });
+        await setStageFields(RECEIPT, stageId, fields, { bypassValidation: true });
+        // What is STORED, not what is served: the served record adds values worked out across trucks (the day's closing stock).
+        const stored = assembleStageData((await prisma.receipt.findUnique({ where: { id: RECEIPT }, include: RECEIPT_INCLUDE })) as Record<string, unknown>);
         for (const f of spec.fields) {
-          expect(rec.stageData[stageId]?.[f.label], `${stageId} / ${f.label}`).toBe(sentinel);
+          expect(stored[stageId]?.[f.label], `${stageId} / ${f.label}`).toBe(sentinel);
         }
       }
     });

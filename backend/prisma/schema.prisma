@@ -754,6 +754,7 @@ model OtherActivity {
   seq                      Int /// order within the receipt; the assembler projects the highest seq into stageData
   rebagging                String? /// Re-bagging (damaged/torn bags)
   destacking               String? /// Destacking
+  stacking                 String? /// Stacking
   triage                   String? /// Triage (quality + quantity + moisture check)
   movementBetweenLocations String? /// Movement between locations
   linkedStockLot           String? /// Linked stock/lot

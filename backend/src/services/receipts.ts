@@ -12,7 +12,7 @@ import { Prisma } from "@prisma/client";
 import { STAGE_FIELD_MAP } from "@anagroci/contract/generated/stageFieldMap";
 import { deriveStatus } from "@anagroci/contract/domain/receiptStatus";
 import type { ReceiptRecord } from "@anagroci/contract/types/receipt";
-import { DERIVED_RULES, computeDerivedFields, derivedRuleInForce, staleDerivedFields, stockFillOnGrn } from "@anagroci/contract/domain/receiptMath";
+import { DERIVED_RULES, computeDerivedFields, derivedRuleInForce, parseQty, staleDerivedFields, stockFillOnGrn } from "@anagroci/contract/domain/receiptMath";
 import { RECEIPT_STAGE_MIRRORS, STAGE_TO_RECEIPT_COLUMNS } from "@anagroci/contract/domain/receiptMirror";
 import { currentFormOfSiteId } from "@anagroci/contract/domain/ids";
 import { splitBinNumber } from "@anagroci/contract/domain/binNumber";
@@ -36,6 +36,8 @@ import { planFitProblem } from "./receiptPlanInfo.js";
 import { assertKnownOrigin } from "./masters.js";
 import { assertFicheNotOnAnotherTruck, withChoiceValues } from "./stageValueRules.js";
 import { resolveSite } from "../domain/site.js";
+import { dayClosingStockAt, withDayStockOne } from "./dayStock.js";
+import { DAY_CLOSING_STOCK_LABEL, isDayClosingStock, withDayClosingStock } from "@anagroci/contract/domain/dayClosingStock";
 
 type Tx = Prisma.TransactionClient;
 export interface WriteOpts {
@@ -49,6 +51,11 @@ export interface WriteOpts {
   };
 }
 
+/** The receipt as it is sent to the screen: the stored record plus what is worked out across trucks (the day's closing stock). */
+async function served(id: string) {
+  return withDayStockOne(toReceiptRecord((await loadReceiptRow(id))!));
+}
+
 export async function loadReceiptRow(id: string, tx: Tx | typeof prisma = prisma) {
   return tx.receipt.findUnique({ where: { id }, include: RECEIPT_INCLUDE });
 }
@@ -57,7 +64,7 @@ export async function getReceipt(id: string) {
   // An old REC-2026-NNNN id (a bookmark, an export, a printed form) resolves to the renumbered receipt,
   // and so does one issued under a since-replaced warehouse code (REC-BKE01-… → REC-BKE-…).
   const row = (await loadReceiptRow(id)) ?? (await loadByLegacyId(id)) ?? (await loadBySupersededCode(id));
-  return row ? toReceiptRecord(row) : null;
+  return row ? withDayStockOne(toReceiptRecord(row)) : null;
 }
 
 async function loadByLegacyId(legacyId: string) {
@@ -95,7 +102,8 @@ export async function listReceipts(site?: string[]) {
     include: RECEIPT_INCLUDE,
     orderBy: { createdAt: "asc" },
   });
-  return rows.map(toReceiptRecord);
+  // A warehouse's whole list holds every truck of each of its days, so the day's closing stock needs no second query.
+  return withDayClosingStock(rows.map(toReceiptRecord));
 }
 
 /**
@@ -159,8 +167,7 @@ export async function patchReceipt(id: string, patch: Record<string, unknown>, o
   if ("binNo" in patch) await setStageFields(id, "n-bin", { "Bin Number": String(patch.binNo ?? "") }, opts);
 
   if (Object.keys(data).length) await prisma.receipt.update({ where: { id }, data });
-  const row = await loadReceiptRow(id);
-  return toReceiptRecord(row!);
+  return served(id);
 }
 
 /**
@@ -209,6 +216,16 @@ export async function applyStageFields(
   fields: Record<string, string>,
   opts: WriteOpts = {}
 ) {
+  // The day's closing stock is worked out on read while blank (contract dayClosingStock). The very figure worked out — a
+  // sheet sending back what it was downloaded with, or a person retyping it — is kept blank, so it goes on following the
+  // day's trucks; any other figure is the warehouse's own and is stored.
+  // Imports and the seeder (bypassValidation) store what their source holds, verbatim.
+  if (!opts.bypassValidation && DAY_CLOSING_STOCK_LABEL in fields && isDayClosingStock(stageId, DAY_CLOSING_STOCK_LABEL)) {
+    const truck = await tx.receipt.findUnique({ where: { id }, select: { warehouse: true, arrivalDate: true } });
+    if (truck && parseQty(fields[DAY_CLOSING_STOCK_LABEL]) === parseQty(await dayClosingStockAt(truck.warehouse, truck.arrivalDate))) {
+      fields = { ...fields, [DAY_CLOSING_STOCK_LABEL]: "" };
+    }
+  }
   // The record as it was before this write: a calculated value whose input is now cleared is blanked only if the app had
   // worked it out from those inputs (refreshDerivedFields).
   let before: Record<string, Record<string, string>> | undefined;
@@ -581,8 +598,7 @@ export async function setStageFields(
 ) {
   await prisma.$transaction((tx) => applyStageFields(tx, id, stageId, fields, opts));
 
-  const row = await loadReceiptRow(id);
-  return toReceiptRecord(row!);
+  return served(id);
 }
 
 /**
@@ -738,8 +754,7 @@ export async function setBranch(
     });
   });
 
-  const row = await loadReceiptRow(id);
-  return toReceiptRecord(row!);
+  return served(id);
 }
 
 /**
@@ -770,7 +785,7 @@ export async function finaliseBin(id: string, actor: { id: string; displayName: 
       data: { receiptId: id, status: deriveStatus(toReceiptRecord(row) as ReceiptRecord), at: new Date().toISOString(), actorId: actor.id, note: `Bin ${stages["n-bin"]["Bin Number"]} finalised` },
     });
   });
-  return toReceiptRecord((await loadReceiptRow(id))!);
+  return served(id);
 }
 
 /**
@@ -792,5 +807,5 @@ export async function reopenRecord(id: string, actor: { id: string; displayName:
       data: { receiptId: id, status: deriveStatus(toReceiptRecord(row) as ReceiptRecord), at: new Date().toISOString(), actorId: actor.id, note: `Reopened by ${actor.displayName}: ${reason.trim()}` },
     });
   });
-  return toReceiptRecord((await loadReceiptRow(id))!);
+  return served(id);
 }

@@ -124,7 +124,8 @@ export const DERIVED_RULES: readonly DerivedRule[] = [
   { target: AMOUNT, inputs: [PRICE, PAID], compute: ([p, w]) => p! * w!, formula: "Price × paid weight" },
   korRule(KOR, "Sample"),
   korRule(FINAL_KOR, "Final"),
-  // Closing stock is typed for now (the team will decide later how it is worked out); the total follows from it.
+  // Closing stock is the day's closing stock (domain/dayClosingStock.ts: worked out across the day's trucks, changeable); the
+  // total follows from it, whichever it is.
   {
     target: STOCK_AFTER, inputs: [CLOSING_STOCK, ADDED_TO_STOCK], compute: ([c, a]) => c! + a!,
     formula: "Closing stock + added to stock from this truck", onlyInStartedStage: true,
