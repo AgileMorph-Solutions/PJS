@@ -13,6 +13,7 @@ import { canonical, parseCell, serializeCell } from "./cells.js";
 import { SHEETS, sheetByTitle, sheetsFor, type SheetSpec } from "./sheets.js";
 import { applyTable, planTable, type FileKeys } from "./tableSheet.js";
 import { sectionLabel } from "./write.js";
+import { forRow } from "./rowFailure.js";
 import type { Ctx, ParsedSheet, ParsedWorkbook, ReceiptOp, SheetResult, TableOp, WorkbookPlan } from "./types.js";
 
 export const errorCount = (plan: WorkbookPlan) => plan.sheets.reduce((n, s) => n + s.errors.length, 0);
@@ -89,13 +90,13 @@ export async function planWorkbook(ctx: Ctx, wb: ParsedWorkbook): Promise<Workbo
   // Masters that arrive in this file, so a row may reference a supplier that is added by the same upload.
   const fileKeys: FileKeys = new Map();
   for (const [spec, sheet] of given) {
-    if (!spec.master) continue;
+    if (!spec.master && !spec.sharesKeys) continue;
     const set = new Set<string>();
     for (const r of sheet.rows) {
       const v = r.cells[spec.key];
-      if (typeof v === "string" && v !== "") set.add(v);
+      if (typeof v === "string" && v !== "") set.add(spec.sharesKeys ? v.trim().toUpperCase() : v);
     }
-    fileKeys.set(`${spec.model}.${spec.key}`, set);
+    fileKeys.set(`${spec.model ?? spec.name}.${spec.key}`, set);
   }
 
   const sheets: SheetResult[] = [];
@@ -112,7 +113,9 @@ export async function planWorkbook(ctx: Ctx, wb: ParsedWorkbook): Promise<Workbo
       planned = { name: spec.title, rows: sheet.rows.length, created: 0, changed: 0, unchanged: 0, samples: [], ops: [],
         errors: [{ row: 1, column: spec.idLabel, message: `the "${spec.idLabel}" column is missing` }] };
     } else {
-      planned = spec.kind === "receipt" ? await planReceipts(ctx, sheet, fileKeys) : await planTable(ctx, spec, sheet, fileKeys, label);
+      planned = spec.kind === "receipt" ? await planReceipts(ctx, sheet, fileKeys)
+        : spec.plan ? await spec.plan(ctx, sheet, fileKeys)
+        : await planTable(ctx, spec, sheet, fileKeys, label);
       planned.name = spec.title;
       // Back to the words the person uses.
       planned.errors = planned.errors.map((e) => ({ ...e, column: e.column ? label(e.column) : undefined }));
@@ -133,7 +136,8 @@ export async function applyWorkbook(ctx: Ctx, plan: WorkbookPlan): Promise<Apply
   const todo = plan.sheets.map((sheet) => ({ sheet, spec: sheetByTitle(sheet.name)! })).sort((a, b) => rank(a.spec) - rank(b.spec));
   for (const { sheet, spec } of todo) {
     if (!sheet.ops.length) continue;
-    if (spec.kind === "receipt") for (const op of sheet.ops as ReceiptOp[]) await applyReceipt(ctx, op, spec.title);
+    if (spec.kind === "receipt") for (const op of sheet.ops as ReceiptOp[]) await forRow(spec.title, op.row, () => applyReceipt(ctx, op, spec.title));
+    else if (spec.apply) await spec.apply(ctx, sheet.ops as TableOp[], spec.title);
     else await applyTable(ctx, spec, sheet.ops as TableOp[]);
     results.push({ name: spec.title, created: sheet.created, updated: sheet.changed });
   }

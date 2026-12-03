@@ -23,6 +23,11 @@ import {
   applyBranch, applyStageFields, listReceipts, loadReceiptRow, SYSTEM_LOT_MESSAGE,
 } from "../../services/receipts.js";
 import { nextReceiptId, warehouseCodeFor } from "../../services/ids.js";
+import { createLineReception } from "../../services/transferReceptions.js";
+import { fieldApplies } from "@anagroci/contract/domain/transferReception";
+import { normalizeLotNo } from "@anagroci/contract/domain/transferLot";
+import { normalizeTransferId, yearOf } from "@anagroci/contract/domain/ids";
+import { lineLabel } from "./transferSheets.js";
 import { toReceiptRecord } from "../../serialize.js";
 import { assertLotBeforeBin, assertRejectionHasReason, ValidationError } from "../validation.js";
 import { canonical, parseCell } from "./cells.js";
@@ -56,6 +61,10 @@ export const RECEIPT_COLUMNS: string[] = [
 const STAGE_HEADER = new Map<string, { stageId: string; label: string }>(STAGES.flatMap((s) => s.fields.map((f) => [`${s.model}.${f.col}`, { stageId: s.stageId, label: f.label }] as [string, { stageId: string; label: string }])));
 const BRANCH_HEADER = new Map<string, string>(DECISION_STAGES.map((id) => [`ReceiptBranch.${id}`, id] as [string, string]));
 const REASON_HEADER = "StageRejection.reason";
+const TRANSFER_BKT = "transfer.bkt";
+const TRANSFER_LOT = "transfer.lot";
+/** The Central file's "From BKT" / "Transfer Lot No": read only on a new row, to receive that BKT line (transferLineFor). */
+export const RECEIPT_TRANSFER_COLUMNS = [TRANSFER_BKT, TRANSFER_LOT];
 
 type Flat = Record<string, unknown>;
 
@@ -67,6 +76,9 @@ function flatten(r: ReceiptRecord & { status: string }): Flat {
     for (const f of s.fields) row[`${s.model}.${f.col}`] = values?.[f.label];
   }
   for (const id of DECISION_STAGES) row[`ReceiptBranch.${id}`] = r.branches[id];
+  // The BKT and lot a truck from the Unit warehouse came with (the Central file's From BKT / Transfer Lot No).
+  row[TRANSFER_BKT] = r.transfer?.transferId ?? null;
+  row[TRANSFER_LOT] = r.transfer?.sentAs ?? null;
   // The label a person reads ("GRN completed"), not the internal id ("grn_completed") — it is a column the client asked for.
   row[DERIVED_STATUS] = STATUS_LABELS[r.status as ReceiptStatus] ?? r.status;
   return row;
@@ -109,6 +121,8 @@ export async function planReceipts(ctx: Ctx, sheet: ParsedSheet, _fileKeys: File
   const all = await listReceipts();
   const byId = new Map(all.map((r) => [r.id, { record: r, flat: flatten(r) }]));
   const seenIds = new Set<string>();
+  /** BKT lines a row of this file already receives: one lot is one reception. */
+  const claimedLines = new Set<number>();
   const toCheck: { op: ReceiptOp; ownId?: string; input: Pick<UploadCheckInput, "arrivalDate" | "supplierName" | "lbaCode" | "stageData"> }[] = [];
 
   for (const { rowNumber, cells } of sheet.rows) {
@@ -187,6 +201,29 @@ export async function planReceipts(ctx: Ctx, sheet: ParsedSheet, _fileKeys: File
       if (closed) err(`is locked (its GRN is complete) — the Warehouse Incharge or an Admin can reopen it in the app, then upload again`, closed.column);
     }
 
+    // A truck from the Unit warehouse (Central file): a new row naming its BKT and lot is that lot's reception, made as
+    // "From Unit warehouse" makes it; an existing truck's BKT and lot are what it arrived with and stay so.
+    let transfer: ReceiptOp["transfer"];
+    const textCell = (h: string) => {
+      if (!sheet.headers.includes(h)) return null;
+      const p = parseCell(cells[h], "String");
+      return p.ok ? str(p.value)?.trim() || null : null;
+    };
+    const bktCell = textCell(TRANSFER_BKT), lotCell = textCell(TRANSFER_LOT);
+    if (existing) {
+      for (const [h, v] of [[TRANSFER_BKT, bktCell], [TRANSFER_LOT, lotCell]] as const) {
+        if (sheet.headers.includes(h) && canonical(v) !== canonical(str(existing.flat[h]))) err(`is what the truck arrived with and can't be changed here`, h);
+      }
+    } else if (bktCell || lotCell) {
+      const found = await transferLineFor(ctx, bktCell, lotCell, top, stages, claimedLines);
+      if (typeof found === "string") err(found, bktCell ? TRANSFER_BKT : TRANSFER_LOT);
+      else {
+        transfer = { transferId: found.transferId, lineId: found.lineId };
+        top.warehouse = found.warehouse;
+        top.vehicleNo ??= found.truckNo ?? "";
+      }
+    }
+
     // Keep the stage twin of a changed receipt column in step — for a new receipt always, for an
     // existing one only where that stage already exists (so editing a truck number doesn't, by
     // itself, move a receipt that was never at the gate to "arrived").
@@ -230,7 +267,7 @@ export async function planReceipts(ctx: Ctx, sheet: ParsedSheet, _fileKeys: File
     else if (nothing) result.unchanged++;
     else if (!existing && !changes.length) result.unchanged++; // a fully blank row — nothing to add
     else {
-      ops.push({ kind: existing ? "update" : "create", row: rowNumber, id: id ?? undefined, top, stages, branches, reason: finalOf(REASON_HEADER) ?? undefined });
+      ops.push({ kind: existing ? "update" : "create", row: rowNumber, id: id ?? undefined, top, stages, branches, reason: finalOf(REASON_HEADER) ?? undefined, transfer });
       // The row as it will stand once applied, kept for the soft checks that run after every row is planned.
       toCheck.push({
         op: ops[ops.length - 1]!, ownId: existing?.record.id,
@@ -282,6 +319,13 @@ export async function applyReceipt(ctx: Ctx, op: ReceiptOp, sheetName: string): 
     if (typeof op.top.origin === "string" && op.top.origin) {
       await tx.origin.upsert({ where: { name: op.top.origin }, update: {}, create: { name: op.top.origin, source: `workbook: ${ctx.filename}` } });
     }
+    if (op.transfer) {
+      // That lot's reception, the same record "From Unit warehouse" makes; the row's own values follow below.
+      const t = await tx.transferRequest.findUniqueOrThrow({ where: { id: op.transfer.transferId } });
+      id = await createLineReception(tx, t, op.transfer.lineId, op.top.arrivalDate as string, { actor });
+      const own = Object.fromEntries(Object.entries(op.top).filter(([k]) => ["vehicleNo", "origin"].includes(k)));
+      if (Object.keys(own).length) await tx.receipt.update({ where: { id }, data: own });
+    } else {
     id = await nextReceiptId(tx, op.top.warehouse as string, op.top.arrivalDate as string);
     await tx.receipt.create({
       data: {
@@ -292,6 +336,7 @@ export async function applyReceipt(ctx: Ctx, op: ReceiptOp, sheetName: string): 
         timeline: { create: [{ status: "planned", at: new Date().toISOString(), actorId: ctx.userId }] },
       },
     });
+    }
   } else if (Object.keys(op.top).length) {
     // An origin is just a town name and the app has no screen for adding one, so a new name in the
     // file is added (as the earlier importers did), not refused.
@@ -322,4 +367,39 @@ export async function applyReceipt(ctx: Ctx, op: ReceiptOp, sheetName: string): 
       })),
     });
   }
+}
+
+/**
+ * The BKT line a new Truck Reception row receives (From BKT / Transfer Lot No), or why it can't: the BKT must have left for
+ * this warehouse, the lot be on it, and not be received already (here or by another row of the same file). A truck from the
+ * Unit warehouse has no supplier and no price, so a row giving one is refused, as the Reception page leaves them out.
+ */
+async function transferLineFor(
+  ctx: Ctx, bktCell: string | null, lotCell: string | null,
+  top: Record<string, unknown>, stages: Record<string, Record<string, string>>, claimed: Set<number>,
+): Promise<string | { transferId: string; lineId: number; warehouse: string; truckNo: string | null }> {
+  if (!bktCell) return "Enter the BKT this lot came on (From BKT)";
+  const year = yearOf(String(top.arrivalDate ?? "")) ?? Number(ctx.today.slice(0, 4));
+  const id = normalizeTransferId(bktCell, year) ?? bktCell.toUpperCase();
+  const t = await ctx.db.transferRequest.findUnique({
+    where: { id },
+    include: { lines: { orderBy: { id: "asc" }, include: { transferLot: { select: { lotNo: true } }, receipt: { select: { lot: { select: { lotNumber: true } } } }, reception: { select: { id: true } } } } },
+  });
+  if (!t) return `BKT "${bktCell}" doesn't exist`;
+  const at = t.toStore ?? t.toWarehouse;
+  if (!ctx.site.includes(at) && !ctx.site.includes(t.toWarehouse)) return `${t.id} goes to ${at}, not to this warehouse`;
+  if (t.status === "requested") return `${t.id} hasn't been dispatched yet — there is no truck to receive`;
+  const lot = lotCell ? normalizeLotNo(lotCell) : null;
+  const line = lot ? t.lines.find((l) => normalizeLotNo(lineLabel(l)) === lot) : t.lines.length === 1 ? t.lines[0] : undefined;
+  if (!line) return lot ? `Lot ${lot} isn't on ${t.id} (on it: ${t.lines.map(lineLabel).join(", ")})` : `${t.id} carries ${t.lines.length} lots — say which one in Transfer Lot No`;
+  if (line.reception) return `${lineLabel(line)} of ${t.id} is already received as ${line.reception.id} — use that Receipt ID to change it`;
+  if (claimed.has(line.id)) return `${lineLabel(line)} of ${t.id} is on another row of this sheet already — one lot is one reception`;
+  if (String(top.supplierName ?? "").trim() || String(top.lbaCode ?? "").trim()) return "A truck from the Unit warehouse has no supplier — leave Supplier Name and Supplier Code blank";
+  if (top.warehouse && top.warehouse !== at) return `${t.id} goes to ${at}: leave the warehouse blank or put ${at}`;
+  for (const [stageId, fields] of Object.entries(stages)) {
+    const not = Object.keys(fields).filter((label) => fields[label] !== "" && !fieldApplies({ transfer: true }, stageId, label));
+    if (not.length) return `${not.join(", ")}: not recorded for a truck from the Unit warehouse (no supplier, no price)`;
+  }
+  claimed.add(line.id);
+  return { transferId: t.id, lineId: line.id, warehouse: at, truckNo: t.truckNo };
 }

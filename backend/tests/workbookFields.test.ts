@@ -7,7 +7,7 @@ import { describe, it, expect } from "vitest";
 import { SHEET_FIELDS, normalizeHeader } from "../src/domain/workbook/fields.js";
 import { SHEETS, sheetsFor, sheetByTitle } from "../src/domain/workbook/sheets.js";
 import { columnInfo } from "../src/domain/workbook/schemaInfo.js";
-import { RECEIPT_COLUMNS, RECEIPT_DERIVED_COLUMNS } from "../src/domain/workbook/receiptSheet.js";
+import { RECEIPT_COLUMNS, RECEIPT_DERIVED_COLUMNS, RECEIPT_TRANSFER_COLUMNS } from "../src/domain/workbook/receiptSheet.js";
 
 const SECTIONS = ["UNIT", "CENTRAL"] as const;
 const internal = ["source", "sheetRow", "createdAt", "updatedAt", "seq", "activityCategory", "destinationProvenance",
@@ -22,7 +22,11 @@ describe("every sheet and column", () => {
         expect(new Set(fields.map((f) => f.key)).size).toBe(fields.length);
         if (spec.kind === "receipt") {
           // Either a real column the file reads and writes, or one the app works out and the file only shows.
-          for (const f of fields) expect([...RECEIPT_COLUMNS, ...RECEIPT_DERIVED_COLUMNS], f.key).toContain(f.key);
+          for (const f of fields) expect([...RECEIPT_COLUMNS, ...RECEIPT_DERIVED_COLUMNS, ...RECEIPT_TRANSFER_COLUMNS], f.key).toContain(f.key);
+        } else if (spec.kind === "custom") {
+          // Written through the app's own services (transferSheets.ts), so its keys are the sheet's own; what it only shows is among them.
+          const keys = fields.map((f) => f.key);
+          for (const k of spec.readOnly) expect(keys, k).toContain(k);
         } else if (spec.exportOnly) {
           // Built from other records (a plan's progress, a BKT's variance), so its keys are the sheet's own, not a table's.
           expect(spec.readOnly).toEqual([]);
@@ -46,7 +50,7 @@ describe("every sheet and column", () => {
       });
 
       it(`${type} · ${spec.title}: nothing a new row needs is hidden`, () => {
-        if (spec.kind === "receipt" || spec.exportOnly) return;
+        if (spec.kind === "receipt" || spec.kind === "custom" || spec.exportOnly) return;
         const shown = new Set(spec.fields(type).map((f) => f.key));
         const filled = new Set(spec.defaultToSection(type));
         for (const [col, c] of columnInfo(spec.model!)) {
@@ -67,7 +71,7 @@ describe("titles", () => {
       expect(t).not.toMatch(/[\\/?*[\]:]/);
       expect(t).not.toMatch(/[a-z][A-Z]/); // WarehouseDischarge would fail this
     }
-    expect(titles).toEqual(["Truck Reception", "Delivery Plan", "BKT Transfers", "Warehouse Receiving", "Drying", "Drying & Sorting", "Dispatch",
+    expect(titles).toEqual(["Truck Reception", "Delivery Plan", "BKT Transfers", "Transfer Lots", "BKT Loading", "Warehouse Receiving", "Drying", "Drying & Sorting", "Dispatch",
       "Stock Transfers", "Jute Bags", "Activity Ledger", "Issued to Production", "Suppliers"]);
   });
 

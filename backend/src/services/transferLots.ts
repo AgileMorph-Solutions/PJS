@@ -149,19 +149,24 @@ async function assertLotNoFree(tx: Tx, warehouse: string, lotNo: string, transfe
 }
 
 /** Make a lot out of the warehouse's Bins. The weight comes after, once the bags are weighed (weighTransferLot). */
-export async function createTransferLot(input: TransferLotInput, opts: WriteOpts = {}): Promise<TransferLot> {
+export async function createTransferLotIn(tx: Tx, input: TransferLotInput, opts: WriteOpts = {}): Promise<number> {
   const lotDate = str(input.lotDate).trim();
   if (yearOf(lotDate) === undefined) throw new ValidationError("Date: Enter the date (YYYY-MM-DD).");
+  const site = await unitSite(tx, input.warehouse);
+  const names = await resolveSite(site);
+  const lotNo = normalizeLotNo(input.lotNo) || (await lotNumberAllocator(tx, site, lotDate)).next();
+  const bins = await checkedBins(names, lotNo, lotDate, input.bins);
+  await assertLotNoFree(tx, site, lotNo);
+  const created = await tx.transferLot.create({
+    data: { lotNo, warehouse: site, lotDate, remarks: str(input.remarks).trim() || null, createdBy: opts.actor?.id ?? null, bins: { create: bins } },
+  });
+  return created.id;
+}
+
+export async function createTransferLot(input: TransferLotInput, opts: WriteOpts = {}): Promise<TransferLot> {
   const row = await prisma.$transaction(async (tx) => {
-    const site = await unitSite(tx, input.warehouse);
-    const names = await resolveSite(site);
-    const lotNo = normalizeLotNo(input.lotNo) || (await lotNumberAllocator(tx, site, lotDate)).next();
-    const bins = await checkedBins(names, lotNo, lotDate, input.bins);
-    await assertLotNoFree(tx, site, lotNo);
-    const created = await tx.transferLot.create({
-      data: { lotNo, warehouse: site, lotDate, remarks: str(input.remarks).trim() || null, createdBy: opts.actor?.id ?? null, bins: { create: bins } },
-    });
-    return tx.transferLot.findUniqueOrThrow({ where: { id: created.id }, include: INCLUDE });
+    const done = await createTransferLotIn(tx, input, opts);
+    return tx.transferLot.findUniqueOrThrow({ where: { id: done }, include: INCLUDE });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   return toWire(row);
 }
@@ -191,34 +196,38 @@ async function editableLot(tx: Tx, id: number, opts: WriteOpts = {}, adminMay = 
 }
 
 /** Change the Lot number, date, remarks or Bins of a lot not on a truck yet. Changing the Bins keeps its weighing only if the bags are unchanged. */
+export async function updateTransferLotIn(tx: Tx, id: number, input: TransferLotInput, opts: WriteOpts = {}): Promise<void> {
+  const lot = await editableLot(tx, id, opts);
+  const names = await resolveSite(lot.warehouse);
+  const lotNo = input.lotNo === undefined ? lot.lotNo : normalizeLotNo(input.lotNo);
+  const lotDate = input.lotDate === undefined ? lot.lotDate : str(input.lotDate).trim();
+  if (yearOf(lotDate) === undefined) throw new ValidationError("Date: Enter the date (YYYY-MM-DD).");
+  const bins = await checkedBins(names, lotNo, lotDate, input.bins ?? lot.bins);
+  if (lotNo !== lot.lotNo) await assertLotNoFree(tx, lot.warehouse, lotNo, id);
+  const was = lot.bins.reduce((a, b) => a + b.bags, 0);
+  const sameBags = bins.reduce((a, b) => a + b.bags, 0) === was;
+  // On a truck, its weighing is of exactly these bags and the truck's net was shared from it: the Bins may be corrected,
+  // the total stays (an Admin takes bags off the truck first to change it).
+  if (lot.loaded && !sameBags) {
+    throw new ValidationError(lot.lines.length
+      ? `Lot ${lot.lotNo} is on a truck and was weighed as ${was} bags: keep the total at ${was} when correcting its Bins, or take bags off the truck first.`
+      : `Some bags of Lot ${lot.lotNo} were put back in a Bin, and it was weighed as ${was} bags: keep the total at ${was} when correcting its Bins, or undo the put-back first.`);
+  }
+  await tx.transferLotBin.deleteMany({ where: { lotId: id } });
+  await tx.transferLot.update({
+    where: { id },
+    data: {
+      lotNo, lotDate, remarks: input.remarks === undefined ? lot.remarks : str(input.remarks).trim() || null,
+      bins: { create: bins },
+      // The weight was of the bags that were taken: different bags need weighing again.
+      ...(sameBags ? {} : { grossWeightKg: null, weighedAt: null, weighedBy: null }),
+    },
+  });
+}
+
 export async function updateTransferLot(id: number, input: TransferLotInput, opts: WriteOpts = {}): Promise<TransferLot> {
   const row = await prisma.$transaction(async (tx) => {
-    const lot = await editableLot(tx, id, opts);
-    const names = await resolveSite(lot.warehouse);
-    const lotNo = input.lotNo === undefined ? lot.lotNo : normalizeLotNo(input.lotNo);
-    const lotDate = input.lotDate === undefined ? lot.lotDate : str(input.lotDate).trim();
-    if (yearOf(lotDate) === undefined) throw new ValidationError("Date: Enter the date (YYYY-MM-DD).");
-    const bins = await checkedBins(names, lotNo, lotDate, input.bins ?? lot.bins);
-    if (lotNo !== lot.lotNo) await assertLotNoFree(tx, lot.warehouse, lotNo, id);
-    const was = lot.bins.reduce((a, b) => a + b.bags, 0);
-    const sameBags = bins.reduce((a, b) => a + b.bags, 0) === was;
-    // On a truck, its weighing is of exactly these bags and the truck's net was shared from it: the Bins may be corrected,
-    // the total stays (an Admin takes bags off the truck first to change it).
-    if (lot.loaded && !sameBags) {
-      throw new ValidationError(lot.lines.length
-        ? `Lot ${lot.lotNo} is on a truck and was weighed as ${was} bags: keep the total at ${was} when correcting its Bins, or take bags off the truck first.`
-        : `Some bags of Lot ${lot.lotNo} were put back in a Bin, and it was weighed as ${was} bags: keep the total at ${was} when correcting its Bins, or undo the put-back first.`);
-    }
-    await tx.transferLotBin.deleteMany({ where: { lotId: id } });
-    await tx.transferLot.update({
-      where: { id },
-      data: {
-        lotNo, lotDate, remarks: input.remarks === undefined ? lot.remarks : str(input.remarks).trim() || null,
-        bins: { create: bins },
-        // The weight was of the bags that were taken: different bags need weighing again.
-        ...(sameBags ? {} : { grossWeightKg: null, weighedAt: null, weighedBy: null }),
-      },
-    });
+    await updateTransferLotIn(tx, id, input, opts);
     return tx.transferLot.findUniqueOrThrow({ where: { id }, include: INCLUDE });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   return toWire(row);
@@ -228,34 +237,38 @@ export async function updateTransferLot(id: number, input: TransferLotInput, opt
  * Record what the scale read for the lot's bags, and its moisture, KOR and nut count. The quality may be left blank for the QFS
  * Officer (setTransferLotQuality); a blank one keeps what was already recorded. Ready to load once both are there.
  */
+export async function weighTransferLotIn(tx: Tx, id: number, input: TransferLotWeighingInput, opts: WriteOpts = {}): Promise<void> {
+  const lot = await editableLot(tx, id, opts);
+  const draft = { grossWeightKg: str(input.grossWeightKg), moisture: str(input.moisture), kor: str(input.kor), nutCount: str(input.nutCount) };
+  refuseHard(lotWeighingProblems(draft, lot.bins.reduce((a, b) => a + b.bags, 0)), (k) => LABELS[k] ?? k);
+  const dec = (v: string) => new Prisma.Decimal(readNumber(v)!);
+  const quality = draft.moisture.trim() !== "";
+  await tx.transferLot.update({
+    where: { id },
+    data: {
+      grossWeightKg: dec(draft.grossWeightKg),
+      ...(quality ? { moisture: dec(draft.moisture), kor: dec(draft.kor), nutCount: readNumber(draft.nutCount) } : {}),
+      weighedAt: new Date(), weighedBy: opts.actor?.id ?? null,
+    },
+  });
+  // On a truck (an Admin's correction): its lines' net follows the weighing by itself (worked out, never stored), and a
+  // line that left with the lot's quality — still holding the old value — takes the new one. One re-measured at dispatch keeps its own.
+  if (lot.loaded && quality) {
+    const same = (a: Prisma.Decimal | number | null, b: Prisma.Decimal | number | null) => a !== null && b !== null && Number(a) === Number(b);
+    for (const l of lot.lines) {
+      const follow = {
+        ...(same(l.moisture, lot.moisture) ? { moisture: dec(draft.moisture) } : {}),
+        ...(same(l.kor, lot.kor) ? { kor: dec(draft.kor) } : {}),
+        ...(same(l.nutCount, lot.nutCount) ? { nutCount: readNumber(draft.nutCount) } : {}),
+      };
+      if (Object.keys(follow).length) await tx.transferRequestLine.update({ where: { id: l.id }, data: follow });
+    }
+  }
+}
+
 export async function weighTransferLot(id: number, input: TransferLotWeighingInput, opts: WriteOpts = {}): Promise<TransferLot> {
   const row = await prisma.$transaction(async (tx) => {
-    const lot = await editableLot(tx, id, opts);
-    const draft = { grossWeightKg: str(input.grossWeightKg), moisture: str(input.moisture), kor: str(input.kor), nutCount: str(input.nutCount) };
-    refuseHard(lotWeighingProblems(draft, lot.bins.reduce((a, b) => a + b.bags, 0)), (k) => LABELS[k] ?? k);
-    const dec = (v: string) => new Prisma.Decimal(readNumber(v)!);
-    const quality = draft.moisture.trim() !== "";
-    await tx.transferLot.update({
-      where: { id },
-      data: {
-        grossWeightKg: dec(draft.grossWeightKg),
-        ...(quality ? { moisture: dec(draft.moisture), kor: dec(draft.kor), nutCount: readNumber(draft.nutCount) } : {}),
-        weighedAt: new Date(), weighedBy: opts.actor?.id ?? null,
-      },
-    });
-    // On a truck (an Admin's correction): its lines' net follows the weighing by itself (worked out, never stored), and a
-    // line that left with the lot's quality — still holding the old value — takes the new one. One re-measured at dispatch keeps its own.
-    if (lot.loaded && quality) {
-      const same = (a: Prisma.Decimal | number | null, b: Prisma.Decimal | number | null) => a !== null && b !== null && Number(a) === Number(b);
-      for (const l of lot.lines) {
-        const follow = {
-          ...(same(l.moisture, lot.moisture) ? { moisture: dec(draft.moisture) } : {}),
-          ...(same(l.kor, lot.kor) ? { kor: dec(draft.kor) } : {}),
-          ...(same(l.nutCount, lot.nutCount) ? { nutCount: readNumber(draft.nutCount) } : {}),
-        };
-        if (Object.keys(follow).length) await tx.transferRequestLine.update({ where: { id: l.id }, data: follow });
-      }
-    }
+    await weighTransferLotIn(tx, id, input, opts);
     return tx.transferLot.findUniqueOrThrow({ where: { id }, include: INCLUDE });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   return toWire(row);

@@ -98,6 +98,10 @@ const RECEIPT: Pair[] = [
   ["Receipt.supplierName", "Supplier Name"],
   ["Receipt.lbaCode", "Supplier Code"],
   ["Receipt.vehicleNo", "Truck No"],
+  // A truck from the Unit warehouse (Central file only): the BKT it came on and the lot it carried. Filled on a new row, it
+  // makes that lot's reception, as "From Unit warehouse" does on the Reception page (receiptSheet.ts).
+  ["transfer.bkt", "From BKT"],
+  ["transfer.lot", "Transfer Lot No"],
   ["StageVerifyDocs.ficheCode", "Fiche Code"],
   ["StageVerifyDocs.fiche", "Fiche No"],
   ["Receipt.origin", "Origin"],
@@ -268,15 +272,36 @@ const BKT: Pair[] = [
 
 const same = (pairs: Pair[]) => () => defs(pairs);
 
+/**
+ * Sending RCN from the Unit warehouse to the Central one by Excel (3 Dec 2026, user): the same steps as the Dispatch page,
+ * one sheet each (transferSheets.ts). Transfer Lots: one row per Bin a lot is made from. BKT Loading: one row per lot on a
+ * truck. The last columns of each are worked out by the app and never read back.
+ */
+export const TRANSFER_LOT_SHEET: Pair[] = [
+  ["lotNo", "Lot No"], ["lotDate", "Date"], ["binCode", "Bin No"], ["bags", "Bags from Bin"],
+  ["grossWeightKg", "Lot Gross Weight (kg)"], ["moisture", "Moisture (%)"], ["kor", "KOR"], ["nutCount", "Nut Count"], ["remarks", "Remarks"],
+  ["netKg", "Lot Net Weight (kg)"], ["onTrucks", "On BKT"], ["status", "Lot Status"],
+];
+export const BKT_LOADING_SHEET: Pair[] = [
+  ["bkt", "BKT"], ["transferDate", "Date"], ["toWarehouse", "To Warehouse"], ["lotNo", "Lot No"], ["bags", "Bags on Truck"],
+  ["netWeightKg", "Net Weight (kg)"], ["truckNo", "Truck No"], ["transporter", "Transporter"], ["driver", "Driver"],
+  ["driverPhone", "Driver Phone"], ["dispatchedGrossKg", "Loaded Truck Weight (kg)"], ["whReceiptNo", "Warehouse Receipt No"],
+  ["remarks", "Remarks"], ["state", "Transfer Status"],
+];
+
 /** Keyed by the internal sheet id (the table name, or "Receipt"). Order = the order sheets appear in the file. */
 export const SHEET_FIELDS: Record<string, SheetFields> = {
   // "GRN Weight (kg)" is what this column was called before the client's wording ("GRN Quantity") replaced it.
   Receipt: {
     title: "Truck Reception", idLabel: "Receipt ID",
-    fields: () => withAka(withAka(withAka(defs(RECEIPT), "StageGrn.grnWeight", ["GRN Weight (kg)"]), "StageGrn.price", ["Price (XOF/kg)"]), "StageGrn.amount", ["Amount (XOF)"]),
+    // A Unit warehouse sends, it never receives from a BKT: the two transfer columns are in the Central file only.
+    fields: (type) => withAka(withAka(withAka(defs(RECEIPT), "StageGrn.grnWeight", ["GRN Weight (kg)"]), "StageGrn.price", ["Price (XOF/kg)"]), "StageGrn.amount", ["Amount (XOF)"])
+      .filter((f) => type === "CENTRAL" || !f.key.startsWith("transfer.")),
   },
   DeliveryPlan: { title: "Delivery Plan", idLabel: "Delivery Plan ID", fields: same(DELIVERY_PLAN) },
   TransferRequest: { title: "BKT Transfers", idLabel: "BKT", fields: same(BKT) },
+  TransferLots: { title: "Transfer Lots", idLabel: "Lot No", fields: same(TRANSFER_LOT_SHEET) },
+  BktLoading: { title: "BKT Loading", idLabel: "BKT", fields: same(BKT_LOADING_SHEET) },
   WarehouseDischarge: {
     title: "Warehouse Receiving", idLabel: "Row ID",
     fields: (type) => defs(type === "UNIT"

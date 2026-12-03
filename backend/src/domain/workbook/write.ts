@@ -89,7 +89,7 @@ export async function buildWorkbookFile(args: {
       withoutDate += f.withoutDate;
     }
 
-    addTableSheet(wb, spec.title, fields, rows, spec.kind === "receipt" || spec.key === "id" ? BLANK_ID_NOTE : undefined);
+    addTableSheet(wb, spec.title, fields, rows, spec.firstColumnNote ?? (spec.kind === "receipt" || spec.key === "id" ? BLANK_ID_NOTE : undefined));
     written.push({ name: spec.title, rows: rows.length });
   }
 
