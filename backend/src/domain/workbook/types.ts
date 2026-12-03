@@ -61,6 +61,8 @@ export interface ReceiptOp {
   branches: Record<string, string>;
   /** The rejection reason a QFS "fail" decision needs. */
   reason?: string;
+  /** A truck from the Unit warehouse: the BKT line this new row is the reception of (Central file, From BKT). */
+  transfer?: { transferId: string; lineId: number };
   /** Soft problems with this row, saved against the truck once it exists. */
   warnings?: RowWarning[];
 }

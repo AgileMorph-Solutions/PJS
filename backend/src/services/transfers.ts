@@ -408,29 +408,34 @@ export async function timeline(tx: Tx, receiptId: string, note: string, opts: Wr
   });
 }
 
-export async function createTransfer(input: TransferInput, opts: WriteOpts = {}) {
+export async function createTransferIn(tx: Tx, input: TransferInput, opts: WriteOpts = {}): Promise<string> {
   const date = input.transferDate?.trim();
   if (!date || yearOf(date) === undefined) throw new ValidationError("A transfer needs a date (YYYY-MM-DD).");
   if (!input.fromWarehouse?.trim() || !input.toWarehouse?.trim()) throw new ValidationError("A transfer needs a sending and a receiving warehouse.");
   if (!Array.isArray(input.lines) || !input.lines.length) throw new ValidationError("A transfer needs at least one lot on the truck.");
 
-  const row = await prisma.$transaction(async (tx) => {
-    const from = await siteOf(tx, input.fromWarehouse!.trim());
-    const to = await siteOf(tx, input.toWarehouse!.trim());
-    if (!from) throw new ValidationError(`Warehouse "${input.fromWarehouse}" isn't in the warehouse master.`);
-    if (!to) throw new ValidationError(`Warehouse "${input.toWarehouse}" isn't in the warehouse master.`);
-    if (from === to) throw new ValidationError("A transfer must go to a different warehouse.");
-    await assertTransferDirection(tx, from, to);
-    // Naming a store sends the BKT to its site, and the store is kept alongside.
-    const named = await tx.warehouse.findUnique({ where: { name: input.toWarehouse!.trim() }, select: { name: true, site: true } });
-    const toStore = named?.site ? named.name : null;
+  const from = await siteOf(tx, input.fromWarehouse!.trim());
+  const to = await siteOf(tx, input.toWarehouse!.trim());
+  if (!from) throw new ValidationError(`Warehouse "${input.fromWarehouse}" isn't in the warehouse master.`);
+  if (!to) throw new ValidationError(`Warehouse "${input.toWarehouse}" isn't in the warehouse master.`);
+  if (from === to) throw new ValidationError("A transfer must go to a different warehouse.");
+  await assertTransferDirection(tx, from, to);
+  // Naming a store sends the BKT to its site, and the store is kept alongside.
+  const named = await tx.warehouse.findUnique({ where: { name: input.toWarehouse!.trim() }, select: { name: true, site: true } });
+  const toStore = named?.site ? named.name : null;
 
-    const id = await nextTransferId(tx, date);
-    await tx.transferRequest.create({
-      data: { id, transferDate: date, fromWarehouse: from, toWarehouse: to, toStore, remarks: input.remarks?.trim() || null },
-    });
-    await addLines(tx, id, from, input.lines!, opts);
-    return tx.transferRequest.findUniqueOrThrow({ where: { id }, include: INCLUDE });
+  const id = await nextTransferId(tx, date);
+  await tx.transferRequest.create({
+    data: { id, transferDate: date, fromWarehouse: from, toWarehouse: to, toStore, remarks: input.remarks?.trim() || null },
+  });
+  await addLines(tx, id, from, input.lines!, opts);
+  return id;
+}
+
+export async function createTransfer(input: TransferInput, opts: WriteOpts = {}) {
+  const row = await prisma.$transaction(async (tx) => {
+    const done = await createTransferIn(tx, input, opts);
+    return tx.transferRequest.findUniqueOrThrow({ where: { id: done }, include: INCLUDE });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   return toWire(row);
 }
@@ -439,20 +444,24 @@ export async function createTransfer(input: TransferInput, opts: WriteOpts = {})
  * More lots can be added while the truck hasn't left. After that only an Admin or the sending Warehouse Incharge adds one
  * (25–26 Nov 2026: they correct records, contract canCorrectRecords; the route holds the Incharge to the sending side), and only a lot made to send, while nothing on the truck has arrived: a lot then leaves with its own weighing.
  */
-export async function addTransferLines(id: string, lines: TransferLineInput[], opts: WriteOpts = {}) {
+export async function addTransferLinesIn(tx: Tx, id: string, lines: TransferLineInput[], opts: WriteOpts = {}): Promise<void> {
   if (!lines.length) throw new ValidationError("Add at least one lot.");
-  const row = await prisma.$transaction(async (tx) => {
-    const t = await tx.transferRequest.findUnique({ where: { id }, include: { lines: { select: { reception: { select: { id: true } } } } } });
-    if (!t) throw Object.assign(new Error("Transfer not found"), { code: "P2025" });
-    if (t.status !== "requested") {
-      const arrived = t.status === "received" || t.lines.some((l) => l.reception);
-      if (!canCorrectRecords(opts.actor?.role) || arrived) throw new ValidationError(`Transfer ${id} is already ${arrived ? "received" : t.status} — nothing can be added now.`);
-      if (lines.some((l) => l.transferLotId === undefined || l.transferLotId === null || String(l.transferLotId).trim() === "")) {
-        throw new ValidationError(`Transfer ${id} has left: only a lot made to send (weighed, with its quality) can be added to it now.`);
-      }
+  const t = await tx.transferRequest.findUnique({ where: { id }, include: { lines: { select: { reception: { select: { id: true } } } } } });
+  if (!t) throw Object.assign(new Error("Transfer not found"), { code: "P2025" });
+  if (t.status !== "requested") {
+    const arrived = t.status === "received" || t.lines.some((l) => l.reception);
+    if (!canCorrectRecords(opts.actor?.role) || arrived) throw new ValidationError(`Transfer ${id} is already ${arrived ? "received" : t.status} — nothing can be added now.`);
+    if (lines.some((l) => l.transferLotId === undefined || l.transferLotId === null || String(l.transferLotId).trim() === "")) {
+      throw new ValidationError(`Transfer ${id} has left: only a lot made to send (weighed, with its quality) can be added to it now.`);
     }
-    await assertTransferDirection(tx, t.fromWarehouse, t.toWarehouse);
-    await addLines(tx, id, t.fromWarehouse, lines, opts);
+  }
+  await assertTransferDirection(tx, t.fromWarehouse, t.toWarehouse);
+  await addLines(tx, id, t.fromWarehouse, lines, opts);
+}
+
+export async function addTransferLines(id: string, lines: TransferLineInput[], opts: WriteOpts = {}) {
+  const row = await prisma.$transaction(async (tx) => {
+    await addTransferLinesIn(tx, id, lines, opts);
     return tx.transferRequest.findUniqueOrThrow({ where: { id }, include: INCLUDE });
   });
   return toWire(row);
@@ -511,7 +520,7 @@ export async function assertTruckAndDriverFree(
  * can't already be out on another BKT that hasn't arrived yet. Every dispatch field is required (team
  * decision, Nov 2026): the truck, who drives it, the loaded weight, and each Lot's moisture, KOR and nut count.
  */
-export async function dispatchTransfer(id: string, input: DispatchInput, opts: WriteOpts = {}) {
+export async function dispatchTransferIn(tx: Tx, id: string, input: DispatchInput, opts: WriteOpts = {}): Promise<void> {
   // Each written one way (contract normalizeTruckNo / normalizeName / normalizePhone), so one truck or driver is one value.
   const truckNo = normalizeTruckNo(input.truckNo);
   if (!truckNo) throw new ValidationError("A transfer needs its truck number to be dispatched — one BKT is one truck.");
@@ -523,71 +532,75 @@ export async function dispatchTransfer(id: string, input: DispatchInput, opts: W
   const driver = { driver: normalizeName(input.driver) || null, driverPhone: normalizePhone(input.driverPhone) || null };
   const gross = decimal(input.dispatchedGrossKg, "Loaded weight");
 
-  const row = await prisma.$transaction(async (tx) => {
-    const t = await tx.transferRequest.findUnique({
-      where: { id },
-      include: {
-        lines: {
-          select: {
-            id: true, receiptId: true, binCode: true, bags: true, netWeightKg: true,
-            transferLot: LOT_OF_LINE,
-          },
+  const t = await tx.transferRequest.findUnique({
+    where: { id },
+    include: {
+      lines: {
+        select: {
+          id: true, receiptId: true, binCode: true, bags: true, netWeightKg: true,
+          transferLot: LOT_OF_LINE,
         },
       },
-    });
-    if (!t) throw Object.assign(new Error("Transfer not found"), { code: "P2025" });
-    if (t.status !== "requested") throw new ValidationError(`Transfer ${id} is already ${t.status}.`);
-    await assertTransferDirection(tx, t.fromWarehouse, t.toWarehouse);
-    if (!t.lines.length) throw new ValidationError(`Transfer ${id} has nothing on it to send.`);
-    const missing = [
-      !text(input.transporter) && "transporter", !text(input.driver) && "driver", !text(input.driverPhone) && "driver phone", gross === null && "loaded weight",
-    ].filter(Boolean);
-    if (missing.length) throw new ValidationError(`Fill in the ${missing.join(", ")} to dispatch the truck.`);
-    if (gross !== null && Number(gross) <= 0) throw new ValidationError("Loaded weight: Should be more than 0.");
-    // A loaded weight far from what the lots add up to (contract dispatchWeightProblem) only warns, on the form: the scale is
-    // what was sent (user, 24 Nov 2026), so it never stops the dispatch.
+    },
+  });
+  if (!t) throw Object.assign(new Error("Transfer not found"), { code: "P2025" });
+  if (t.status !== "requested") throw new ValidationError(`Transfer ${id} is already ${t.status}.`);
+  await assertTransferDirection(tx, t.fromWarehouse, t.toWarehouse);
+  if (!t.lines.length) throw new ValidationError(`Transfer ${id} has nothing on it to send.`);
+  const missing = [
+    !text(input.transporter) && "transporter", !text(input.driver) && "driver", !text(input.driverPhone) && "driver phone", gross === null && "loaded weight",
+  ].filter(Boolean);
+  if (missing.length) throw new ValidationError(`Fill in the ${missing.join(", ")} to dispatch the truck.`);
+  if (gross !== null && Number(gross) <= 0) throw new ValidationError("Loaded weight: Should be more than 0.");
+  // A loaded weight far from what the lots add up to (contract dispatchWeightProblem) only warns, on the form: the scale is
+  // what was sent (user, 24 Nov 2026), so it never stops the dispatch.
 
-    // Everything leaves with its quality on the record. A transfer lot's was measured when it was weighed; a Bin's is measured
-    // at dispatch (the Bin mixes Lots, so no one quality check speaks for it); a Lot line takes its own quality check's result.
-    // Each can be measured again here.
-    const quality = new Map<number, { moisture: Prisma.Decimal; kor: Prisma.Decimal; nutCount: number | null }>();
-    for (const l of t.lines) {
-      const given = input.lines?.find((x) => refersTo(x, l));
-      const r = l.receiptId
-        ? await tx.receipt.findUnique({
-          where: { id: l.receiptId },
-          select: { lot: { select: { lotNumber: true } }, qfs: { select: { finalMoistureNum: true, korNum: true, finalKorNum: true, finalNutCountNum: true } } },
-        })
-        : null;
-      const lot = l.transferLot;
-      const name = lot ? `Lot ${lot.lotNo}` : l.receiptId ? `Lot ${r?.lot?.lotNumber ?? l.receiptId}` : `Bin ${l.binCode}`;
-      const moisture = decimal(given?.moisture, "Moisture") ?? lot?.moisture ?? r?.qfs?.finalMoistureNum ?? null;
-      const kor = decimal(given?.kor, "KOR") ?? lot?.kor ?? r?.qfs?.finalKorNum ?? r?.qfs?.korNum ?? null;
-      const nutCount = whole(given?.nutCount, "Nut count") ?? lot?.nutCount
-        ?? (r?.qfs?.finalNutCountNum === null || r?.qfs?.finalNutCountNum === undefined ? null : Math.round(Number(r.qfs.finalNutCountNum)));
-      const absent = moisture === null ? "moisture" : kor === null ? "KOR" : nutCount === null ? "nut count" : null;
-      if (absent) {
-        throw new ValidationError(l.receiptId
-          ? `${name} has no ${absent} on record from its quality check. Enter the ${absent} for the dispatch.`
-          : `Enter the ${absent} of ${name} for the dispatch.`);
-      }
-      if (nutCount !== null && nutCount <= 0) throw new ValidationError(`${name}: nut count must be more than 0.`);
-      if (Number(moisture) < 0 || Number(moisture) > 100) throw new ValidationError(`${name}: moisture must be between 0 and 100.`);
-      if (Number(kor) < 0 || Number(kor) > 80) throw new ValidationError(`${name}: KOR must be between 0 and 80.`);
-      quality.set(l.id, { moisture: moisture!, kor: kor!, nutCount });
+  // Everything leaves with its quality on the record. A transfer lot's was measured when it was weighed; a Bin's is measured
+  // at dispatch (the Bin mixes Lots, so no one quality check speaks for it); a Lot line takes its own quality check's result.
+  // Each can be measured again here.
+  const quality = new Map<number, { moisture: Prisma.Decimal; kor: Prisma.Decimal; nutCount: number | null }>();
+  for (const l of t.lines) {
+    const given = input.lines?.find((x) => refersTo(x, l));
+    const r = l.receiptId
+      ? await tx.receipt.findUnique({
+        where: { id: l.receiptId },
+        select: { lot: { select: { lotNumber: true } }, qfs: { select: { finalMoistureNum: true, korNum: true, finalKorNum: true, finalNutCountNum: true } } },
+      })
+      : null;
+    const lot = l.transferLot;
+    const name = lot ? `Lot ${lot.lotNo}` : l.receiptId ? `Lot ${r?.lot?.lotNumber ?? l.receiptId}` : `Bin ${l.binCode}`;
+    const moisture = decimal(given?.moisture, "Moisture") ?? lot?.moisture ?? r?.qfs?.finalMoistureNum ?? null;
+    const kor = decimal(given?.kor, "KOR") ?? lot?.kor ?? r?.qfs?.finalKorNum ?? r?.qfs?.korNum ?? null;
+    const nutCount = whole(given?.nutCount, "Nut count") ?? lot?.nutCount
+      ?? (r?.qfs?.finalNutCountNum === null || r?.qfs?.finalNutCountNum === undefined ? null : Math.round(Number(r.qfs.finalNutCountNum)));
+    const absent = moisture === null ? "moisture" : kor === null ? "KOR" : nutCount === null ? "nut count" : null;
+    if (absent) {
+      throw new ValidationError(l.receiptId
+        ? `${name} has no ${absent} on record from its quality check. Enter the ${absent} for the dispatch.`
+        : `Enter the ${absent} of ${name} for the dispatch.`);
     }
+    if (nutCount !== null && nutCount <= 0) throw new ValidationError(`${name}: nut count must be more than 0.`);
+    if (Number(moisture) < 0 || Number(moisture) > 100) throw new ValidationError(`${name}: moisture must be between 0 and 100.`);
+    if (Number(kor) < 0 || Number(kor) > 80) throw new ValidationError(`${name}: KOR must be between 0 and 80.`);
+    quality.set(l.id, { moisture: moisture!, kor: kor!, nutCount });
+  }
 
-    await assertTruckAndDriverFree(tx, id, t.fromWarehouse, truckNo, driver);
+  await assertTruckAndDriverFree(tx, id, t.fromWarehouse, truckNo, driver);
 
-    await tx.transferRequest.update({
-      where: { id },
-      data: {
-        status: "dispatched", truckNo, transporter: normalizeName(input.transporter) || null, ...driver,
-        dispatchedGrossKg: gross, dispatchWhReceiptNo: whReceiptNo, dispatchedAt: new Date(), dispatchedBy: opts.actor?.id ?? null,
-      },
-    });
-    for (const [lineId, q] of quality) await tx.transferRequestLine.update({ where: { id: lineId }, data: q });
-    for (const l of t.lines) if (l.receiptId) await timeline(tx, l.receiptId, `Dispatched on ${id} (truck ${truckNo})`, opts);
+  await tx.transferRequest.update({
+    where: { id },
+    data: {
+      status: "dispatched", truckNo, transporter: normalizeName(input.transporter) || null, ...driver,
+      dispatchedGrossKg: gross, dispatchWhReceiptNo: whReceiptNo, dispatchedAt: new Date(), dispatchedBy: opts.actor?.id ?? null,
+    },
+  });
+  for (const [lineId, q] of quality) await tx.transferRequestLine.update({ where: { id: lineId }, data: q });
+  for (const l of t.lines) if (l.receiptId) await timeline(tx, l.receiptId, `Dispatched on ${id} (truck ${truckNo})`, opts);
+}
+
+export async function dispatchTransfer(id: string, input: DispatchInput, opts: WriteOpts = {}) {
+  const row = await prisma.$transaction(async (tx) => {
+    await dispatchTransferIn(tx, id, input, opts);
     return tx.transferRequest.findUniqueOrThrow({ where: { id }, include: INCLUDE });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   return toWire(row);

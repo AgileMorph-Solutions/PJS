@@ -30,22 +30,31 @@ export async function startTransferReceptions(transferId: string, opts: WriteOpt
     if (!t.lines.length) throw new ValidationError(`${transferId} has nothing on it to receive.`);
 
     const date = new Date().toISOString().slice(0, 10);
-    // Received at the store the truck was sent to, when one was chosen; otherwise at the site.
-    const warehouse = t.toStore ?? t.toWarehouse;
     const ids: string[] = [];
-    for (const line of t.lines) {
-      if (line.reception) { ids.push(line.reception.id); continue; }
-      const id = await nextReceiptId(tx, warehouse, date);
-      await tx.receipt.create({
-        data: {
-          id, source: "entered", arrivalDate: date, supplierName: "", lbaCode: "", vehicleNo: t.truckNo ?? "", warehouse,
-          transferLineId: line.id,
-          timeline: { create: [{ status: "planned", at: new Date().toISOString(), actorId: opts.actor?.id, note: `Arrived from ${t.fromWarehouse} on ${transferId}` }] },
-        },
-      });
-      await applyStageFields(tx, id, "n-gate", { "DATE OF ARRIVAL": date, ...(t.truckNo ? { "VEHICLE NO.": t.truckNo } : {}) }, opts);
-      ids.push(id);
-    }
+    for (const line of t.lines) ids.push(line.reception?.id ?? (await createLineReception(tx, t, line.id, date, opts)));
     return ids;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+}
+
+/**
+ * One lot's reception: a record at the store the truck was sent to (else the site), linked to its BKT line, with the day it
+ * arrived and the truck's number. Used here and by the workbook upload (a Truck Reception row naming its BKT and lot), so a
+ * reception made either way is the same record. The caller has checked the line is dispatched and not received yet.
+ */
+export async function createLineReception(
+  tx: Prisma.TransactionClient,
+  t: { id: string; fromWarehouse: string; toWarehouse: string; toStore: string | null; truckNo: string | null },
+  lineId: number, arrivalDate: string, opts: WriteOpts = {},
+): Promise<string> {
+  const warehouse = t.toStore ?? t.toWarehouse;
+  const id = await nextReceiptId(tx, warehouse, arrivalDate);
+  await tx.receipt.create({
+    data: {
+      id, source: "entered", arrivalDate, supplierName: "", lbaCode: "", vehicleNo: t.truckNo ?? "", warehouse,
+      transferLineId: lineId,
+      timeline: { create: [{ status: "planned", at: new Date().toISOString(), actorId: opts.actor?.id, note: `Arrived from ${t.fromWarehouse} on ${t.id}` }] },
+    },
+  });
+  await applyStageFields(tx, id, "n-gate", { "DATE OF ARRIVAL": arrivalDate, ...(t.truckNo ? { "VEHICLE NO.": t.truckNo } : {}) }, opts);
+  return id;
 }

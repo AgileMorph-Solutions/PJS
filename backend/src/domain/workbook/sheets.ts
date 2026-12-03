@@ -18,6 +18,9 @@ import { PLAN_STATUS_LABELS } from "@anagroci/contract/domain/deliveryPlan";
 import { TRANSFER_STATE_LABELS } from "@anagroci/contract/domain/transfers";
 import { SHEET_FIELDS, normalizeHeader, type FieldDef } from "./fields.js";
 import { supplierNameFields } from "../../services/masters.js";
+import { applyBktLoading, applyTransferLots, bktLoadingRows, planBktLoading, planTransferLots, transferLotRows } from "./transferSheets.js";
+import type { FileKeys } from "./tableSheet.js";
+import type { Ctx, ParsedSheet, SheetResult, TableOp } from "./types.js";
 
 /**
  * A supplier row from Excel follows the same rules as one typed in the app: the name loses its "RCN" prefix (the
@@ -43,8 +46,17 @@ export interface SheetSpec {
   fields(type: WarehouseType): FieldDef[];
   /** Columns filled with the section's warehouse on a new row when left blank. */
   defaultToSection(type: WarehouseType): string[];
-  /** "receipt" is the one multi-table sheet (Receipt + its stage tables); the rest are one table. */
-  kind: "receipt" | "table";
+  /**
+   * "receipt" is the one multi-table sheet (Receipt + its stage tables); "table" is one table; "custom" plans and writes
+   * through services of its own (`plan` / `apply`: the transfer sheets, transferSheets.ts).
+   */
+  kind: "receipt" | "table" | "custom";
+  plan?(ctx: Ctx, sheet: ParsedSheet, fileKeys: FileKeys): Promise<SheetResult>;
+  apply?(ctx: Ctx, ops: TableOp[], title: string): Promise<void>;
+  /** Its key column's values are offered to the other sheets of the same upload (a lot made here, loaded on a BKT there). */
+  sharesKeys?: boolean;
+  /** The note on the first column's header, saying how to fill it. */
+  firstColumnNote?: string;
   /** Prisma model for a table sheet. */
   model?: string;
   /** The column that identifies a row. */
@@ -178,6 +190,43 @@ export const SHEETS: SheetSpec[] = [
         receivedLotNoRaw: t.receivedLotNoRaw, receivedAt: t.receivedAt, bagVariance: t.variance.bagVariance, weightVarianceKg: t.variance.weightVarianceKg,
         receivedComment: t.receivedComment, remarks: t.remarks,
       })),
+  },
+  // Sending to the Central warehouse by Excel (3 Dec 2026): the Dispatch page's steps, written through its services. Lots first,
+  // so a lot made in the file can go on a truck in the same file.
+  {
+    name: "TransferLots",
+    title: SHEET_FIELDS.TransferLots.title,
+    idLabel: SHEET_FIELDS.TransferLots.idLabel,
+    fields: SHEET_FIELDS.TransferLots.fields,
+    defaultToSection: () => [],
+    kind: "custom",
+    key: "lotNo",
+    sections: ["UNIT"],
+    readOnly: ["netKg", "onTrucks", "status"],
+    sharesKeys: true,
+    firstColumnNote: "One row per Bin the lot is made from; rows with the same Lot No are one lot. Leave it blank for a new lot and the app numbers it (give it a number to load it on a truck in this same file).",
+    dateField: { column: "lotDate", label: "Date" },
+    siteColumns: [],
+    rows: transferLotRows,
+    plan: (ctx, sheet) => planTransferLots(ctx, sheet),
+    apply: applyTransferLots,
+  },
+  {
+    name: "BktLoading",
+    title: SHEET_FIELDS.BktLoading.title,
+    idLabel: SHEET_FIELDS.BktLoading.idLabel,
+    fields: SHEET_FIELDS.BktLoading.fields,
+    defaultToSection: () => [],
+    kind: "custom",
+    key: "bkt",
+    sections: ["UNIT"],
+    readOnly: ["state"],
+    firstColumnNote: "One row per lot on a truck; rows with the same BKT are one truck. Leave it blank for a new truck: rows with the same Truck No and Date go on one new BKT. Fill in all the truck's details to dispatch it.",
+    dateField: { column: "transferDate", label: "Date" },
+    siteColumns: [],
+    rows: bktLoadingRows,
+    plan: planBktLoading,
+    apply: applyBktLoading,
   },
   tableSheet("WarehouseDischarge", { sections: BOTH, siteColumns: ["warehouseSite"], dateField: { column: "arrivalDate", label: "Arrival date" } }),
   tableSheet("DryingBatch", { sections: BOTH, siteColumns: ["warehouseSite"], dateField: { column: "dryingDate", label: "Drying date" } }),

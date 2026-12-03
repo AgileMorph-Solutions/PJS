@@ -40,3 +40,4 @@ moisture over 100 %, more than the 1,000 g sample) is refused.
 | Moisture after drying (`moistureAfterDrying`) | **7 – 11.5 %** | 138 | 7.61 – 10.79 | 7.3 – 12.1 | 1 | Drying Batch |
 | Re-bagging (`rebaggedBags`) | **0 – 350 bags** | 171 | 19 – 315 | 7 – 1,019 | 1 | Warehouse activity Ledger |
 | Destacking (`destackedBags`) | **0 – 4,000 bags** | 158 | 300 – 3,237.94 | 67 – 3,655 | 0 | Warehouse activity Ledger |
+| Stacking (`stackedBags`) | **0 – 3,000 bags** | 239 | 332.7 – 2,361.72 | 57 – 2,772 | 0 | Warehouse activity Ledger |

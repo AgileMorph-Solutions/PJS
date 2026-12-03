@@ -7,6 +7,7 @@ import { fieldNote, isNoFutureDate, isNumericField, type FieldIssue } from "@ana
 import { CURRENCY, isMoneyField } from "@anagroci/contract/domain/currency";
 import { FieldInput } from "./FieldInput";
 import { isSupplierLinkedField } from "@anagroci/contract/domain/supplierCode";
+import { DAY_CLOSING_STOCK_FORMULA, isDayClosingStock } from "@anagroci/contract/domain/dayClosingStock";
 
 interface Props {
   stage: Stage;
@@ -111,6 +112,9 @@ export function StageForm({ stage, values, derived, onFieldChange, onFieldBlur, 
     const fieldReadOnly = readOnly && !(editable?.includes(f.n) && !lockedMessage);
     const note = notes?.[f.n] ?? (editableCalc
       ? editableCalc.formula
+      // Worked out by the server across the day's trucks while blank (contract dayClosingStock); a typed figure wins.
+      : isDayClosingStock(stage.id, f.n)
+        ? DAY_CLOSING_STOCK_FORMULA
       : stage.id === "n-lot" && f.n === "Lot Number"
         ? "Issued by the system. You can change it."
       : auto && !(values[f.n] ?? "").trim() && !fieldReadOnly

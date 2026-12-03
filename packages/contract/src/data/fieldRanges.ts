@@ -75,6 +75,8 @@ export const USUAL_RANGES = {
   rebaggedBags: { min: 0, max: 350, unit: "bags", n: 171 },
   /** Destacking: 158 readings, 1st–99th percentile 300–3,237.94 bags. */
   destackedBags: { min: 0, max: 4000, unit: "bags", n: 158 },
+  /** Stacking: 239 readings, 1st–99th percentile 332.7–2,361.72 bags. */
+  stackedBags: { min: 0, max: 3000, unit: "bags", n: 239 },
 } as const satisfies Record<string, UsualRange>;
 
 export type UsualRangeKey = keyof typeof USUAL_RANGES;

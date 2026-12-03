@@ -205,7 +205,7 @@ export const stages: Stage[] = [
     title: "Add this truck to warehouse stock",
     phase: "Phase 2 · Truck arrival & reception",
     kind: "system",
-    note: "Stock ledger increments from the completed GRN row. Nov 2026 team decision: Added to stock = net weight − jute bags weight, filled in by itself when the GRN completes (23 Nov 2026; before that, only offered) and changeable by the warehouse (20 Nov 2026), and Total = Closing stock + Added to stock, calculated (domain/receiptMath.ts). Closing stock is the warehouse's stock before this truck, typed by hand for now — how it should be worked out is still to be decided by the team, so it is a new field with no workbook behind it.",
+    note: "Stock ledger increments from the completed GRN row. Nov 2026 team decision: Added to stock = net weight − jute bags weight, filled in by itself when the GRN completes (23 Nov 2026; before that, only offered) and changeable by the warehouse (20 Nov 2026), and Closing stock is the warehouse's closing stock for the truck's arrival day: the net weight of every truck offloaded at that warehouse that day, from a supplier or from the Unit warehouse, worked out by itself and changeable by the warehouse (3 Dec 2026 team decision; domain/dayClosingStock.ts). It was typed by hand before. Total = Closing stock + Added to stock, calculated (domain/receiptMath.ts). A new field with no workbook behind it.",
     fields: [
       { n: "Added to stock from this truck (kg)", v: "" , col: "stockLedgerEntry"},
       { n: "Warehouse type (Village/Regional/Factory)", v: "" , col: "warehouseType"},
@@ -241,6 +241,10 @@ export const stages: Stage[] = [
       // movement and the linked stock are a Bin, the linked location a warehouse code (picked, domain/fieldRules.ts).
       { n: "Re-bagging (damaged/torn bags)", label: "Re-bagging (damaged/torn bags), bags", v: "" , col: "rebagging"},
       { n: "Destacking", label: "Destacking, bags", v: "" , col: "destacking"},
+      // 3 Dec 2026 (client meeting, via the user): bags stacked into a small stack within the same Bin, so the warehouse can
+      // see how many bags are in it. A number of bags, like destacking; the Bin keeps its name, so no Bin is picked. The
+      // real ledger's "Staking" rows give its usual range.
+      { n: "Stacking", label: "Stacking of bags in the same Bin, bags", v: "" , col: "stacking"},
       { n: "Triage (quality + quantity + moisture check)", label: "Triage (quality + quantity + moisture check), MT", v: "" , col: "triage"},
       { n: "Movement between locations", label: "Movement between locations (Bin)", v: "" , col: "movementBetweenLocations"},
       { n: "Linked stock/lot", label: "Linked stock/lot (Bin)", v: "" , col: "linkedStockLot"},
