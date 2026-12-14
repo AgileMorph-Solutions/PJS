@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Modal } from "./ui/Modal";
+import { Pill } from "./ui/Pill";
 import { DateRangeInputs, type DateRange } from "./ui/DateRangeInputs";
 import { api, ApiError } from "../repository/api";
-import type { WorkbookCommitResult, WorkbookInfo, WorkbookPreview } from "../repository/api";
+import type { WaitKind, WorkbookCommitResult, WorkbookInfo, WorkbookPreview } from "../repository/api";
 
 /**
  * Where a workbook comes from and goes to, and the few sentences that differ. Reception's section workbook is
@@ -11,7 +12,21 @@ import type { WorkbookCommitResult, WorkbookInfo, WorkbookPreview } from "../rep
 export interface WorkbookClient {
   info(warehouse: string): Promise<WorkbookInfo>;
   download(warehouse: string, opts: { from?: string; to?: string; blank?: boolean }): Promise<{ blob: Blob; filename: string; exported: number; withoutDate: number }>;
-  preview(file: File, warehouse: string): Promise<WorkbookPreview>;
+  /** Several files go in one preview (the production floor's own Excel files); the first only when not set. */
+  multiple?: boolean;
+  /**
+   * Uploads the client's own files rather than our layout: no sample to download, and the dialog lists the files it
+   * reads instead (production, 10 Dec 2026).
+   */
+  ownFiles?: boolean;
+  /** The title over the list of own files; "Your production files" when not set. */
+  filesTitle?: string;
+  /**
+   * A row with a problem is skipped and the rest is saved (the warehouse's transfer report, 10 Dec 2026); otherwise one
+   * problem stops the whole upload.
+   */
+  skipsBadRows?: boolean;
+  preview(files: File[], warehouse: string): Promise<WorkbookPreview>;
   commit(token: string): Promise<WorkbookCommitResult>;
   text: { newRow: string; exportNote: string; warnings: string };
 }
@@ -19,7 +34,7 @@ export interface WorkbookClient {
 export const sectionWorkbookClient: WorkbookClient = {
   info: (w) => api.workbookInfo(w),
   download: (w, o) => api.downloadWorkbook(w, o),
-  preview: (f, w) => api.previewWorkbook(f, w),
+  preview: (f, w) => api.previewWorkbook(f[0]!, w),
   commit: (t) => api.commitWorkbook(t),
   text: {
     newRow: "To add a new row, leave its first column (Receipt ID / Row ID) empty. Nothing is ever deleted.",
@@ -28,13 +43,37 @@ export const sectionWorkbookClient: WorkbookClient = {
   },
 };
 
+/**
+ * The warehouse's own "Factory Warehouse RCN Transfer to Production Report", as it keeps it: each row sends its Source Bin
+ * to production (when not sent yet) and records the load and its issue. There is nothing to download: the file is theirs.
+ */
+export const transferReportClient: WorkbookClient = {
+  info: async () => ({
+    warehouse: "", type: "CENTRAL", sheets: [],
+    files: [{ no: "", name: "Factory Warehouse RCN Transfer to Production Report", stage: "Issued to Production Section" }],
+  }),
+  download: () => Promise.reject(new Error("There is nothing to download: upload the report as you keep it.")),
+  ownFiles: true,
+  filesTitle: "Your file",
+  skipsBadRows: true,
+  preview: (f) => api.previewTransferReport(f[0]!),
+  commit: (t) => api.commitTransferReport(t),
+  text: {
+    newRow: "Choose the report as you keep it. Each Source Bin must be in Masters › Bins and have RCN in the app. Uploading the same file again adds nothing twice.",
+    exportNote: "",
+    warnings: "these rows are still saved",
+  },
+};
+
 export const productionWorkbookClient: WorkbookClient = {
   info: () => api.productionWorkbookInfo(),
   download: (_w, o) => api.downloadProductionWorkbook(o),
+  multiple: true,
+  ownFiles: true,
   preview: (f) => api.previewProductionWorkbook(f),
   commit: (t) => api.commitProductionWorkbook(t),
   text: {
-    newRow: "Paste the floor's tally sheet into RCN Receipts as it is: the rows of one BTM from one Source BIN make one load, and a bin in no production run starts one. Correct a weighed pallet on its load's screen. Nothing is ever deleted.",
+    newRow: "Choose your Excel files as they are, several at once. Each is recognised by its columns. Rows for a bin not sent to production yet, or a Lot not started yet, wait for a later upload. Nothing is ever deleted.",
     exportNote: "Checks and pallets are filtered on their load's date.",
     warnings: "the upload still goes through",
   },
@@ -119,6 +158,91 @@ function SheetChips({ info }: { info: WorkbookInfo }) {
   );
 }
 
+/** What each reason for waiting means, and what to do about it, in the floor's words. */
+const WAIT_TEXT: Record<WaitKind, { title: string; todo: string }> = {
+  bin: { title: "Bins not sent to production yet", todo: "Ask the warehouse to send these bins, then upload the same file again." },
+  load: { title: "Loads (BTM) not in the app yet", todo: "They go in once their tally sheet rows (file 19) are in." },
+  lot: { title: "Lots not started yet", todo: "A Lot starts from the cooker log (file 17). Upload it too, or wait until it has the Lot." },
+  run: { title: "No production run yet", todo: "Ask the warehouse to send bins to production first." },
+};
+const WAIT_ORDER: WaitKind[] = ["run", "bin", "load", "lot"];
+
+/**
+ * Rows the app can't take yet, grouped by why, across every file of the upload: nothing is wrong with them, and the same
+ * file uploaded later takes them.
+ */
+function WaitingPanel({ preview }: { preview: WorkbookPreview }) {
+  const groups = WAIT_ORDER.map((kind) => {
+    const parts = preview.sheets.flatMap((s) => (s.waitingFor ?? []).filter((w) => w.kind === kind));
+    const named = [...new Set(parts.flatMap((p) => p.items))].sort();
+    return { kind, rows: parts.reduce((n, p) => n + p.rows, 0), named, more: parts.reduce((n, p) => n + p.more, 0) };
+  }).filter((g) => g.rows > 0);
+  const total = groups.reduce((n, g) => n + g.rows, 0);
+  return (
+    <div className="rounded-xl border border-warmstone-200 bg-warmstone-50 px-4 py-3 space-y-3">
+      <div className="flex items-center gap-2">
+        <span className="material-symbols-outlined text-[18px] text-warmstone-500">hourglass_top</span>
+        <h3 className="text-[13px] font-bold text-warmstone-900">{total.toLocaleString("en-US")} rows are waiting</h3>
+        <span className="text-[12px] text-warmstone-500">Nothing is wrong with them: they go in on a later upload.</span>
+      </div>
+      {groups.map((g) => (
+        <div key={g.kind} className="space-y-1">
+          <p className="text-[12px] font-semibold text-warmstone-800">
+            {WAIT_TEXT[g.kind].title} <span className="font-normal text-warmstone-500">· {g.rows.toLocaleString("en-US")} rows</span>
+          </p>
+          {g.kind !== "run" && (
+            <div className="flex flex-wrap gap-1.5">
+              {g.named.map((n) => <span key={n} className="px-2 py-0.5 rounded-md bg-white border border-warmstone-200 text-[11px] font-medium text-warmstone-700">{n}</span>)}
+              {g.more > 0 && <span className="px-2 py-0.5 text-[11px] text-warmstone-500">and {g.more} more</span>}
+            </div>
+          )}
+          <p className="text-[12px] text-warmstone-500">{WAIT_TEXT[g.kind].todo}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * The client's files, stage by stage: which to upload, and which the app makes itself from them (so nobody uploads
+ * those). There is no sample to fill in: the floor's own files are the format.
+ */
+function OwnFiles({ warehouse, client }: { warehouse: string; client: WorkbookClient }) {
+  const { info } = useInfo(warehouse, client);
+  const files = info?.files ?? [];
+  if (!files.length) return null;
+  const stages = [...new Set(files.map((f) => f.stage))];
+  return (
+    <div className="rounded-xl border border-warmstone-200 bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-warmstone-100">
+        <h3 className="text-[13px] font-bold text-warmstone-900">{client.filesTitle ?? "Your production files"}</h3>
+        <div className="flex items-center gap-3 text-[11px] text-warmstone-500">
+          <span className="inline-flex items-center gap-1"><span className="material-symbols-outlined text-[16px] text-success-700">upload</span>You upload</span>
+          <span className="inline-flex items-center gap-1"><span className="material-symbols-outlined text-[16px] text-warmstone-400">auto_awesome</span>The app makes it</span>
+        </div>
+      </div>
+      <div className="max-h-72 overflow-y-auto divide-y divide-warmstone-100">
+        {stages.map((stage) => (
+          <section key={stage} className="px-4 py-2.5">
+            <h4 className="text-[11px] font-bold uppercase tracking-wider text-warmstone-500 mb-1.5">{stage}</h4>
+            <ul className="space-y-1">
+              {files.filter((f) => f.stage === stage).map((f) => (
+                <li key={`${f.no}-${f.name}`} className="flex items-center gap-3">
+                  <span className={`w-7 shrink-0 text-right text-[12px] font-semibold tabular-nums ${f.madeFrom ? "text-warmstone-400" : "text-warmstone-700"}`}>{f.no}</span>
+                  <span className={`flex-1 min-w-0 truncate text-[13px] ${f.madeFrom ? "text-warmstone-400" : "text-warmstone-800"}`}>{f.name}</span>
+                  {f.madeFrom
+                    ? <Pill tone="system" label={`Made by the app · from ${f.madeFrom}`} />
+                    : <Pill tone="entry" label="Upload" />}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function ExportBody({ warehouse, client }: { warehouse: string; client: WorkbookClient }) {
   const { info, error: infoError } = useInfo(warehouse, client);
   const [range, setRange] = useState<DateRange>({ from: "", to: "" });
@@ -196,7 +320,7 @@ function ExportBody({ warehouse, client }: { warehouse: string; client: Workbook
 
 function UploadBody({ warehouse, sectionLabel, onCommitted, client }: { warehouse: string; sectionLabel: string; onCommitted?: (r: WorkbookCommitResult) => void; client: WorkbookClient }) {
   const fileRef = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [previewing, setPreviewing] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [preview, setPreview] = useState<WorkbookPreview | null>(null);
@@ -205,7 +329,7 @@ function UploadBody({ warehouse, sectionLabel, onCommitted, client }: { warehous
   const [error, setError] = useState<string | null>(null);
 
   function reset() {
-    setFile(null); setPreview(null); setDone(null); setError(null);
+    setFiles([]); setPreview(null); setDone(null); setError(null);
     if (fileRef.current) fileRef.current.value = "";
   }
 
@@ -219,15 +343,16 @@ function UploadBody({ warehouse, sectionLabel, onCommitted, client }: { warehous
     }
   }
 
-  /** Choosing a file IS the action: it is checked straight away, nothing is written. */
-  async function pick(f: File | null) {
-    setFile(f);
+  /** Choosing files IS the action: they are checked straight away, nothing is written. */
+  async function pick(list: FileList | null | undefined) {
+    const chosen = [...(list ?? [])].slice(0, client.multiple ? undefined : 1);
+    setFiles(chosen);
     setPreview(null);
     setError(null);
-    if (!f) return;
+    if (!chosen.length) return;
     setPreviewing(true);
     try {
-      setPreview(await client.preview(f, warehouse));
+      setPreview(await client.preview(chosen, warehouse));
     } catch (e) {
       setError(msgOf(e));
     } finally {
@@ -257,6 +382,7 @@ function UploadBody({ warehouse, sectionLabel, onCommitted, client }: { warehous
       <div className="space-y-4">
         <div role="status" className="rounded-xl bg-success-100 text-success-800 px-4 py-3 text-[13px] space-y-1">
           <div className="font-bold">Done - {plural(done.totalCreated, "row")} added, {plural(done.totalUpdated, "row")} updated.</div>
+          {(done.skipped ?? 0) > 0 && <div className="text-[12px] text-danger-700">{plural(done.skipped!, "row")} with a problem {done.skipped === 1 ? "was" : "were"} skipped. Fix {done.skipped === 1 ? "it" : "them"} in Excel and upload the file again.</div>}
           {done.applied.map((a) => (
             <div key={a.name} className="text-[12.5px]"><span className="font-semibold">{a.name}</span>: {a.created} added, {a.updated} updated</div>
           ))}
@@ -271,51 +397,60 @@ function UploadBody({ warehouse, sectionLabel, onCommitted, client }: { warehous
   const changes = preview ? preview.totalCreated + preview.totalChanged : 0;
   const shown = preview?.sheets.filter((s) => s.rows > 0 || s.errorCount > 0) ?? [];
   const empty = preview?.sheets.filter((s) => s.rows === 0 && s.errorCount === 0) ?? [];
+  const waits = Boolean(preview?.sheets.some((s) => s.waiting));
+  // A problem stops the whole upload, unless this upload skips the rows that have one and saves the rest.
+  const blocked = Boolean(preview && preview.errorCount > 0 && !client.skipsBadRows);
 
   return (
     <div className="space-y-5">
-      {/* Sample: a quiet link at the top right - the file chooser below is the point of this dialog. */}
+      {/* Sample: a quiet link at the top right - the file chooser below is the point of this dialog. The client's own
+          files have no sample: they are uploaded as the floor keeps them. */}
       <div className="flex items-center justify-between gap-3">
         <span className="text-[12px] text-warmstone-500">{sectionLabel}</span>
-        <button type="button" onClick={downloadBlank} className={ghostBtn} title="A blank workbook with every sheet and column, to fill in">
-          <span className="material-symbols-outlined text-[16px]">description</span>
-          Download sample
-        </button>
+        {!client.ownFiles && (
+          <button type="button" onClick={downloadBlank} className={ghostBtn} title="A blank workbook with every sheet and column, to fill in">
+            <span className="material-symbols-outlined text-[16px]">description</span>
+            Download sample
+          </button>
+        )}
       </div>
 
       <input
         ref={fileRef}
         type="file"
         accept=".xlsx"
+        multiple={client.multiple}
         aria-label="Workbook to upload"
         className="sr-only"
-        onChange={(e) => void pick(e.target.files?.[0] ?? null)}
+        onChange={(e) => void pick(e.target.files)}
       />
 
-      {!file ? (
+      {!files.length ? (
         <div
           onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
           onDragLeave={() => setDragging(false)}
-          onDrop={(e) => { e.preventDefault(); setDragging(false); void pick(e.dataTransfer.files?.[0] ?? null); }}
+          onDrop={(e) => { e.preventDefault(); setDragging(false); void pick(e.dataTransfer.files); }}
           className={`flex flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed px-6 py-14 text-center transition-colors ${
             dragging ? "border-brand-700 bg-brand-50" : "border-warmstone-300 bg-warmstone-50"
           }`}
         >
           <span className="material-symbols-outlined text-[44px] text-brand-700">upload_file</span>
           <button type="button" onClick={() => fileRef.current?.click()} className={`${primaryBtn} px-6 py-2.5 text-[14px]`}>
-            Choose file
+            {client.multiple ? "Choose files" : "Choose file"}
           </button>
-          <p className="text-[12.5px] text-warmstone-500">or drop an .xlsx here</p>
+          <p className="text-[12px] text-warmstone-500">{client.multiple ? "or drop .xlsx files here" : "or drop an .xlsx here"}</p>
         </div>
       ) : (
         <div className="flex items-center gap-3 rounded-xl border border-warmstone-200 bg-warmstone-50 px-4 py-3">
           <span className="material-symbols-outlined text-[22px] text-brand-700">description</span>
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[13px] font-semibold text-warmstone-900">{file.name}</div>
+            <div className="truncate text-[13px] font-semibold text-warmstone-900" title={files.map((f) => f.name).join("\n")}>
+              {files.length === 1 ? files[0]!.name : `${files.length} files: ${files.map((f) => f.name).join(", ")}`}
+            </div>
             <div className="text-[12px] text-warmstone-500">{previewing ? "Checking…" : "Nothing is written until you apply."}</div>
           </div>
           <button type="button" onClick={() => fileRef.current?.click()} disabled={previewing || applying} className={ghostBtn}>
-            Choose another
+            {client.multiple ? "Choose other files" : "Choose another"}
           </button>
         </div>
       )}
@@ -326,15 +461,19 @@ function UploadBody({ warehouse, sectionLabel, onCommitted, client }: { warehous
         </p>
       )}
 
+      {client.ownFiles && !preview && !done && <OwnFiles warehouse={warehouse} client={client} />}
+
       {error && <p role="alert" className="text-[12.5px] font-medium text-danger-700 bg-danger-100 rounded-lg px-3 py-2">{error}</p>}
 
       {preview && (
         <div className="space-y-4">
           {preview.notices.length > 0 && (
-            <ul className="text-[12.5px] text-ambernut-800 bg-ambernut-100 rounded-lg px-3 py-2 space-y-0.5 list-disc list-inside">
+            <ul className="text-[12px] text-ambernut-800 bg-ambernut-100 rounded-lg px-3 py-2 space-y-0.5 list-disc list-inside">
               {preview.notices.map((n, i) => <li key={i}>{n}</li>)}
             </ul>
           )}
+
+          {waits && <WaitingPanel preview={preview} />}
 
           <div className="overflow-x-auto border border-warmstone-200 rounded-xl">
             <table className="w-full text-[12.5px] border-collapse">
@@ -345,6 +484,7 @@ function UploadBody({ warehouse, sectionLabel, onCommitted, client }: { warehous
                   <th className="px-3 py-2 text-right">New</th>
                   <th className="px-3 py-2 text-right">Changed</th>
                   <th className="px-3 py-2 text-right">Same</th>
+                  {waits && <th className="px-3 py-2 text-right" title="Rows for a bin not sent to production yet, or a Lot not started yet: they go in on a later upload">Waiting</th>}
                   <th className="px-3 py-2 text-right">Problems</th>
                 </tr>
               </thead>
@@ -356,10 +496,11 @@ function UploadBody({ warehouse, sectionLabel, onCommitted, client }: { warehous
                     <td className={`px-3 py-1.5 text-right ${s.created ? "font-bold text-brand-800" : "text-warmstone-400"}`}>{s.created}</td>
                     <td className={`px-3 py-1.5 text-right ${s.changed ? "font-bold text-brand-800" : "text-warmstone-400"}`}>{s.changed}</td>
                     <td className="px-3 py-1.5 text-right text-warmstone-500">{s.unchanged}</td>
+                    {waits && <td className="px-3 py-1.5 text-right text-warmstone-500">{s.waiting ?? 0}</td>}
                     <td className={`px-3 py-1.5 text-right ${s.errorCount ? "font-bold text-danger-700" : "text-warmstone-400"}`}>{s.errorCount}</td>
                   </tr>
                 ))}
-                {shown.length === 0 && <tr><td colSpan={6} className="px-3 py-3 text-warmstone-400">No data rows in this file.</td></tr>}
+                {shown.length === 0 && <tr><td colSpan={waits ? 7 : 6} className="px-3 py-3 text-warmstone-400">No data rows in this file.</td></tr>}
               </tbody>
             </table>
           </div>
@@ -367,9 +508,22 @@ function UploadBody({ warehouse, sectionLabel, onCommitted, client }: { warehous
             <p className="text-[12px] text-warmstone-400">No rows in: {empty.map((s) => s.name).join(", ")}.</p>
           )}
 
+          {(preview.details?.length ?? 0) > 0 && (
+            <details className="text-[12px] text-warmstone-500">
+              <summary className="cursor-pointer font-semibold text-warmstone-700">Details ({preview.details!.length})</summary>
+              <ul className="mt-1.5 space-y-0.5 list-disc list-inside max-h-48 overflow-y-auto">
+                {preview.details!.map((d, i) => <li key={i}>{d}</li>)}
+              </ul>
+            </details>
+          )}
+
           {preview.errorCount > 0 && (
             <div className="space-y-2">
-              <h3 className="text-[12.5px] font-bold text-danger-700">{plural(preview.errorCount, "problem")} to fix - nothing has been written</h3>
+              <h3 className="text-[12px] font-bold text-danger-700">
+                {client.skipsBadRows
+                  ? `${plural(preview.errorCount, "row")} can't go in - ${preview.errorCount === 1 ? "it is" : "they are"} skipped, the other rows are saved`
+                  : `${plural(preview.errorCount, "problem")} to fix - nothing has been written`}
+              </h3>
               <ul className="space-y-1 text-[12.5px] max-h-56 overflow-y-auto">
                 {preview.sheets.filter((s) => s.errorCount > 0).flatMap((s) => [
                   ...s.errors.map((e, i) => (
@@ -421,9 +575,15 @@ function UploadBody({ warehouse, sectionLabel, onCommitted, client }: { warehous
           )}
 
           <div className="flex flex-wrap items-center justify-end gap-3">
-            {preview.errorCount > 0 && <span className="text-[12.5px] text-danger-700">Fix these in Excel and preview again.</span>}
-            {preview.errorCount === 0 && changes === 0 && <span className="text-[12.5px] text-warmstone-500">Nothing to change - this file matches the database.</span>}
-            <button type="button" onClick={apply} disabled={applying || preview.errorCount > 0 || changes === 0} className={primaryBtn}>
+            {blocked && <span className="text-[12px] text-danger-700">Fix these in Excel and preview again.</span>}
+            {!blocked && changes === 0 && (
+              <span className="text-[12px] text-warmstone-500">
+                {waits ? "Nothing to save yet: every row is waiting (see above)."
+                  : preview.errorCount > 0 ? "Nothing new to save: the other rows are already in the app."
+                  : "Nothing to change - this file matches the database."}
+              </span>
+            )}
+            <button type="button" onClick={apply} disabled={applying || blocked || changes === 0} className={primaryBtn}>
               <span className="material-symbols-outlined text-[17px]">check</span>
               {applying ? "Applying…" : changes > 0 ? `Apply ${plural(changes, "change")}` : "Apply"}
             </button>
