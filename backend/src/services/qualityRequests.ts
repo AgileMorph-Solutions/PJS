@@ -8,7 +8,7 @@
  */
 import { Prisma } from "@prisma/client";
 import {
-  CANCELLED_NOTE, isLiveRequest, isQualityRequestKind, parseScope, requestTargetId, scopeFitsKind, scopeKey,
+  CANCELLED_NOTE, LOAD_REQUEST_KIND, isLiveRequest, isQualityRequestKind, parseScope, requestTargetId, scopeFitsKind, scopeKey,
   type QualityRequestKind, type QualityRequestScope, type QualityRequestStatus, type QualityRequestView,
 } from "@anagroci/contract/domain/qualityRequests";
 import { dryingPhase } from "@anagroci/contract/domain/sunDrying";
@@ -17,6 +17,7 @@ import { ValidationError } from "../domain/validation.js";
 import { dryingRoundName } from "./dryingBatches.js";
 import { submitQualityCheck } from "./qualitySubmissions.js";
 import { siteOf } from "./ids.js";
+import { askQualityProblem, rcnQualityStatus, type MoistureCheckStatus, type MoistureDecision, type RcnCheckPoint, type RcnQualityStatus } from "@anagroci/contract/domain/rcnReceipt";
 
 type Tx = Prisma.TransactionClient;
 type Db = Tx | typeof prisma;
@@ -30,16 +31,20 @@ const notFound = () => Object.assign(new Error("Quality request not found"), { c
 
 /** A scope from the request, checked against its kind. */
 export function readScope(kind: unknown, raw: unknown): { kind: QualityRequestKind; scope: QualityRequestScope } {
-  if (!isQualityRequestKind(kind)) throw new ValidationError("Choose which drying check the form is for.");
+  if (!isQualityRequestKind(kind)) throw new ValidationError("Choose which quality check is asked for.");
   const s = raw as Partial<Record<string, unknown>> | null;
   const scope: QualityRequestScope | null =
     s?.kind === "receipt" && typeof s.receiptId === "string" && s.receiptId.trim() ? { kind: "receipt", receiptId: s.receiptId.trim() }
     : s?.kind === "bin" && typeof s.binCode === "string" && s.binCode.trim() ? { kind: "bin", binCode: s.binCode.trim().toUpperCase() }
     : s?.kind === "round" && typeof s.roundId === "string" && s.roundId.trim() ? { kind: "round", roundId: s.roundId.trim() }
+    : s?.kind === "load" && typeof s.loadId === "string" && s.loadId.trim() ? { kind: "load", loadId: s.loadId.trim() }
     : null;
-  if (!scope || !scopeFitsKind(kind, scope)) throw new ValidationError("Say which truck, Bin or drying round the form is for.");
+  if (!scope || !scopeFitsKind(kind, scope)) throw new ValidationError("Say which truck, Bin, drying round or load the quality check is for.");
   return { kind, scope };
 }
+
+/** The load's live ask, by its scope: one open request per load (openQualityRequest finds it again rather than asking twice). */
+const loadKey = (loadId: string) => scopeKey({ kind: "load", loadId });
 
 /** Where the form's record is, and how people name it. The route checks the warehouse before anything is written. */
 export async function requestTarget(db: Db, scope: QualityRequestScope): Promise<{ warehouse: string; reference: string }> {
@@ -59,6 +64,11 @@ export async function requestTarget(db: Db, scope: QualityRequestScope): Promise
       const b = await db.dryingBatch.findUnique({ where: { id: scope.roundId } });
       if (!b) throw notFound();
       return { warehouse: b.warehouseSite ?? b.warehouse ?? "", reference: dryingRoundName(b) };
+    }
+    case "load": {
+      const r = await db.rcnReceipt.findUnique({ where: { id: scope.loadId }, select: { btmNo: true, binCode: true, batch: { select: { warehouse: true, code: true, name: true } } } });
+      if (!r) throw notFound();
+      return { warehouse: r.batch.warehouse, reference: `Load ${scope.loadId} · BTM ${r.btmNo} from ${r.binCode} · run ${r.batch.name ? `${r.batch.name} (${r.batch.code})` : r.batch.code}` };
     }
   }
 }
@@ -83,6 +93,15 @@ export async function findLiveRequest(kind: QualityRequestKind, scope: QualityRe
 export async function openQualityRequest(user: Person, kind: QualityRequestKind, scope: QualityRequestScope): Promise<QualityRequestView> {
   return prisma.$transaction(async (tx) => {
     const { warehouse, reference } = await requestTarget(tx, scope);
+    if (scope.kind === "load") {
+      // QFS doesn't check the load at issue (user, 8 Dec 2026): its one check is the Quality check step, at intake.
+      if (kind === "production_issue") throw new ValidationError("QFS doesn't check a load at issue. Ask for its quality check on the Quality check step.");
+      const problem = askQualityProblem(await loadQuality(tx, scope.loadId, "intake"));
+      // Asked already: the same request again (two clicks, two people), not a refusal.
+      if (problem && !(await tx.qualityRequest.findFirst({ where: { kind, scope: scopeKey(scope), status: { in: LIVE } }, select: { id: true } }))) {
+        throw new ValidationError(problem);
+      }
+    }
     if (scope.kind === "round") {
       const b = (await tx.dryingBatch.findUnique({ where: { id: scope.roundId }, select: { status: true, source: true } }))!;
       if (b.source !== "entered" || dryingPhase(b.status) !== "quality_check") throw new ValidationError(`${reference} isn't waiting for its check after drying.`);
@@ -134,6 +153,8 @@ export async function answerQualityRequest(user: Person, id: number, raw: unknow
   const row = await prisma.qualityRequest.findUnique({ where: { id } });
   if (!row) throw notFound();
   const scope = parseScope(row.scope)!;
+  // A production load's check is the load's own moisture check, sent from the load's form (services/production/rcnReceipts.ts).
+  if (scope.kind === "load") throw new ValidationError(`Send the quality check of ${row.reference} from its own form.`);
   if (scope.kind === "round") return submitQualityCheck(user, "drying_after", scope.roundId, raw);
   if (row.status === "used") {
     if (!row.roundId) throw new ValidationError(`The Warehouse Incharge entered the quality going onto the yard for ${row.reference} when starting the round.`);
@@ -179,4 +200,38 @@ export async function listQualityRequests(sites: string[]): Promise<QualityReque
     include: INCLUDE, orderBy: { createdAt: "asc" },
   });
   return rows.map(toView);
+}
+
+// ── Production loads (30 Nov 2026) ──────────────────────────────────────────────────────────────────────────────────────
+
+/** The load's quality at one point as it stands, its live ask included: what decides whether it can be asked again. */
+async function loadQuality(db: Db, loadId: string, point: RcnCheckPoint): Promise<RcnQualityStatus> {
+  const checks = await db.rcnMoistureCheck.findMany({ where: { rcnReceiptId: loadId, point }, select: { status: true, decision: true }, orderBy: { id: "asc" } });
+  const asked = await db.qualityRequest.findFirst({ where: { kind: LOAD_REQUEST_KIND[point], scope: loadKey(loadId), status: { in: LIVE } }, select: { id: true } });
+  return rcnQualityStatus(checks.map((c) => ({ status: c.status as MoistureCheckStatus, decision: c.decision as MoistureDecision })), Boolean(asked));
+}
+
+export type LoadAsk = { id: number; askedBy: string | null; askedAt: string };
+export type LoadAsks = Record<RcnCheckPoint, LoadAsk | null>;
+
+/** The loads' live asks at both points, by load id, as their view carries them. */
+export async function liveLoadRequests(db: Db, loadIds: string[]): Promise<Map<string, LoadAsks>> {
+  if (loadIds.length === 0) return new Map();
+  const rows = await db.qualityRequest.findMany({
+    where: { kind: { in: Object.values(LOAD_REQUEST_KIND) }, scope: { in: loadIds.map(loadKey) }, status: { in: LIVE } },
+    include: { openedBy: { select: { displayName: true } } },
+  });
+  const out = new Map<string, LoadAsks>();
+  for (const r of rows) {
+    const id = r.scope.slice("load:".length);
+    const asks = out.get(id) ?? { intake: null, issue: null };
+    asks[r.kind === "production_issue" ? "issue" : "intake"] = { id: r.id, askedBy: r.openedBy.displayName, askedAt: r.createdAt.toISOString() };
+    out.set(id, asks);
+  }
+  return out;
+}
+
+/** The load's quality at this point is in: its check approved, or an Admin's own saved. That point's ask is answered. */
+export async function settleLoadRequest(tx: Tx, loadId: string, point: RcnCheckPoint): Promise<void> {
+  await tx.qualityRequest.updateMany({ where: { kind: LOAD_REQUEST_KIND[point], scope: loadKey(loadId), status: { in: LIVE } }, data: { status: "used", closedAt: new Date() } });
 }

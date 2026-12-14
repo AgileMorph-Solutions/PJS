@@ -1,13 +1,13 @@
 /**
- * Production Phase 2: Calibration. Thin, like rcnReceipts.ts. A load needs no route of its own here: production's
- * acceptance puts it into the silos (rcnReceipts). Calibration is the factory's side, after that acceptance: the
+ * Production Phase 2: Calibration. Thin, like rcnReceipts.ts. A load needs no route of its own here: its final weight
+ * puts it into the silos (rcnWeighing). Calibration is the factory's side, after the weighing: the
  * production team sees it, and the Production Incharge (or Admin) takes its QC-2 checks and moves nuts between silos.
  * The warehouse team never reaches it (18 Nov 2026).
  */
 import type { FastifyInstance } from "fastify";
 import type { ManualCalibrationInput, SizingCheckInput } from "@anagroci/contract/types/calibration";
 import { currentUser, requireRole } from "../auth/plugin.js";
-import { addManualCalibration, batchCalibration, reviewSizingCheck, submitSizingCheck } from "../services/production/calibration.js";
+import { addManualCalibration, batchCalibration, reviewSizingCheck, siloStockReport, submitSizingCheck } from "../services/production/calibration.js";
 import { siteFor } from "./productionBatches.js";
 
 export async function calibrationRoutes(app: FastifyInstance) {
@@ -23,6 +23,9 @@ export async function calibrationRoutes(app: FastifyInstance) {
     if (!found) return reply.code(404).send({ error: `Batch ${code} not found` });
     return found;
   });
+
+  // The silo stock report for the whole factory, every run on one running total (the client's "5. Calibrated RCN Silos Stock report").
+  app.get("/api/production/silo-stock", watchers, async (req) => siloStockReport(await siteFor(req)));
 
   app.post("/api/production/sizing-checks", checkers, async (req, reply) => {
     const check = await submitSizingCheck(await siteFor(req), currentUser(req), (req.body ?? {}) as SizingCheckInput);

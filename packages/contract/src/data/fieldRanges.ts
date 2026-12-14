@@ -77,6 +77,80 @@ export const USUAL_RANGES = {
   destackedBags: { min: 0, max: 4000, unit: "bags", n: 158 },
   /** Stacking: 239 readings, 1st–99th percentile 332.7–2,361.72 bags. */
   stackedBags: { min: 0, max: 3000, unit: "bags", n: 239 },
+  /** Moisture of a load at production: 113 readings, 1st–99th percentile 7.01–9.89 %. */
+  intakeMoisture: { min: 6.5, max: 10.5, unit: "%", n: 113 },
+  /** Nut count of a load at production: 113 readings, 1st–99th percentile 167.12–197.88 nuts per kg. */
+  intakeNutCount: { min: 160, max: 205, unit: "nuts per kg", n: 113 },
+  /** Good kernel (production sample): 113 readings, 1st–99th percentile 210.12–257.88 g. */
+  intakeGkG: { min: 205, max: 265, unit: "g", n: 113 },
+  /** Spotted (production sample): 113 readings, 1st–99th percentile 8–28.52 g. */
+  intakeSpotG: { min: 5, max: 35, unit: "g", n: 113 },
+  /** Immature (production sample): 113 readings, 1st–99th percentile 4–28.88 g. */
+  intakeImmatureG: { min: 0, max: 35, unit: "g", n: 113 },
+  /** Oil (production sample): 113 readings, 1st–99th percentile 0–18.88 g. */
+  intakeOilG: { min: 0, max: 22, unit: "g", n: 113 },
+  /** Rejection (production sample): 113 readings, 1st–99th percentile 10.56–45.5 g. */
+  intakeRejectionG: { min: 5, max: 50, unit: "g", n: 113 },
+  /** Voids (production sample): 113 readings, 1st–99th percentile 2.48–36 g. */
+  intakeVoidsG: { min: 0, max: 40, unit: "g", n: 113 },
+  /** Shell (production sample): 113 readings, 1st–99th percentile 663.12–704.38 g. */
+  intakeShellG: { min: 655, max: 710, unit: "g", n: 113 },
+  /** Fruit waste (production sample): 113 readings, 1st–99th percentile 2–21.2 g. */
+  intakeFruitWasteG: { min: 0, max: 24, unit: "g", n: 113 },
+  /** Gross weight of a pallet: 2,960 readings, 1st–99th percentile 1,799.14–2,756.3 kg. */
+  palletGrossKg: { min: 1700, max: 2900, unit: "kg", n: 2960 },
+  /** Bags on a pallet: 2,960 readings, 1st–99th percentile 24–35 bags. */
+  palletBags: { min: 22, max: 38, unit: "bags", n: 2960 },
+  /** One weighing of empty pallets: 775 readings, 1st–99th percentile 73.75–680.26 kg. */
+  emptyPalletKg: { min: 0, max: 800, unit: "kg", n: 775 },
+  /** Gross issued with the jute bags (one load): 123 readings, 1st–99th percentile 22,520.76–244,628.65 kg. */
+  issueGrossKg: { min: 0, max: 300000, unit: "kg", n: 123 },
+  /** Bags issued to production (one load): 123 readings, 1st–99th percentile 300–3,293.24 bags. */
+  issueBags: { min: 0, max: 4000, unit: "bags", n: 123 },
+  /** Bags in the bin after drying: 123 readings, 1st–99th percentile 300–3,293.24 bags. */
+  issueBagsInStock: { min: 0, max: 4000, unit: "bags", n: 123 },
+  /** Average empty jute bag weight: 124 readings, 1st–99th percentile 0.63–0.71 kg. */
+  issueAvgBagKg: { min: 0.62, max: 0.73, unit: "kg", n: 124 },
+  /** Pallets issued with a load: 120 readings, 1st–99th percentile 10–109.05 pallets. */
+  issuePallets: { min: 0, max: 120, unit: "pallets", n: 120 },
+  /** Average pallet weight: 119 readings, 1st–99th percentile 67.48–77.48 kg. */
+  issueAvgPalletKg: { min: 66, max: 80, unit: "kg", n: 119 },
+  /** Nut count at issue: 124 readings, 1st–99th percentile 164–196.77 nuts per kg. */
+  issueNutCount: { min: 160, max: 205, unit: "nuts per kg", n: 124 },
+  /** Good kernel at issue: 124 readings, 1st–99th percentile 212.46–257.31 g. */
+  issueGkG: { min: 205, max: 265, unit: "g", n: 124 },
+  /** Moisture at issue: 125 readings, 1st–99th percentile 7.02–10.48 %. */
+  issueMoisture: { min: 6.5, max: 11, unit: "%", n: 125 },
+  /** Immature at issue: 124 readings, 1st–99th percentile 3.23–23.77 g. */
+  issueImmatureG: { min: 0, max: 30, unit: "g", n: 124 },
+  /** Spotted at issue: 124 readings, 1st–99th percentile 6.46–21.77 g. */
+  issueSpotG: { min: 4, max: 24, unit: "g", n: 124 },
+  /** Rejection at issue: 124 readings, 1st–99th percentile 14.23–51.31 g. */
+  issueRejectionG: { min: 10, max: 60, unit: "g", n: 124 },
+  /** Oil at issue: 124 readings, 1st–99th percentile 0–5 g. */
+  issueOilG: { min: 0, max: 5.5, unit: "g", n: 124 },
+  /** Voids at issue: 124 readings, 1st–99th percentile 0–38.77 g. */
+  issueVoidsG: { min: 0, max: 45, unit: "g", n: 124 },
+  /** Shell at issue: 124 readings, 1st–99th percentile 659.92–707 g. */
+  issueShellG: { min: 655, max: 715, unit: "g", n: 124 },
+  /** Nut count of a silo sample: 103 readings, 1st–99th percentile 108.02–327.84 nuts per kg. */
+  siloNutCount: { min: 50, max: 350, unit: "nuts per kg", n: 103 },
+  /** Weight of a silo sample: 103 readings, 1st–99th percentile 1,000–2,000 g. */
+  siloSampleG: { min: 900, max: 2100, unit: "g", n: 103 },
+  /** Waste truck empty (tare): 190 readings, 1st–99th percentile 5,866.6–15,372.2 kg. */
+  wasteTruckTareKg: { min: 4000, max: 17000, unit: "kg", n: 190 },
+  /** Waste truck loaded (gross): 190 readings, 1st–99th percentile 8,244.3–23,654.8 kg. */
+  wasteTruckGrossKg: { min: 6000, max: 26000, unit: "kg", n: 190 },
+  /** Waste truck net: 190 readings, 1st–99th percentile 2,373.52–9,905.3 kg. */
+  wasteTruckNetKg: { min: 1000, max: 11000, unit: "kg", n: 190 },
+  /** Price of a waste truck (HT): 190 readings, 1st–99th percentile 35,000–80,000 CFA. */
+  wasteTruckPrice: { min: 30000, max: 85000, unit: "CFA", n: 190 },
+  /** Shell truck empty (tare): 519 readings, 1st–99th percentile 14,807.2–22,528.2 kg. */
+  shellTruckTareKg: { min: 14000, max: 24000, unit: "kg", n: 519 },
+  /** Shell truck loaded (gross): 519 readings, 1st–99th percentile 37,083.4–53,082.8 kg. */
+  shellTruckGrossKg: { min: 34000, max: 56000, unit: "kg", n: 519 },
+  /** Shell truck net: 519 readings, 1st–99th percentile 15,305.4–34,395.6 kg. */
+  shellTruckNetKg: { min: 12000, max: 38000, unit: "kg", n: 519 },
 } as const satisfies Record<string, UsualRange>;
 
 export type UsualRangeKey = keyof typeof USUAL_RANGES;

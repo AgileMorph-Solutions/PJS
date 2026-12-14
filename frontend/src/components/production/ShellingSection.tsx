@@ -1,6 +1,5 @@
 import { useState, type FormEvent } from "react";
 import { formatKg } from "./batchUi";
-import { ByProductsPanel } from "./ByProductsPanel";
 import { LotStatusPill } from "./CookingSection";
 import { EntryList, Notes, type LotPermissions } from "./LotEntries";
 import { NextStep } from "./NextStep";
@@ -9,18 +8,23 @@ import { Button } from "../ui/Button";
 import { DataTable, type Column } from "../ui/DataTable";
 import { DateInput } from "../ui/DateInput";
 import { Field, Input, Select, inputClass } from "../ui/Input";
+import { CalculatedInput } from "../ui/CalculatedInput";
 import { Modal } from "../ui/Modal";
 import { api, ApiError } from "../../repository/api";
 import { canShell } from "@anagroci/contract/domain/cooking";
 import { formatDate, todayIso } from "@anagroci/contract/domain/dateFormat";
-import { SHELLING_KG_FIELDS, nextShellingStep, shellingDayError, shellingDayNotes, shellingFigures, type ShellingDayValues } from "@anagroci/contract/domain/shelling";
+import { SHELLING_FORM_FIELDS, SHELL_DUST_RATE, nextShellingStep, shellDustWorkedOut, shellingDayError, shellingDayNotes, shellingFigures, type ShellingDayValues } from "@anagroci/contract/domain/shelling";
 import type { BatchLots, LotView, ShellingDayView } from "@anagroci/contract/types/lots";
-import { PRODUCTION_PAGE_SIZE, dateCol, kgCol, numCol, pctCol } from "./columns";
+import { PRODUCTION_PAGE_SIZE, dateCol, inDetails, kgCol, numCol, pctCol } from "./columns";
 import { IconButton } from "../ui/IconButton";
 
 const pct = (n: number) => `${n.toFixed(2)} %`;
 
-/** Phase 4: first what is one Lot's (its day record, line runs and checks), then what is the factory's (shell silo, trucks). */
+/**
+ * Phase 4: one Lot's day record, line runs and checks. The shell silo, its trucks and the boiler moved to Auxiliary
+ * activities (9 Dec 2026, user): tied to production but not a step of a run, like the other trucks leaving the factory.
+ */
+
 export function ShellingSection({ data, can, onChanged }: { data: BatchLots; can: LotPermissions; onChanged: () => void }) {
   const [pickedCode, setPickedCode] = useState<string | null>(null);
   const lots = data.lots.filter((l) => canShell(l.status));
@@ -86,7 +90,6 @@ export function ShellingSection({ data, can, onChanged }: { data: BatchLots; can
           </StepCard>
         </>
       )}
-      <ByProductsPanel n={lot ? 6 : 1} data={data} can={can} onChanged={onChanged} />
     </div>
   );
 }
@@ -109,15 +112,14 @@ function DayRecords({ lot, can, onChanged }: { lot: LotView; can: LotPermissions
   const columns: Column<ShellingDayView>[] = [
     dateCol("Date", (d) => d.date),
     kgCol("Input", (d) => Number(d.inputKg)),
-    kgCol("Good kernels", (d) => d.figures.goodKg),
+    inDetails(kgCol("Good kernels", (d) => d.figures.goodKg), "Kernels"),
     kgCol("Final kernels", (d) => d.figures.finalKg, { strong: true }),
-    kgCol("Shell", (d) => d.figures.shellKg),
-    kgCol("Shell dust", (d) => d.figures.shellDustKg),
+    inDetails(kgCol("Shell", (d) => d.figures.shellKg), "Shell"),
+    inDetails(kgCol("Shell dust", (d) => d.figures.shellDustKg), "Shell"),
     { ...pctCol("Yield", (d) => d.figures.yieldPct), render: (d) => pct(d.figures.yieldPct) },
-    { ...pctCol("Realisation", (d) => d.figures.realisationPct), render: (d) => pct(d.figures.realisationPct) },
-    { ...pctCol("Wholes", (d) => d.figures.wholesPct), render: (d) => pct(d.figures.wholesPct) },
-    { ...pctCol("Uncut", (d) => d.figures.uncutPct), render: (d) => pct(d.figures.uncutPct) },
-    numCol("SHOT (lbs)", (d) => d.figures.shotLbs),
+    inDetails({ ...pctCol("Realisation", (d) => d.figures.realisationPct), render: (d) => pct(d.figures.realisationPct) }, "Percentages"),
+    inDetails({ ...pctCol("Wholes", (d) => d.figures.wholesPct), render: (d) => pct(d.figures.wholesPct) }, "Percentages"),
+    inDetails(numCol("SHOT (lbs)", (d) => d.figures.shotLbs), "Kernels"),
     ...(can.canFloor ? [{
       label: "", align: "right" as const, nowrap: true,
       render: (d: ShellingDayView) => (
@@ -131,7 +133,7 @@ function DayRecords({ lot, can, onChanged }: { lot: LotView; can: LotPermissions
       <p className="text-[13px] text-warmstone-800">Type the kg in and the kg of each output. The app works out everything else; shell is calculated, not weighed.</p>
       {can.canFloor && lot.leftToShellKg > 0 && <Button icon="add" onClick={() => setAdding(true)}>Enter the day record</Button>}
       {can.canFloor && lot.leftToShellKg <= 0 && <Button variant="secondary" icon="add" onClick={() => setAdding(true)}>Add another day</Button>}
-      {lot.shellingDays.length > 0 && <DataTable pageSize={PRODUCTION_PAGE_SIZE} columns={columns} rows={lot.shellingDays} keyFn={(d) => String(d.id)} />}
+      {lot.shellingDays.length > 0 && <DataTable pageSize={PRODUCTION_PAGE_SIZE} columns={columns} rows={lot.shellingDays} keyFn={(d) => String(d.id)} details={{ title: (d) => `Lot ${lot.code} · ${formatDate(d.date)}` }} />}
       {lot.shellingDays.length > 0 && <Notes notes={lot.shellingDays.at(-1)!.notes} />}
       {error && <p role="alert" className="text-[12px] text-danger-700">{error}</p>}
       {adding && (
@@ -177,16 +179,22 @@ function DayForm({ lot, onSaved }: { lot: LotView; onSaved: () => void }) {
       <fieldset>
         <legend className="block text-[13px] font-bold text-warmstone-900 mb-3">How many kg came out?</legend>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {SHELLING_KG_FIELDS.map(([key, label]) => (
+          {SHELLING_FORM_FIELDS.map(([key, label]) => (
             <Field key={key} label={`${label} (kg)`}><Input numeric value={v[key] ?? ""} onChange={(e) => setV((p) => ({ ...p, [key]: e.target.value }))} /></Field>
           ))}
+          {/* Worked out as 1.5 % of the input, but the client weighs it on most days (file 7): typed over, the typed kg count. */}
+          <CalculatedInput
+            label="Shell dust (kg)" typed={v.shellDustKg ?? ""} worked={v.inputKg?.trim() ? shellDustWorkedOut(v.inputKg) : null}
+            how={`${SHELL_DUST_RATE * 100} % of the input. Type the weighed kg if you have them.`} format={formatKg}
+            onChange={(shellDustKg) => setV((p) => ({ ...p, shellDustKg }))}
+          />
         </div>
       </fieldset>
       {entered && (
         <div className="rounded-xl border border-warmstone-200 bg-warmstone-50 p-4 space-y-1 text-[13px] text-warmstone-800 tabular-nums">
           <p>Good kernels = wholes + pieces = <b>{formatKg(f.goodKg)}</b> · Yield <b>{pct(f.yieldPct)}</b> · Wholes <b>{pct(f.wholesPct)}</b></p>
           <p>Final kernels = good + rejection + oil + black rejection = <b>{formatKg(f.finalKg)}</b> · Realisation <b>{pct(f.realisationPct)}</b></p>
-          <p>Shell dust = 1.5 % of input = <b>{formatKg(f.shellDustKg)}</b> · Shell = input − final − dust = <b className={f.shellKg < 0 ? "text-danger-700" : ""}>{formatKg(f.shellKg)}</b></p>
+          <p>Shell dust{(v.shellDustKg ?? "").trim() ? " (typed)" : " = 1.5 % of input"} = <b>{formatKg(f.shellDustKg)}</b> · Shell = input − final − dust = <b className={f.shellKg < 0 ? "text-danger-700" : ""}>{formatKg(f.shellKg)}</b></p>
         </div>
       )}
       <Notes notes={notes} />

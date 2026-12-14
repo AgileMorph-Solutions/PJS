@@ -55,7 +55,7 @@ export async function productionSite(scoped: string | undefined): Promise<string
 
 /**
  * Stock of every bin at the site: its own procurement receipts, plus the Lots other sites sent here on a BKT, less the
- * loads production accepted out of it (at their net weight, the same function a load's own page shows).
+ * loads production weighed out of it (at their net weight, the same function a load's own page shows).
  */
 export async function procurementBinStock(site: string): Promise<Map<string, WarehouseBinStock>> {
   // The same stock the Warehouse activities pages show, Bin moves (drying, trucks loaded from Bins) included.
@@ -181,17 +181,23 @@ const BATCH_INCLUDE = {
       btmNo: true, binCode: true, createdAt: true, createdBy: { select: { displayName: true } },
       moistureChecks: {
         select: {
-          moisture: true, decision: true, status: true, submittedById: true, reviewedById: true, submittedAt: true, reviewedAt: true, rejectReason: true,
+          point: true, moisture: true, decision: true, status: true, submittedById: true, reviewedById: true, submittedAt: true, reviewedAt: true, rejectReason: true,
           submittedBy: { select: { displayName: true } }, reviewedBy: { select: { displayName: true } },
         },
       },
-      pallets: { select: { grossKg: true, bags: true } },
+      pallets: { select: { grossKg: true, bags: true, bagsKg: true } },
       emptyPallets: { select: { weightKg: true } },
       dustKg: true, voidsKg: true, finalisedAt: true, finalisedBy: { select: { displayName: true } },
-      acceptedAt: true, acceptedBy: { select: { displayName: true } },
     },
     orderBy: { createdAt: "asc" },
   },
+  dayEnds: {
+    select: {
+      date: true, factoryBin: true, dustKg: true, voidsKg: true, savedAt: true, savedBy: { select: { displayName: true } },
+      emptyPallets: { select: { weightKg: true } },
+    },
+  },
+  takeOuts: { select: { id: true, date: true, factoryBin: true, kg: true, createdAt: true, createdBy: { select: { displayName: true } } } },
   sizingChecks: {
     select: {
       point: true, decision: true, status: true, submittedById: true, reviewedById: true, submittedAt: true, reviewedAt: true, rejectReason: true,
@@ -201,15 +207,15 @@ const BATCH_INCLUDE = {
   },
   lots: {
     select: {
-      code: true, coolingSilo: true, coolingAt: true, createdAt: true, createdBy: { select: { displayName: true } },
-      runs: { select: { createdAt: true, createdBy: { select: { displayName: true } }, kgApp: true, kgAp: true, kgA: true, kgAB: true, kgB: true, kgBC: true, kgC: true, kgD: true, kgE: true, damagedKg: true } },
+      code: true, factoryBin: true, coolingSilo: true, coolingAt: true, createdAt: true, createdBy: { select: { displayName: true } },
+      runs: { select: { createdAt: true, createdBy: { select: { displayName: true } }, kgApp: true, kgAp: true, kgA: true, kgAB: true, kgB: true, kgBC: true, kgC: true, kgD: true, kgE: true, adjustedKg: true } },
       entries: {
         select: {
           kind: true, values: true, decision: true, status: true, submittedById: true, reviewedById: true, submittedAt: true, reviewedAt: true, rejectReason: true,
           submittedBy: { select: { displayName: true } }, reviewedBy: { select: { displayName: true } },
         },
       },
-      shellingDays: { select: { inputKg: true, wholesKg: true, piecesKg: true, rejectionKg: true, oilKg: true, blackRejectionKg: true, createdAt: true, createdBy: { select: { displayName: true } } } },
+      shellingDays: { select: { inputKg: true, wholesKg: true, piecesKg: true, rejectionKg: true, oilKg: true, blackRejectionKg: true, shellDustKg: true, createdAt: true, createdBy: { select: { displayName: true } } } },
     },
   },
 } satisfies Prisma.ProductionBatchInclude;
@@ -269,8 +275,18 @@ export async function getBatch(site: string, code: string, { factory = true }: {
       },
       ...r.moistureChecks.flatMap((c) => moistureHistory(r.btmNo, c)),
       ...(r.finalisedAt ? [weighedHistory(r)] : []),
-      ...(r.acceptedAt ? [acceptedHistory(r)] : []),
     ]),
+    // Production bins (1 Dec 2026): each day's closing weights, and each take-out for calibration.
+    ...(factory ? row.dayEnds : []).map((d) => ({
+      at: d.savedAt.toISOString(),
+      text: `Day-end weights of production bin ${d.factoryBin} on ${d.date}: empty pallets ${kgText(d.emptyPallets.reduce((n, s) => n + (Number(s.weightKg) || 0), 0))}${d.dustKg ? `, dust ${kgText(Number(d.dustKg))}` : ""}${d.voidsKg ? `, voids ${kgText(Number(d.voidsKg))}` : ""}`,
+      actor: d.savedBy.displayName,
+    })),
+    ...(factory ? row.takeOuts : []).map((t) => ({
+      at: t.createdAt.toISOString(),
+      text: `${kgText(Number(t.kg))} sent from production bin ${t.factoryBin} to the silos (${t.date})`,
+      actor: t.createdBy.displayName,
+    })),
     ...(factory ? row.sizingChecks : []).flatMap((c) => [
       ...reviewedHistory(
         `Sizing check (QC-2), ${samplingPointLabel(c.point as SamplingPoint)}: ${SIZING_DECISION_LABELS[c.decision as SizingDecision]}`,
@@ -300,12 +316,13 @@ type CheckForHistory = BatchRow["rcnReceipts"][number]["moistureChecks"][number]
 /** A floor record is one line; a check reads like any other. Machine samples run to hundreds, so only checks with a decision are told one by one. */
 function lotHistory(l: BatchRow["lots"][number]): BatchHistoryEntry[] {
   return [
-    ...l.runs.map((r) => ({
-      at: r.createdAt.toISOString(),
-      text: `Lot ${l.code} cooked: ${kgText(sizesTotal({ App: r.kgApp ?? undefined, Ap: r.kgAp ?? undefined, A: r.kgA ?? undefined, AB: r.kgAB ?? undefined, B: r.kgB ?? undefined, BC: r.kgBC ?? undefined, C: r.kgC ?? undefined, D: r.kgD ?? undefined, E: r.kgE ?? undefined }))}${Number(r.damagedKg) > 0 ? `, of which ${kgText(Number(r.damagedKg))} damaged or spoiled` : ""}`,
-      actor: r.createdBy.displayName,
-    })),
-    ...(l.coolingAt ? [{ at: l.createdAt.toISOString(), text: `Lot ${l.code} in cooling silo ${l.coolingSilo} from ${l.coolingAt.replace("T", " ")}`, actor: l.createdBy.displayName }] : []),
+    ...l.runs.map((r) => {
+      const sized = sizesTotal({ App: r.kgApp ?? undefined, Ap: r.kgAp ?? undefined, A: r.kgA ?? undefined, AB: r.kgAB ?? undefined, B: r.kgB ?? undefined, BC: r.kgBC ?? undefined, C: r.kgC ?? undefined, D: r.kgD ?? undefined, E: r.kgE ?? undefined });
+      const adjusted = Number(r.adjustedKg) > 0 ? `${sized > 0 ? ", plus" : ","} ${kgText(Number(r.adjustedKg))} adjusted quantity` : "";
+      // A Lot started in the app has no kg on its row: its cooker loads are its cooking.
+      return { at: r.createdAt.toISOString(), text: sized > 0 ? `Lot ${l.code} cooked: ${kgText(sized)}${adjusted}` : `Lot ${l.code} started${l.factoryBin ? ` from production bin ${l.factoryBin}` : ""}${adjusted}`, actor: r.createdBy.displayName };
+    }),
+    ...(l.coolingAt ? [{ at: l.createdAt.toISOString(), text: `Lot ${l.code} finished cooking at ${l.coolingAt.replace("T", " ")}${l.coolingSilo ? `, cooling silo ${l.coolingSilo}` : ""}`, actor: l.createdBy.displayName }] : []),
     ...l.entries.filter((e) => ENTRY_DEFS[e.kind as EntryKind].decision).flatMap((e) => {
       const def = ENTRY_DEFS[e.kind as EntryKind];
       // Name what the check was about: the stream for QC-7.
@@ -315,7 +332,7 @@ function lotHistory(l: BatchRow["lots"][number]): BatchHistoryEntry[] {
       return reviewedHistory(`Lot ${l.code} ${def.check}${about}: ${said}`, `Lot ${l.code} ${def.check}`, e);
     }),
     ...l.shellingDays.map((d) => {
-      const f = shellingFigures({ inputKg: d.inputKg, wholesKg: d.wholesKg ?? "", piecesKg: d.piecesKg ?? "", rejectionKg: d.rejectionKg ?? "", oilKg: d.oilKg ?? "", blackRejectionKg: d.blackRejectionKg ?? "" });
+      const f = shellingFigures({ inputKg: d.inputKg, wholesKg: d.wholesKg ?? "", piecesKg: d.piecesKg ?? "", rejectionKg: d.rejectionKg ?? "", oilKg: d.oilKg ?? "", blackRejectionKg: d.blackRejectionKg ?? "", shellDustKg: d.shellDustKg ?? "" });
       return { at: d.createdAt.toISOString(), text: `Lot ${l.code} shelled: ${kgText(Number(d.inputKg))} in, ${kgText(f.finalKg)} kernels (${f.yieldPct.toFixed(2)} % good), ${kgText(f.shellKg)} shell`, actor: d.createdBy.displayName };
     }),
   ];
@@ -331,18 +348,8 @@ function weighedHistory(r: BatchRow["rcnReceipts"][number]): BatchHistoryEntry {
   const t = loadTotals(r);
   return {
     at: r.finalisedAt!.toISOString(),
-    text: `BTM ${r.btmNo} weighed: ${t.pallets} pallet${t.pallets === 1 ? "" : "s"}, net ${kgText(t.netKg)}`,
+    text: `BTM ${r.btmNo} weighed: ${t.pallets} pallet${t.pallets === 1 ? "" : "s"}, net ${kgText(t.netKg)} out of ${r.binCode}, ${kgText(t.toSilosKg)} into the silos`,
     actor: r.finalisedBy?.displayName ?? null,
-  };
-}
-
-/** No actor for a load in the silos before acceptance existed: nobody accepted it in the app. */
-function acceptedHistory(r: BatchRow["rcnReceipts"][number]): BatchHistoryEntry {
-  const t = loadTotals(r);
-  return {
-    at: r.acceptedAt!.toISOString(),
-    text: `BTM ${r.btmNo} accepted by production: net ${kgText(t.netKg)} out of ${r.binCode}, ${kgText(t.toSilosKg)} into the silos`,
-    actor: r.acceptedBy?.displayName ?? null,
   };
 }
 
@@ -351,7 +358,9 @@ function acceptedHistory(r: BatchRow["rcnReceipts"][number]): BatchHistoryEntry 
  * Only a direct entry is reviewed by its own author: a submitter can't approve.
  */
 function moistureHistory(btmNo: string, c: CheckForHistory): BatchHistoryEntry[] {
-  return reviewedHistory(`BTM ${btmNo} moisture ${c.moisture} %, ${MOISTURE_DECISION_LABELS[c.decision as MoistureDecision]}`, `BTM ${btmNo} moisture check`, c);
+  // The intake check reads as it always has; the one at issue says so (4 Dec 2026).
+  const at = c.point === "issue" ? " at issue" : "";
+  return reviewedHistory(`BTM ${btmNo} moisture${at} ${c.moisture} %, ${MOISTURE_DECISION_LABELS[c.decision as MoistureDecision]}`, `BTM ${btmNo} moisture check${at}`, c);
 }
 
 type ReviewedForHistory = Pick<CheckForHistory, "status" | "submittedById" | "reviewedById" | "submittedAt" | "reviewedAt" | "rejectReason" | "submittedBy" | "reviewedBy">;

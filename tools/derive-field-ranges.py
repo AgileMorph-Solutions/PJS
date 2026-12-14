@@ -25,6 +25,8 @@ import openpyxl
 
 ROOT = Path(__file__).resolve().parents[1]
 SHEETS = ROOT / "docs/Procurement/new sheets"
+PRODUCTION = ROOT / "docs/Production"
+UPDATED_PRODUCTION = ROOT / "docs/updated-production-files"
 OUT_TS = ROOT / "packages/contract/src/data/fieldRanges.ts"
 OUT_MD = ROOT / "docs/FIELD_RANGES.md"
 
@@ -36,9 +38,27 @@ AL = ("ANAGROCI DATA PROCUREMENT 2026.xlsx", "Warehouse activity Ledger", 1)
 DI = ("Suppliers Offloading_Bouake Warehouse Report.xlsx", "DISCHARGEMENT", 4)
 CH = ("Dispatch RCN from Bouake Warehouse Report.xlsx", "CHARGEMENT", 4)
 YK = ("Bouake RCN Receiving at Factory Report.xlsx", "Bouake Stock Reciving", 6)
+# Production's intake (30 Nov 2026, user: the production intake forms get the same ranges): its tally sheet (one row per
+# pallet on the scale; the empty pallets' weighings, dust and voids on the load's rows) and its quality report (one row per
+# load's sample). A fourth element names the folder, when it isn't procurement's.
+PT = ("19.RCN Receipts Tally Sheet.xlsx", "Online", 2, PRODUCTION)
+PQ = ("2. Input RCN Quality report.xlsx", "2. Input RCN Quality report", 2, PRODUCTION)
+# The warehouse's side of a load given to production: one row per BTM (and source bin), its net weighed at issue.
+IP = ("Factory Warehouse RCN Transfer to Production Report.xlsx", "Issued to Production Section", 5)
+# The silo check (QC-2): one row per sample from a silo, after sizing. Its visible tab; the hidden Sheet1 is kernels.
+WM = ("24. Wholes Manual Calibration.xlsx", "Sheet2", 3, PRODUCTION)
+# The trucks that take a by-product away (9 Dec 2026, user: ranges for the truck form, from the updated production files):
+# waste (calibration dust, cooking waste water, shell dust…) and shell. Their loads differ a lot (a shell truck carries
+# ~15-35 t, a waste truck ~2-10 t), so each register keeps its own ranges.
+WD = ("14. Waste Management Dispatch Tracker.xlsx", "Waste management Tracker", 5, UPDATED_PRODUCTION)
+SD = ("15. Shell Dispatch Tracker.xlsx", "Shell Sales", 7, UPDATED_PRODUCTION)
+# Sheets that end in a grand-total row (no S.No, every column summed): only rows with a serial number are readings.
+NUMBERED = {PT, IP, WD, SD}
 
 SHORT = {TR: "Truck Reception", WR: "Warehouse Receiving", DB: "Drying Batch", AL: "Warehouse activity Ledger",
-         DI: "Bouaké offloading (DISCHARGEMENT)", CH: "Bouaké dispatch (CHARGEMENT)", YK: "Yakro receiving"}
+         DI: "Bouaké offloading (DISCHARGEMENT)", CH: "Bouaké dispatch (CHARGEMENT)", YK: "Yakro receiving",
+         PT: "Production RCN Receipts Tally Sheet", PQ: "Production Input RCN Quality report", WM: "Production silo check (Wholes Manual Calibration)", IP: "Factory Warehouse transfer to production",
+         WD: "Waste Management Dispatch Tracker", SD: "Shell Dispatch Tracker"}
 
 
 def col(sheet, column, zero_blank=False, kind=None):
@@ -91,6 +111,51 @@ MEASURES = [
     ("destackedBags", "Destacking", "bags", [col(AL, 5, True, "DESTA")]),
     # Bags stacked within the same Bin (3 Dec 2026, user): the ledger's "Staking" rows.
     ("stackedBags", "Stacking", "bags", [col(AL, 5, True, "^STAK")]),
+    # Production intake: a load's sample at the factory, after the warehouse stored (and maybe dried) it — its own readings,
+    # so the warehouse's ranges stay what the warehouse sheets say.
+    ("intakeMoisture", "Moisture of a load at production", "%", [col(PQ, 10, True)]),
+    ("intakeNutCount", "Nut count of a load at production", "nuts per kg", [col(PQ, 9, True)]),
+    ("intakeGkG", "Good kernel (production sample)", "g", [col(PQ, 12, True)]),
+    ("intakeSpotG", "Spotted (production sample)", "g", [col(PQ, 13)]),
+    ("intakeImmatureG", "Immature (production sample)", "g", [col(PQ, 14)]),
+    ("intakeOilG", "Oil (production sample)", "g", [col(PQ, 15)]),
+    ("intakeRejectionG", "Rejection (production sample)", "g", [col(PQ, 16)]),
+    ("intakeVoidsG", "Voids (production sample)", "g", [col(PQ, 17)]),
+    ("intakeShellG", "Shell (production sample)", "g", [col(PQ, 18, True)]),
+    ("intakeFruitWasteG", "Fruit waste (production sample)", "g", [col(PQ, 19)]),
+    # Production intake: the scale
+    ("palletGrossKg", "Gross weight of a pallet", "kg", [col(PT, 9, True)]),
+    ("palletBags", "Bags on a pallet", "bags", [col(PT, 10, True)]),
+    ("emptyPalletKg", "One weighing of empty pallets", "kg", [col(PT, 12, True)]),
+    # No dust or voids range: the sheet has them for 24 loads only (BTM 109–130), too few to say what is usual.
+    # The rest of the warehouse's issue (4 Dec 2026, user: the warehouse side of the transfer-to-production report). Its
+    # own sample readings, not production's: they differ on all 104 BTMs both sheets have.
+    ("issueGrossKg", "Gross issued with the jute bags (one load)", "kg", [col(IP, 27, True)]),
+    ("issueBags", "Bags issued to production (one load)", "bags", [col(IP, 20, True)]),
+    ("issueBagsInStock", "Bags in the bin after drying", "bags", [col(IP, 19, True)]),
+    ("issueAvgBagKg", "Average empty jute bag weight", "kg", [col(IP, 21, True)]),
+    ("issuePallets", "Pallets issued with a load", "pallets", [col(IP, 23, True)]),
+    ("issueAvgPalletKg", "Average pallet weight", "kg", [col(IP, 24, True)]),
+    ("issueNutCount", "Nut count at issue", "nuts per kg", [col(IP, 9, True)]),
+    ("issueGkG", "Good kernel at issue", "g", [col(IP, 10, True)]),
+    ("issueMoisture", "Moisture at issue", "%", [col(IP, 11, True)]),
+    ("issueImmatureG", "Immature at issue", "g", [col(IP, 12)]),
+    ("issueSpotG", "Spotted at issue", "g", [col(IP, 13)]),
+    ("issueRejectionG", "Rejection at issue", "g", [col(IP, 14)]),
+    ("issueOilG", "Oil at issue", "g", [col(IP, 15)]),
+    ("issueVoidsG", "Voids at issue", "g", [col(IP, 16)]),
+    ("issueShellG", "Shell at issue", "g", [col(IP, 17, True)]),
+    # The silo check (4 Dec 2026, user: validation on the Check a silo form)
+    ("siloNutCount", "Nut count of a silo sample", "nuts per kg", [col(WM, 5, True)]),
+    ("siloSampleG", "Weight of a silo sample", "g", [col(WM, 6, True)]),
+    # A truck taking a by-product away: weighed empty, then loaded. Price (HT) is per truck, as the tracker writes it.
+    ("wasteTruckTareKg", "Waste truck empty (tare)", "kg", [col(WD, 7, True)]),
+    ("wasteTruckGrossKg", "Waste truck loaded (gross)", "kg", [col(WD, 8, True)]),
+    ("wasteTruckNetKg", "Waste truck net", "kg", [col(WD, 9, True)]),
+    ("wasteTruckPrice", "Price of a waste truck (HT)", "CFA", [col(WD, 12, True)]),
+    ("shellTruckTareKg", "Shell truck empty (tare)", "kg", [col(SD, 7, True)]),
+    ("shellTruckGrossKg", "Shell truck loaded (gross)", "kg", [col(SD, 8, True)]),
+    ("shellTruckNetKg", "Shell truck net", "kg", [col(SD, 9, True)]),
 ]
 
 
@@ -133,8 +198,8 @@ _cache = {}
 
 def rows_of(sheet):
     if sheet not in _cache:
-        file, name, header = sheet
-        wb = openpyxl.load_workbook(SHEETS / file, read_only=True, data_only=True)
+        file, name, header, *folder = sheet
+        wb = openpyxl.load_workbook((folder[0] if folder else SHEETS) / file, read_only=True, data_only=True)
         _cache[sheet] = list(wb[name].iter_rows(values_only=True))[header:]
     return _cache[sheet]
 
@@ -144,6 +209,8 @@ def values(spec):
     for r in rows_of(spec["sheet"]):
         kind, activity = spec["kind"], str(r[1] if len(r) > 1 else "").strip().upper()
         if kind and not (activity.startswith(kind[1:]) if kind.startswith("^") else kind in activity):
+            continue
+        if spec["sheet"] in NUMBERED and num(r[0]) is None:
             continue
         v = num(r[spec["column"] - 1]) if spec["column"] - 1 < len(r) else None
         if v is None or (spec["zero_blank"] and v == 0) or v < 0:

@@ -50,8 +50,8 @@ export function ProductionRunsPage() {
         kicker="Production"
         title="Production runs"
         lede={perm.seeFactory
-          ? "A production run is the warehouse bins sent to the factory floor together. Open one to accept its loads and work every stage after: cooking, shelling and colour sorting."
-          : "A production run is the warehouse bins sent to the factory floor together. Open one to record its loads: the moisture check and the weighing. Production accepts each load you finish."}
+          ? "A production run is the warehouse bins sent to the factory floor together. Open one to weigh its loads and work every stage after: cooking, shelling and colour sorting."
+          : "A production run is the warehouse bins sent to the factory floor together. Open one to record its loads: the moisture check and the weighing. Production weighs each load you send."}
         actions={
           <div className="flex flex-wrap items-center gap-3">
             <ProductionFactorySwitcher />
@@ -74,12 +74,12 @@ export function ProductionRunsPage() {
         />
       )}
       {logOpen && <WorkbookUploadLog onClose={() => setLogOpen(false)} />}
-      <FilterBar>
-        <input placeholder="Search run ID, name or bin…" value={search.q} onChange={(e) => search.setQ(e.target.value)} className="w-full sm:w-72" />
-      </FilterBar>
       {error && <p role="alert" className="text-[13px] text-danger-700">{error}</p>}
       {!loading && (
-        <DataTable pageSize={PRODUCTION_PAGE_SIZE}
+        <DataTable
+            toolbar={<FilterBar embedded>
+        <input placeholder="Search run ID, name or bin…" value={search.q} onChange={(e) => search.setQ(e.target.value)} className="w-full sm:w-72" />
+            </FilterBar>} pageSize={PRODUCTION_PAGE_SIZE}
           columns={columns}
           rows={search.filtered}
           keyFn={(r) => r.code}

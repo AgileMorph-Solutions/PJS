@@ -4,6 +4,7 @@
  * about (a truck's empty readings, a drying round waiting for its check, a load waiting for moisture…), so the list can't
  * disagree with the pages the checks are taken on. Sections and their rules are the contract's (domain/qualityChecks.ts).
  */
+import { qualityAt } from "@anagroci/contract/domain/rcnReceipt";
 import { missingFields, phaseFor, PHASES, stageGate } from "@anagroci/contract/domain/phaseGate";
 import {
   QUALITY_SUBMISSION_INFO, formSubmissionSection, sectionsAt, sortQualityItems,
@@ -141,6 +142,7 @@ function requestItems(requests: QualityRequestView[], waiting: Set<string>): Qua
   for (const r of requests) {
     // A used one is its round's check now: warehouseFormItems lists it with the round. An answered one is approved.
     if (r.kind !== "drying_before" || r.scope.kind === "round" || r.status !== "open" || waiting.has(`drying_before:${requestTargetId(r.id)}`)) continue;
+    if (r.scope.kind === "load") continue;
     const place: QualityCheckPlace = r.scope.kind === "receipt" ? { kind: "receipt", receiptId: r.scope.receiptId } : { kind: "bin", binCode: r.scope.binCode };
     out.push({
       key: `request-${r.id}`, section: "drying", title: QUALITY_SUBMISSION_INFO.drying_before.title, reference: r.reference, warehouse: r.warehouse,
@@ -160,12 +162,25 @@ async function productionItems(site: string): Promise<QualityCheckItem[]> {
 
   for (const r of await listRcnReceipts(site)) {
     const reference = `Load ${r.id} · BTM ${r.btmNo} from ${r.binCode} · ${runName(r.batchCode)}`;
-    const link = { kind: "run" as const, runCode: r.batchCode, stage: "intake", loadId: r.id };
-    if (r.status === "waiting_for_moisture" || r.status === "on_hold") {
-      out.push({ key: `load-${r.id}`, section: "production_intake", title: r.status === "on_hold" ? "Moisture check again (load on hold)" : "Moisture check of the load", reference, warehouse: site, state: "to_do", missing: ["Moisture", "Nut count", "Decision"], since: r.createdAt, link });
-    }
-    for (const c of r.moistureChecks.filter((x) => x.status === "submitted")) {
-      out.push({ key: `load-check-${c.id}`, section: "production_intake", title: "Moisture check of the load", reference, warehouse: site, state: "waiting_approval", context: `Moisture ${c.moisture} % · nut count ${c.nutCount}`, missing: [], since: c.submittedAt, link });
+    // Only the intake check: QFS no longer checks the load at issue (user, 8 Dec 2026).
+    for (const point of ["intake"] as const) {
+      const { checks, quality, request: ask } = qualityAt(r, point);
+      const section = "production_intake";
+      const title = "Quality check of the load";
+      const link = { kind: "load" as const, runCode: r.batchCode, loadId: r.id, point };
+      // Only what the Warehouse Incharge asked for (30 Nov 2026): a load nobody asked about isn't the QFS Officer's yet.
+      if (quality === "asked" && ask) {
+        // Their last check on this ask turned down: theirs to take again, with the reason.
+        const rejected = checks.filter((c) => c.status === "rejected" && c.submittedAt >= ask.askedAt).at(-1);
+        out.push({
+          key: `load-${point}-${r.id}`, section, title: checks.some((c) => c.status === "approved") ? `${title}, again` : title,
+          reference, warehouse: site, state: rejected ? "rejected" : "to_do", note: rejected?.rejectReason ?? undefined,
+          live: { by: ask.askedBy, since: ask.askedAt }, missing: ["Moisture", "Nut count", "Result"], since: ask.askedAt, link,
+        });
+      }
+      for (const c of checks.filter((x) => x.status === "submitted")) {
+        out.push({ key: `load-check-${c.id}`, section, title, reference, warehouse: site, state: "waiting_approval", context: `Moisture ${c.moisture} % · nut count ${c.nutCount}`, missing: [], since: c.submittedAt, link });
+      }
     }
   }
 
@@ -182,8 +197,8 @@ async function productionItems(site: string): Promise<QualityCheckItem[]> {
 
   for (const lot of await listLots(site)) {
     const reference = `Lot ${lot.code} · ${runName(lot.batchCode)}`;
-    if (lot.coolingSilo && (lot.coolingCheck === "not_checked" || lot.coolingCheck === "wait")) {
-      out.push({ key: `qc4-${lot.code}`, section: "production", title: lot.coolingCheck === "wait" ? "QC-4 moisture and temperature, again" : "QC-4 moisture and temperature", reference, warehouse: site, state: "to_do", context: `In cooling silo ${lot.coolingSilo} since ${lot.coolingAt ?? "-"}`, missing: ["Moisture", "Temperature", "Result"], since: lot.coolingAt, link: { kind: "run", runCode: lot.batchCode, stage: "cooking" } });
+    if (lot.coolingAt && (lot.coolingCheck === "not_checked" || lot.coolingCheck === "wait")) {
+      out.push({ key: `qc4-${lot.code}`, section: "production", title: lot.coolingCheck === "wait" ? "QC-4 moisture and temperature, again" : "QC-4 moisture and temperature", reference, warehouse: site, state: "to_do", context: `In the cooling silos${lot.coolingSilos.length ? ` ${lot.coolingSilos.map((c) => c.silo).filter(Boolean).join(", ")}` : lot.coolingSilo ? ` ${lot.coolingSilo}` : ""} since ${lot.coolingAt.replace("T", " ")}`, missing: ["Moisture", "Temperature", "Result"], since: lot.coolingAt, link: { kind: "run", runCode: lot.batchCode, stage: "cooking" } });
     }
     for (const [stream, state] of Object.entries(lot.sortChecks)) {
       if (state === "not_checked" || state === "resort") {

@@ -25,7 +25,7 @@ const RUN = "PAP-ANA-03B";
 const LOT = "ANG26Z01";
 const GRN = "GRN Weight (kept separate from Gross/Net/Paid)";
 // Only Admin and the Production Incharge upload the file (18 Nov 2026), all of it at once, with no approval after: the
-// load it finishes is accepted by the upload itself. The Warehouse Incharge records loads on screen and sees only intake.
+// load it finishes is in the silos by its final weight. The Warehouse Incharge records loads on screen and sees only intake.
 type Who = "wi" | "pi";
 const cookies: Record<Who, string> = { wi: "", pi: "" };
 const isIntake = (title: string) => INTAKE_TABS.includes(TABS.find((t) => t.title === title)!.id);
@@ -46,6 +46,8 @@ async function cleanup() {
   await prisma.rcnEmptyPalletStack.deleteMany({ where: atLoad });
   await prisma.rcnMoistureCheck.deleteMany({ where: atLoad });
   await prisma.rcnReceipt.deleteMany({ where: { batch: { warehouse: SITE } } });
+  await prisma.dayEndWeight.deleteMany({ where: { batch: { warehouse: SITE } } });
+  await prisma.productionBinTakeOut.deleteMany({ where: { batch: { warehouse: SITE } } });
   await prisma.productionBatch.deleteMany({ where: { warehouse: SITE } });
   await prisma.receipt.deleteMany({ where: { warehouse: SITE } });
   await prisma.bin.deleteMany({ where: { code: { startsWith: "PAP-" } } });
@@ -141,34 +143,33 @@ const DATA: Record<string, Row[]> = {
     { "Batch Name": RUN, Date: D(22), "Sampling Point": "A", "Sample Qty (gm)": 1000, A: 1000, Result: "OK" },
     { "Batch Name": RUN, Date: D(22), "Sampling Point": "B", "Sample Qty (gm)": 1000, B: 900, BC: 100, Result: "Fail" },
   ],
-  "6. Cooking Process": [{ "Batch Name": RUN, "Lot No": LOT, Date: D(23), "Size A (24mm)": 1500, "Damaged / Spoiled (kg)": 20 }],
+  "6. Cooking Process": [{ "Batch Name": RUN, "Lot No": LOT, Date: D(23), "Size A (24mm)": 1500, "Adjusted Quantity": 20 }],
   "7. Cooking Cycles Monitoring": [{
     "Lot No": LOT, DATE: D(23), "Cooker No": "C1", "Size Description": "A", "Start Time": "06:00", "End Time": "07:00", "Set temperature (deg C)": 100,
-    "Set Pressure (bar)": 2, "Bin No": "ANA-03B", "Silo Name": "S-A", "Gate No": "2", "Quantity (kg's)": 1500,
+    "Set Pressure (bar)": 2, "Bin No": "ANA-03B", "Silo Name": "A1", "Gate No": "2", "Quantity (kg's)": 1500,
   }],
-  "11. Shelling Process": [{ "Lot No": LOT, Date: D(24), "Input Quantity (Kg's)": 1500, "Wholes (kg's)": 400, "Pieces (kg's)": 10 }],
-  "12. Shelling Line wise Data": [{
+  "10. Shelling Process": [{ "Lot No": LOT, Date: D(24), "Input Quantity (Kg's)": 1500, "Wholes (kg's)": 400, "Pieces (kg's)": 10 }],
+  "11. Shelling Line wise Data": [{
     "Lot number": LOT, Date: D(24), Line: "A1", Size: "A", "Input Qty": 1500, "Start Time": "08:00", "End Time": "12:00", "Uncut Qty": 20,
     "Uncut Start Time": "12:10", "Uncut End Time": "12:40", "Breakdown Time (mins)": "00:15",
   }],
-  "13. Shelling Machine Frequency": [{ "Lot Number": LOT, Date: D(24), Line: "A1", Material: "A", "Machine No": 3, "Per minutes": 500 }],
-  "14. Shelling Machine Quality": [{ "Lot No": LOT, Date: D(24), Shift: "A", Line: "A1", "Machine No": 3, "Sample Qty (g)": 1000, "Wholes (g)": 900, "Pieces (g)": 50, Shell: 50 }],
-  "16. Shell Waste Sample": [{ "Lot No": LOT, Date: D(24), "Sampling Point": "Line 1", "Sample Qty (g)": 1000, "Brokens (g)": 5, "Shell (g)": 995 }],
+  "12. Shelling Machine Frequency": [{ "Lot Number": LOT, Date: D(24), Line: "A1", Material: "A", "Machine No": 3, "Per minutes": 500 }],
+  "13. Shelling Machine Quality": [{ "Lot No": LOT, Date: D(24), Shift: "A", Line: "A1", "Machine No": 3, "Sample Qty (g)": 1000, "Wholes (g)": 900, "Pieces (g)": 50, Shell: 50 }],
+  "15. Shell Waste Sample": [{ "Lot No": LOT, Date: D(24), "Sampling Point": "Line 1", "Sample Qty (g)": 1000, "Brokens (g)": 5, "Shell (g)": 995 }],
   // Both sides of the colour sorter on the client's one sheet, told apart by the Sampling Point.
-  "17. Shelled Kernels Quality": [
+  "16. Shelled Kernels Quality": [
     { "Lot No": LOT, Date: D(25), "Sampling Point": "Before CS", Stream: "Wholes", Sizes: "A++ to B", Shift: "A", "Sample Qty (g)": 1000, "Wholes (g)": 950, "Brokens (g)": 30, "Shell (g)": 20 },
     { "Lot No": LOT, Date: D(25), "Sampling Point": "After CS", Stream: "Wholes", Sizes: "A++ to B", Shift: "A", "Sample Qty (g)": 1000, "Wholes (g)": 990, "Shell (g)": 10, Result: "OK" },
     { "Lot No": LOT, Date: D(25), "Sampling Point": "After CS", Stream: "Pieces", Sizes: "A++ to B", Shift: "A", "Sample Qty (g)": 1000, "Brokens (g)": 990, "Shell (g)": 10, Result: "OK" },
   ],
-  "18. Boiler Consumption": [{ DATE: D(25), "QTY Consumed (Kg's)": 10, "Running Hours": 8 }],
+  "17. Boiler Consumption": [{ DATE: D(25), "QTY Consumed (Kg's)": 10, "Running Hours": 8 }],
   // The load's 2.5 kg of dust leaves as "Calibration Dust", as file 15 calls it.
-  "19. Waste Management Dispatch": [{ DATE: D(25), "TRUCK NO": "PAP-W1", "TARE WEIGHT": 1000, "GROSS WEIGHT": 1002, Vendor: "Waste Co", Category: "Calibration Dust", "Documents Checked": "Yes", "Gate Pass No": "GP-PAP-W" }],
-  "20. Shell Dispatch Tracker": [{ DATE: D(25), "TRUCK NO": "PAP-T1", "Documents Checked": "Yes", "TARE WEIGHT": 1000, "GROSS WEIGHT": 1010, Vendor: "MTL", "Gate Pass No": "GP-PAP" }],
+  "18. Waste Management Dispatch": [{ DATE: D(25), "TRUCK NO": "PAP-W1", "TARE WEIGHT": 1000, "GROSS WEIGHT": 1002, Vendor: "Waste Co", Category: "Calibration Dust", "Documents Checked": "Yes" }],
+  "19. Shell Dispatch Tracker": [{ DATE: D(25), "TRUCK NO": "PAP-T1", "Documents Checked": "Yes", "TARE WEIGHT": 1000, "GROSS WEIGHT": 1010, Vendor: "MTL" }],
   "5. Silo Moves": [{ Date: D(22), "From Silo": "B", "To Silo": "BC", "Kg Moved": 100 }],
-  "8. Cooking Waste Water": [{ "Lot No": LOT, Date: D(23), "Quantity (kg)": 300, Tank: "T1" }],
-  "9. Cooling": [{ "Lot No": LOT, "Cooling Silo": "CS-1", "Date In": D(23), "Time In": "12:00" }],
-  "10. Cooling Checks": [{ "Lot No": LOT, Date: D(24), "Time of the check": "13:00", "Moisture (%)": 9, "Temperature (°C)": 30, Result: "OK" }],
-  "15. Uncut Checks": [{ "Lot No": LOT, Date: D(24), Line: "A1", "Uncut (kg)": 20, "Repassed?": "Yes" }],
+  "8. Cooling": [{ "Lot No": LOT, "Cooling Silo": "B1", "Date In": D(23), "Time In": "12:00" }],
+  "9. Cooling Checks": [{ "Lot No": LOT, Date: D(24), "Time of the check": "13:00", "Moisture (%)": 9, "Temperature (°C)": 30, Result: "OK" }],
+  "14. Uncut Checks": [{ "Lot No": LOT, Date: D(24), Line: "A1", "Uncut (kg)": 20, "Repassed?": "Yes" }],
 };
 
 /** The downloaded sample with DATA typed into it, under the sample's own headers. */
@@ -236,7 +237,7 @@ describe("the filled-in sample, uploaded once by the Production Incharge", () =>
     expect(await prisma.rcnReceipt.count({ where: { batch: { warehouse: SITE } } })).toBe(0);
   });
 
-  it("applies the whole file, no approval left waiting: the load is weighed, its check approved, and accepted before it is cooked", async () => {
+  it("applies the whole file, no approval left waiting: the load is weighed, its check approved, and in the silos before it is cooked", async () => {
     const p = await upload(await filledSample(), "pi");
     expect((await commit(p.token, "pi")).totalCreated).toBe(rowsOf(TABS.map((t) => t.title)));
   });
@@ -254,9 +255,9 @@ describe("every phase came out as the rows say", () => {
     expect(runs).toEqual([expect.objectContaining({ code: "PR-PAP-2026-001", name: RUN, binCodes: ["PAP-03B", "PAP-10"], status: "in_process" })]);
   });
 
-  it("Intake & Calibration: the load passed moisture, was weighed, accepted by production, and is in the silos", async () => {
+  it("Intake & Calibration: the load passed moisture, and was weighed, which put it in the silos", async () => {
     const load = (await api(`/rcn-receipts?batch=${RUN}`)).find((r: { btmNo: string }) => r.btmNo === "901");
-    expect(load).toMatchObject({ btmNo: "901", binCode: "PAP-03B", status: "calibrated", acceptance: { acceptedBy: "pi" } });
+    expect(load).toMatchObject({ btmNo: "901", binCode: "PAP-03B", status: "calibrated" });
     expect(load.moistureChecks.map((c: { decision: string; status: string }) => [c.decision, c.status])).toEqual([["ok", "approved"]]);
     expect(load.pallets).toHaveLength(2);
     expect(load.finalWeight).toMatchObject({ dustKg: "2.5" });
@@ -264,7 +265,7 @@ describe("every phase came out as the rows say", () => {
 
   it("Calibration: the silos hold the load's total less what was cooked; a move changes no total; the failed silo was re-sized", async () => {
     const cal = await api(`/batches/${RUN}/calibration`);
-    expect(cal.silos).toEqual({ inKg: 4_538.9, cookedKg: 1_500, stockKg: 3_038.9 });
+    expect(cal.silos).toEqual({ inKg: 4_538.9, cookedKg: 1_500, stockKg: 3_038.9, pendingGrossKg: 0 });
     expect(cal.silos.inKg).toBe(4_538.9);
     expect(cal.siloChecks.A.state).toBe("ok");
     expect(cal.siloChecks.B.state).toBe("re_sized");
@@ -273,10 +274,11 @@ describe("every phase came out as the rows say", () => {
   it("Cooking, Shelling and Colour sorting: the Lot went all the way, with every check on record", async () => {
     const data = await api(`/batches/${RUN}/lots`);
     const lot = data.lots.find((l: { code: string }) => l.code === LOT);
-    expect(lot).toMatchObject({ status: "colour_sorted", totalKg: 1500, damagedKg: 20, coolingSilo: "CS-1", coolingCheck: "ok" });
+    // The cooker log's 1,500 kg of size A, plus the report's 20 kg adjusted quantity (Dec 2026); the report and log agree.
+    expect(lot).toMatchObject({ status: "colour_sorted", totalKg: 1520, adjustedKg: 20, sizesFrom: "cooker_log", cookNotes: [], coolingSilo: "B1", coolingCheck: "ok" });
     expect(lot.shellingDays).toHaveLength(1);
     const kinds = lot.entries.map((e: { kind: string }) => e.kind).sort();
-    expect(kinds).toEqual(["cooker_log", "line_run", "qc4", "qc5_capacity", "qc5_frequency", "qc6", "qc7_after", "qc7_after", "qc7_before", "qty1", "waste_water"]);
+    expect(kinds).toEqual(["cooker_log", "line_run", "qc4", "qc5_capacity", "qc5_frequency", "qc6", "qc7_after", "qc7_after", "qc7_before", "qty1"]);
     // The Production Incharge's own checks are approved as they are saved, from a file as on screen.
     expect(lot.entries.every((e: { status: string }) => e.status === "approved")).toBe(true);
   });

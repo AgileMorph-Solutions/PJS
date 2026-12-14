@@ -41,3 +41,40 @@ moisture over 100 %, more than the 1,000 g sample) is refused.
 | Re-bagging (`rebaggedBags`) | **0 – 350 bags** | 171 | 19 – 315 | 7 – 1,019 | 1 | Warehouse activity Ledger |
 | Destacking (`destackedBags`) | **0 – 4,000 bags** | 158 | 300 – 3,237.94 | 67 – 3,655 | 0 | Warehouse activity Ledger |
 | Stacking (`stackedBags`) | **0 – 3,000 bags** | 239 | 332.7 – 2,361.72 | 57 – 2,772 | 0 | Warehouse activity Ledger |
+| Moisture of a load at production (`intakeMoisture`) | **6.5 – 10.5 %** | 113 | 7.01 – 9.89 | 7 – 9.9 | 0 | Production Input RCN Quality report |
+| Nut count of a load at production (`intakeNutCount`) | **160 – 205 nuts per kg** | 113 | 167.12 – 197.88 | 162 – 198 | 0 | Production Input RCN Quality report |
+| Good kernel (production sample) (`intakeGkG`) | **205 – 265 g** | 113 | 210.12 – 257.88 | 205 – 258.5 | 0 | Production Input RCN Quality report |
+| Spotted (production sample) (`intakeSpotG`) | **5 – 35 g** | 113 | 8 – 28.52 | 8 – 30 | 0 | Production Input RCN Quality report |
+| Immature (production sample) (`intakeImmatureG`) | **0 – 35 g** | 113 | 4 – 28.88 | 3 – 38 | 1 | Production Input RCN Quality report |
+| Oil (production sample) (`intakeOilG`) | **0 – 22 g** | 113 | 0 – 18.88 | 0 – 26 | 1 | Production Input RCN Quality report |
+| Rejection (production sample) (`intakeRejectionG`) | **5 – 50 g** | 113 | 10.56 – 45.5 | 9 – 57 | 1 | Production Input RCN Quality report |
+| Voids (production sample) (`intakeVoidsG`) | **0 – 40 g** | 113 | 2.48 – 36 | 0 – 45 | 1 | Production Input RCN Quality report |
+| Shell (production sample) (`intakeShellG`) | **655 – 710 g** | 113 | 663.12 – 704.38 | 660.5 – 704.5 | 0 | Production Input RCN Quality report |
+| Fruit waste (production sample) (`intakeFruitWasteG`) | **0 – 24 g** | 113 | 2 – 21.2 | 2 – 22 | 0 | Production Input RCN Quality report |
+| Gross weight of a pallet (`palletGrossKg`) | **1,700 – 2,900 kg** | 2,960 | 1,799.14 – 2,756.3 | 633.3 – 2,993.1 | 32 | Production RCN Receipts Tally Sheet |
+| Bags on a pallet (`palletBags`) | **22 – 38 bags** | 2,960 | 24 – 35 | 8 – 41 | 27 | Production RCN Receipts Tally Sheet |
+| One weighing of empty pallets (`emptyPalletKg`) | **0 – 800 kg** | 775 | 73.75 – 680.26 | 65.1 – 5,928.4 | 5 | Production RCN Receipts Tally Sheet |
+| Gross issued with the jute bags (one load) (`issueGrossKg`) | **0 – 300,000 kg** | 123 | 22,520.76 – 244,628.65 | 21,406.2 – 271,127.2 | 0 | Factory Warehouse transfer to production |
+| Bags issued to production (one load) (`issueBags`) | **0 – 4,000 bags** | 123 | 300 – 3,293.24 | 300 – 3,655 | 0 | Factory Warehouse transfer to production |
+| Bags in the bin after drying (`issueBagsInStock`) | **0 – 4,000 bags** | 123 | 300 – 3,293.24 | 300 – 3,655 | 0 | Factory Warehouse transfer to production |
+| Average empty jute bag weight (`issueAvgBagKg`) | **0.62 – 0.73 kg** | 124 | 0.63 – 0.71 | 0.62 – 1 | 2 | Factory Warehouse transfer to production |
+| Pallets issued with a load (`issuePallets`) | **0 – 120 pallets** | 120 | 10 – 109.05 | 10 – 122 | 1 | Factory Warehouse transfer to production |
+| Average pallet weight (`issueAvgPalletKg`) | **66 – 80 kg** | 119 | 67.48 – 77.48 | 65.58 – 78.08 | 1 | Factory Warehouse transfer to production |
+| Nut count at issue (`issueNutCount`) | **160 – 205 nuts per kg** | 124 | 164 – 196.77 | 161 – 199 | 0 | Factory Warehouse transfer to production |
+| Good kernel at issue (`issueGkG`) | **205 – 265 g** | 124 | 212.46 – 257.31 | 212 – 260 | 0 | Factory Warehouse transfer to production |
+| Moisture at issue (`issueMoisture`) | **6.5 – 11 %** | 125 | 7.02 – 10.48 | 7 – 91 | 1 | Factory Warehouse transfer to production |
+| Immature at issue (`issueImmatureG`) | **0 – 30 g** | 124 | 3.23 – 23.77 | 3 – 88 | 1 | Factory Warehouse transfer to production |
+| Spotted at issue (`issueSpotG`) | **4 – 24 g** | 124 | 6.46 – 21.77 | 6 – 25 | 1 | Factory Warehouse transfer to production |
+| Rejection at issue (`issueRejectionG`) | **10 – 60 g** | 124 | 14.23 – 51.31 | 13 – 64 | 1 | Factory Warehouse transfer to production |
+| Oil at issue (`issueOilG`) | **0 – 5.5 g** | 124 | 0 – 5 | 0 – 8 | 1 | Factory Warehouse transfer to production |
+| Voids at issue (`issueVoidsG`) | **0 – 45 g** | 124 | 0 – 38.77 | 0 – 41 | 0 | Factory Warehouse transfer to production |
+| Shell at issue (`issueShellG`) | **655 – 715 g** | 124 | 659.92 – 707 | 657 – 707 | 0 | Factory Warehouse transfer to production |
+| Nut count of a silo sample (`siloNutCount`) | **50 – 350 nuts per kg** | 103 | 108.02 – 327.84 | 106 – 328 | 0 | Production silo check (Wholes Manual Calibration) |
+| Weight of a silo sample (`siloSampleG`) | **900 – 2,100 g** | 103 | 1,000 – 2,000 | 1,000 – 5,000 | 1 | Production silo check (Wholes Manual Calibration) |
+| Waste truck empty (tare) (`wasteTruckTareKg`) | **4,000 – 17,000 kg** | 190 | 5,866.6 – 15,372.2 | 3,240 – 15,610 | 2 | Waste Management Dispatch Tracker |
+| Waste truck loaded (gross) (`wasteTruckGrossKg`) | **6,000 – 26,000 kg** | 190 | 8,244.3 – 23,654.8 | 4,010 – 24,520 | 2 | Waste Management Dispatch Tracker |
+| Waste truck net (`wasteTruckNetKg`) | **1,000 – 11,000 kg** | 190 | 2,373.52 – 9,905.3 | 760 – 11,060 | 2 | Waste Management Dispatch Tracker |
+| Price of a waste truck (HT) (`wasteTruckPrice`) | **30,000 – 85,000 CFA** | 190 | 35,000 – 80,000 | 35,000 – 181,440 | 1 | Waste Management Dispatch Tracker |
+| Shell truck empty (tare) (`shellTruckTareKg`) | **14,000 – 24,000 kg** | 519 | 14,807.2 – 22,528.2 | 14,740 – 47,770 | 2 | Shell Dispatch Tracker |
+| Shell truck loaded (gross) (`shellTruckGrossKg`) | **34,000 – 56,000 kg** | 519 | 37,083.4 – 53,082.8 | 30,370 – 54,880 | 4 | Shell Dispatch Tracker |
+| Shell truck net (`shellTruckNetKg`) | **12,000 – 38,000 kg** | 519 | 15,305.4 – 34,395.6 | 2,770 – 35,380 | 1 | Shell Dispatch Tracker |
