@@ -12,12 +12,15 @@ import { Button, buttonClass } from "../../components/ui/Button";
 import { QualitySectionTag } from "../../components/quality/QualitySectionTag";
 import { QualityCheckForm } from "../../components/quality/QualityCheckForm";
 import { MoistureCheckForm } from "../../components/production/MoistureCheckForm";
+import { LotCheckForm } from "../../components/quality/LotCheckForm";
+import { SiloCheckForm } from "../../components/quality/SiloCheckForm";
+import { ENTRY_DEFS, type EntryKind } from "@anagroci/contract/domain/lotEntries";
 import { useLoaded } from "../../state/useLoaded";
 import { useSite } from "../../state/SiteContext";
 import { api } from "../../repository/api";
 import { useMe } from "../../state/AuthContext";
 import { useLiveVersion } from "../../state/LiveUpdates";
-import { QUALITY_CHECK_TAKERS } from "@anagroci/contract/data/roles";
+import { QUALITY_CHECK_TAKERS, canRunProduction } from "@anagroci/contract/data/roles";
 
 const STATE_PILL = {
   to_do: { tone: "decision", label: "To do" },
@@ -122,6 +125,7 @@ export function QualityChecksPage() {
                 key={item.key} item={item} siteSlug={site.slug} canTake={canTake} canApprove={canApprove}
                 open={open === item.key} onOpen={() => setOpen(open === item.key ? null : item.key)}
                 onSent={() => { setOpen(null); setGone(null); setSaved((n) => n + 1); }}
+                onSaved={() => setSaved((n) => n + 1)}
               />
             ))}
           </section>
@@ -139,6 +143,10 @@ export function QualityChecksPage() {
 function openOf(link: QualityCheckLink, siteSlug: string, editsDirectly: boolean): { href: string; label: string } | null {
   if (link.kind === "receipt") return { href: `/${siteSlug}/receipts/${encodeURIComponent(link.receiptId)}`, label: "Open the truck" };
   if (link.kind === "load") return { href: `/production/runs/${encodeURIComponent(link.runCode)}/loads/${encodeURIComponent(link.loadId)}?step=${link.point === "issue" ? "issue" : "moisture"}`, label: "Open the load" };
+  // Filled here: a Lot's check has no page of its own to open, and the QFS Officer doesn't open production runs.
+  if (link.kind === "lot_check" || link.kind === "silo_check") return null;
+  // A production load's page is production's: the QFS Officer fills its check here (editsDirectly: Incharge or Admin).
+  if (link.kind === "load" && !editsDirectly) return null;
   if (link.kind === "run") return link.loadId
     ? { href: `/production/runs/${encodeURIComponent(link.runCode)}/loads/${encodeURIComponent(link.loadId)}`, label: "Open the load" }
     : { href: `/production/runs/${encodeURIComponent(link.runCode)}?stage=${encodeURIComponent(link.stage)}`, label: "Open the run" };
@@ -149,13 +157,20 @@ function openOf(link: QualityCheckLink, siteSlug: string, editsDirectly: boolean
   return { href: `/${siteSlug}/transfers`, label: "Open Transfers" };
 }
 
-function CheckRow({ item, siteSlug, canTake, canApprove, open, onOpen, onSent }: {
+function CheckRow({ item, siteSlug, canTake, canApprove, open, onOpen, onSent, onSaved }: {
   item: QualityCheckItem; siteSlug: string; canTake: boolean; canApprove: boolean; open: boolean; onOpen: () => void; onSent: () => void;
+  /** A sample saved with "Save and add another": the list reads itself again, the form stays open for the next one. */
+  onSaved: () => void;
 }) {
+  // Which of the item's checks is open: shelling has four samples to choose from.
+  const [kind, setKind] = useState<string | null>(null);
   const target = openOf(item.link, siteSlug, canApprove);
+  // An Admin's (or the Production Incharge's) own Lot check counts as saved; a QFS Officer's waits for approval.
+  const canApproveProduction = canRunProduction(useMe().role);
   const info = QUALITY_SECTIONS[item.section];
   // A production load's check, asked for by the Warehouse Incharge, is filled here too, and again after a rejection.
-  const formHere = canTake && ((item.link.kind === "form" && item.state === "to_do") || (item.link.kind === "load" && (item.state === "to_do" || item.state === "rejected")));
+  const formHere = canTake && ((item.link.kind === "form" && item.state === "to_do") || (item.link.kind === "load" && (item.state === "to_do" || item.state === "rejected")) || ((item.link.kind === "lot_check" || item.link.kind === "silo_check") && item.state === "to_do"));
+  const kinds = item.link.kind === "lot_check" ? item.link.entryKinds : [];
   // Waiting for this person's decision: the Warehouse Incharge decides the warehouse's checks (production's are the
   // Production Incharge's), in Approvals.
   const approveHere = canApprove && item.state === "waiting_approval" && info.approver === "warehouse_incharge";
@@ -201,6 +216,23 @@ function CheckRow({ item, siteSlug, canTake, canApprove, open, onOpen, onSent }:
       </div>
       {open && item.link.kind === "form" && (
         <QualityCheckForm kind={item.link.submissionKind} targetId={item.link.targetId} requestId={item.link.requestId} facts={item.facts} onSent={onSent} onCancel={onOpen} />
+      )}
+      {open && item.link.kind === "lot_check" && (
+        <div className="rounded-xl border border-brand-200 bg-brand-50/40 p-4">
+          {kinds.length > 1 && (
+            <div className="flex flex-wrap gap-2 mb-4" role="group" aria-label="Which sample">
+              {kinds.map((k) => (
+                <Button key={k} variant={(kind ?? kinds[0]) === k ? "primary" : "secondary"} onClick={() => setKind(k)}>{ENTRY_DEFS[k].title}</Button>
+              ))}
+            </div>
+          )}
+          <LotCheckForm runCode={item.link.runCode} lotCode={item.link.lotCode} kind={(kind ?? kinds[0]) as EntryKind} startValues={item.link.startValues} direct={canApproveProduction} onSent={onSaved} onCancel={() => { setKind(null); onOpen(); }} />
+        </div>
+      )}
+      {open && item.link.kind === "silo_check" && (
+        <div className="rounded-xl border border-brand-200 bg-brand-50/40 p-4">
+          <SiloCheckForm runCode={item.link.runCode} size={item.link.size} direct={canApproveProduction} onSent={onSent} onCancel={onOpen} />
+        </div>
       )}
       {open && item.link.kind === "load" && (
         <div className="rounded-xl border border-brand-200 bg-brand-50/40 p-4">
