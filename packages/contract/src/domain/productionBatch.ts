@@ -152,7 +152,7 @@ export interface BinHistoryEntry {
  * 18 Nov 2026: "once the bin is created, lot is gone"), so drying from a Bin and a truck loaded from a Bin move kg of the
  * Bin. `kg` is signed: negative leaves the Bin, positive comes into it.
  */
-export type BinMovementKind = "drying_out" | "drying_back" | "transfer_out" | "transfer_in" | "lot_out" | "lot_back";
+export type BinMovementKind = "drying_out" | "drying_back" | "transfer_out" | "transfer_in" | "lot_out" | "lot_back" | "bin_out" | "bin_in";
 
 export interface BinMovement {
   binCode: string;
@@ -173,6 +173,8 @@ export const BIN_MOVEMENT_LABELS: Record<BinMovementKind, string> = {
   transfer_in: "Arrived on a transfer",
   lot_out: "Made into a lot to send",
   lot_back: "Put back from a lot to send",
+  bin_out: "Moved to another Bin",
+  bin_in: "Moved from another Bin",
 };
 
 export const BIN_HISTORY_LABELS: Record<BinHistoryKind, string> = {
