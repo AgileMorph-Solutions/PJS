@@ -7,6 +7,7 @@ import type { MoistureCheckStatus } from "../domain/rcnReceipt.js";
 import type { SortCheckState, SorterStream } from "../domain/colourSort.js";
 import type { BormaProcess } from "../domain/borma.js";
 import type { PeelingDayView } from "../domain/peeling.js";
+import type { MachinePeelingDayView } from "../domain/machinePeeling.js";
 
 /**
  * One cooking row of a Lot: the Lot's start in the app (date, adjusted quantity), or a row of an uploaded cooking report,
@@ -135,6 +136,25 @@ export interface ByProductsView {
   trucks: TruckView[];
   /** Newest first. */
   boiler: BoilerReadingView[];
+  /** What production has made of each, read-only: on the Auxiliary activities page only. */
+  made?: MadeKg;
+}
+
+/**
+ * The kg production has made of a by-product, added up from where it is recorded (10 Dec 2026, user: shown read-only on
+ * the Auxiliary activities page). Only "made": no "left" (made − trucks), as no client file works one out and black
+ * rejection's trucks are weighed in none (9 Dec 2026, user: no stores).
+ */
+export interface MadeKg {
+  /** Dust and voids cleaned out at intake: each load's final weight and each production bin's day-end weights. */
+  dustKg: number;
+  voidsKg: number;
+  /** The Shelling day records (file 7). */
+  blackRejectionKg: number;
+  /** The Shelling day records: typed, else 1.5 % of the input. */
+  shellDustKg: number;
+  /** The Shelling day records' worked-out shell (input − final kernels − shell dust): nobody weighs it. */
+  shellKg: number;
 }
 
 /** Phases 3–4 for one batch: its Lots, plus the factory's by-product trucks and boiler (they are shared). */
@@ -148,6 +168,8 @@ export interface BatchLots extends ByProductsView {
   suggestedBin: string | null;
   /** This run's "Cooling Silos Stock Report", oldest line first. */
   coolingLines: CoolingStockLine[];
+  /** Phase 7: the run's machine peeling and grading days, oldest first. */
+  machinePeelingDays: MachinePeelingDayView[];
   /** Phase 7: the run's manual peeling days, oldest first. */
   peelingDays: PeelingDayView[];
 }

@@ -3,12 +3,15 @@
  * 2026, user: "complete the ... peeling and grading flow as Excel; if not needed don't add fields"):
  *   - Online Sheet: one row a day, the kg peeled into each grade, the manpower and the kg per head (28 days, Aug–Sep 2026).
  *   - Database: each worker's kg that day (418 worker-days, 97 workers); the day's workers add up to its total.
- * A day, not a Lot: the sheet has no Lot or BIN column. What it peels is what the Borma sent to peeling (file 18's To).
+ * A day, not a Lot: the sheet has no Lot or BIN column. What it peels is what grading sent on (machinePeeling.ts, M_PEELING).
  *
  * Left out, as the sheet never fills them: UNIT (blank on all 28 rows), Recoverability % ("-" on all 28), Input Material
  * ("TW" on all 28), and the grade columns no day uses (PUK1, DP, DW2, FB, FS, LWP, SSP2, KTP, Powder). Total, No of
- * Manpower and Avg Per head are worked out, never typed.
+ * Manpower and Avg Per head are worked out, never typed. The Database's Gender is FEMALE on every worker and isn't asked either.
  */
+
+import { EARLY_RANGES as E, USUAL_RANGES as U, type UsualRange } from "../data/fieldRanges.js";
+import { numberProblem } from "./fieldRules.js";
 
 /** The grades the sheet's days peel into, in its column order. Rejection is reject kernels, sold. */
 export const PEELING_GRADES = ["WW", "CW", "SW", "SSW", "DW", "PUK2", "PUK3", "SS", "LP", "OW", "SB", "OP", "SP", "Rejection", "SP2"] as const;
@@ -28,6 +31,8 @@ export const peelerBand = (kgPerDay: number): PeelerBand => PEELER_BANDS.find((b
 
 export interface PeelingWorker {
   name: string;
+  /** The Database's "FR No", the worker's number (94 of 97 have one). */
+  frNo?: string;
   kg: string;
 }
 
@@ -82,10 +87,11 @@ export function peelingFigures(d: { grades?: Partial<Record<string, string>>; wo
   };
 }
 
-/** What can't be saved: by field, "date", "grades", a grade, or "worker:<i>". */
-export function peelingDayProblems(d: PeelingDayInput): Record<string, string> {
+/** What can't be saved: by field, "date", "grades", a grade, or "worker:<i>". `today` is the caller's day: a day can't be dated after it. */
+export function peelingDayProblems(d: PeelingDayInput, today?: string): Record<string, string> {
   const out: Record<string, string> = {};
   if (!(d.date ?? "").trim()) out.date = "A date is required.";
+  else if (today && d.date!.trim() > today) out.date = "The date can't be in the future.";
   for (const g of PEELING_GRADES) {
     const n = num(d.grades?.[g]);
     if (n !== null && (Number.isNaN(n) || n < 0)) out[g] = `${g} must be a number, 0 or more.`;
@@ -99,7 +105,24 @@ export function peelingDayProblems(d: PeelingDayInput): Record<string, string> {
   return out;
 }
 
-export const peelingDayError = (d: PeelingDayInput): string | null => Object.values(peelingDayProblems(d))[0] ?? null;
+export const peelingDayError = (d: PeelingDayInput, today?: string): string | null => Object.values(peelingDayProblems(d, today))[0] ?? null;
+
+/** The grades most of the sheet's days fill have their own usual kg; the others were filled on too few days and share one. */
+const GRADE_USUAL: Partial<Record<PeelingGrade, UsualRange>> = {
+  CW: E.manualCwKg, DW: E.manualDwKg, PUK2: E.manualPuk2Kg, PUK3: E.manualPuk3Kg, SS: E.manualSsKg, LP: E.manualLpKg, OW: E.manualOwKg, SB: E.manualSbKg,
+};
+
+/** A number outside its usual range, by the same keys as the problems: a warning under its box, and it still saves. */
+export function peelingDayFieldNotes(d: PeelingDayInput): Record<string, string> {
+  const out: Record<string, string> = {};
+  const check = (key: string, name: string, v: string | undefined, usual: UsualRange) => {
+    const p = numberProblem({ usual, unit: usual.unit }, v, name);
+    if (p?.soft) out[key] = p.message;
+  };
+  for (const g of PEELING_GRADES) check(g, g, d.grades?.[g], GRADE_USUAL[g] ?? U.manualGradeKg);
+  (d.workers ?? []).forEach((w, i) => w.name.trim() && check(`worker:${i}`, `${w.name.trim()}'s kg`, w.kg, U.manualWorkerKg));
+  return out;
+}
 
 /** Soft alerts, never refusals: the sheet's own days break both. */
 export function peelingDayNotes(d: PeelingDayInput, leftToPeelKg?: number): string[] {
@@ -109,16 +132,19 @@ export function peelingDayNotes(d: PeelingDayInput, leftToPeelKg?: number): stri
   if (f.manpower > 0 && Math.abs(f.workersKg - f.totalKg) > Math.max(1, f.totalKg * 0.02)) {
     out.push(`The workers' kg add up to ${f.workersKg} kg, the grades to ${f.totalKg} kg. Check both.`);
   }
+  const head = E.manualAvgPerHead;
+  if (f.avgPerHead !== null && f.totalKg > 0 && (f.avgPerHead < head.min || f.avgPerHead > head.max)) out.push(`The day comes to ${f.avgPerHead} kg per head: it is usually ${head.min}–${head.max} kg. Check the grades and the workers.`);
   const names = (d.workers ?? []).map((w) => w.name.trim().toUpperCase()).filter(Boolean);
   const twice = names.find((n, i) => names.indexOf(n) !== i);
   if (twice) out.push(`${twice} is on the day twice.`);
-  if (leftToPeelKg !== undefined && f.totalKg > leftToPeelKg + 0.001) out.push(`This day peels ${f.totalKg} kg, more than the ${Math.max(0, r2(leftToPeelKg))} kg the Borma has sent to peeling and not yet peeled.`);
+  if (leftToPeelKg !== undefined && f.totalKg > leftToPeelKg + 0.001) out.push(`This day peels ${f.totalKg} kg, more than the ${Math.max(0, r2(leftToPeelKg))} kg sent to manual peeling and not yet peeled.`);
   return out;
 }
 
 /** Each worker over the days: the workbook's Summary sheet (kg per day on the days present, and the band it falls in). */
 export interface PeelerSummary {
   name: string;
+  frNo: string;
   days: number;
   kg: number;
   kgPerDay: number;
@@ -126,12 +152,13 @@ export interface PeelerSummary {
 }
 
 export function peelerSummary(days: { workers: PeelingWorker[] }[]): PeelerSummary[] {
-  const by = new Map<string, { name: string; days: number; kg: number }>();
+  const by = new Map<string, { name: string; frNo: string; days: number; kg: number }>();
   for (const d of days) {
     for (const w of d.workers) {
       const key = w.name.trim().toUpperCase();
       if (!key) continue;
-      const row = by.get(key) ?? { name: w.name.trim(), days: 0, kg: 0 };
+      const row = by.get(key) ?? { name: w.name.trim(), frNo: "", days: 0, kg: 0 };
+      row.frNo = (w.frNo ?? "").trim() || row.frNo;
       row.days += 1;
       row.kg += num(w.kg) || 0;
       by.set(key, row);
@@ -139,6 +166,58 @@ export function peelerSummary(days: { workers: PeelingWorker[] }[]): PeelerSumma
   }
   return [...by.values()].map((r) => {
     const kgPerDay = r.days > 0 ? r2(r.kg / r.days) : 0;
-    return { name: r.name, days: r.days, kg: r2(r.kg), kgPerDay, band: peelerBand(kgPerDay) };
+    return { name: r.name, frNo: r.frNo, days: r.days, kg: r2(r.kg), kgPerDay, band: peelerBand(kgPerDay) };
   }).sort((a, b) => b.kgPerDay - a.kgPerDay);
+}
+
+/** The Overview's "Worker Presented Category": how many days of the month a worker came. */
+export const PRESENCE_BANDS = [
+  { max: 5, label: "1 - 5 days" },
+  { max: 10, label: "6 - 10 days" },
+  { max: 15, label: "11 - 15 days" },
+  { max: 20, label: "16 - 20 days" },
+  { max: Infinity, label: "> 20 days" },
+] as const;
+
+/** One month of the workbook's Overview sheet. A share is of the workers who came that month, 0 to 1. */
+export interface PeelingMonth {
+  /** "2026-08". */
+  month: string;
+  bands: { label: PeelerBand; workers: number; share: number }[];
+  /** Processed Volume: the workers' own kg, as the sheet adds up its Database. */
+  volumeKg: number;
+  workingDays: number;
+  /** Total No of FTE Used in the Month: every worker of every day. */
+  fte: number;
+  /** FTE Used Per Day. */
+  ftePerDay: number;
+  /** Avg. Qty Processed Per Worker: volume / FTE. */
+  kgPerFte: number;
+  /** No of Workers Reported: different people. */
+  workers: number;
+  presence: { label: string; workers: number; share: number }[];
+}
+
+/** The workbook's Overview sheet, oldest month first, from the days with at least one worker. */
+export function peelingOverview(days: { date: string; workers: PeelingWorker[] }[]): PeelingMonth[] {
+  const months = new Map<string, typeof days>();
+  for (const d of days) {
+    if (!d.workers.some((w) => w.name.trim())) continue;
+    const m = d.date.slice(0, 7);
+    months.set(m, [...(months.get(m) ?? []), d]);
+  }
+  return [...months].sort(([a], [b]) => a.localeCompare(b)).map(([month, mine]) => {
+    const people = peelerSummary(mine);
+    const workers = people.length;
+    const workingDays = new Set(mine.map((d) => d.date)).size;
+    const fte = people.reduce((n, p) => n + p.days, 0);
+    const volumeKg = r2(people.reduce((n, p) => n + p.kg, 0));
+    const presenceOf = (n: number) => PRESENCE_BANDS.find((b) => n <= b.max)!.label;
+    const count = (label: string, n: number) => ({ label, workers: n, share: n / workers });
+    return {
+      month, volumeKg, workingDays, fte, ftePerDay: r2(fte / workingDays), kgPerFte: r2(volumeKg / fte), workers,
+      bands: PEELER_BANDS.map((b) => ({ ...count(b.label, people.filter((p) => p.band === b.label).length), label: b.label })),
+      presence: PRESENCE_BANDS.map((b) => count(b.label, people.filter((p) => presenceOf(p.days) === b.label).length)),
+    };
+  });
 }
