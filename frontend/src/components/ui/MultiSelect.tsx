@@ -31,7 +31,7 @@ export function MultiSelect({ id, options, selected, onToggle, placeholder }: Pr
       {c.open && c.pos && (
         <ul
           ref={c.panel} id={`${id}-list`} role="listbox" aria-multiselectable="true" style={c.pos}
-          className="fixed z-40 max-h-64 overflow-y-auto rounded-xl border border-warmstone-200 bg-white shadow-lg py-1"
+          className="fixed z-40 max-h-64 overflow-y-auto overflow-x-hidden rounded-xl border border-warmstone-200 bg-white shadow-lg py-1"
         >
           {c.shown.map((o, i) => {
             const on = selected.includes(o.value);
@@ -43,7 +43,7 @@ export function MultiSelect({ id, options, selected, onToggle, placeholder }: Pr
                 <span aria-hidden="true" className={`material-symbols-outlined text-[18px] shrink-0 ${on ? "fill text-brand-700" : o.disabled ? "text-warmstone-300" : "text-warmstone-400"}`}>
                   {o.disabled ? "block" : on ? "check_box" : "check_box_outline_blank"}
                 </span>
-                <span className="font-medium shrink-0">{o.label}</span>
+                <span className="font-medium shrink-0 max-w-full break-words">{o.label}</span>
                 {o.detail && <span className={`min-w-0 truncate ${o.detailTone === "emphasis" ? "font-medium text-danger-700" : "text-warmstone-500"}`}>{o.detail}</span>}
                 {o.figure && (
                   <span className="ml-auto shrink-0 tabular-nums text-right">

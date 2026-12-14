@@ -10,6 +10,10 @@ export interface ComboOption {
   /** A number to read and compare down the list (a Bin's stock), right-aligned in its own column: `value` in bold, `note`
    * muted after it. Not searched. */
   figure?: { value: string; note?: string };
+  /** A second line under the label, wrapped to the list's width: what the choice is doing now ("In use: …"). Not searched. */
+  note?: string;
+  /** "busy": the note is a state to notice before picking (a cooker in use), in amber. */
+  noteTone?: "busy";
   /** Shown but can't be picked (MultiSelect greys it and says why through its detail). */
   disabled?: boolean;
 }
