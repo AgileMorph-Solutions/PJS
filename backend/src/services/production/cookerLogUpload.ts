@@ -44,11 +44,11 @@ async function run(site: string, user: Uploader, batchCode: string, parsed: Pars
       const result = await runCookerLogFile({ tx, site, actor: user, stock }, parsed, batchCode);
       if (!commit) throw new RolledBack(result);
       if (result.errors.length) throw new ImportRejectedError("The data changed since the preview and the file no longer goes in — nothing was saved. Upload it again.", summarize(result));
-      if (result.newLoads) {
+      if (result.newLoads || result.finishedLots) {
         await tx.productionWorkbookUpload.create({
           data: {
-            warehouse: site, filename: commit.filename, uploadedById: user.id, created: result.newLots + result.newLoads, updated: 0,
-            tabs: [{ name: "Cooking Process (Lots started)", created: result.newLots, updated: 0 }, { name: LOG_NAME, created: result.newLoads, updated: 0 }],
+            warehouse: site, filename: commit.filename, uploadedById: user.id, created: result.newLots + result.newLoads, updated: result.finishedLots,
+            tabs: [{ name: "Cooking Process (Lots started)", created: result.newLots, updated: 0 }, { name: LOG_NAME, created: result.newLoads, updated: 0 }, { name: "Cooking finished", created: 0, updated: result.finishedLots }],
           },
         });
       }
@@ -62,7 +62,7 @@ async function run(site: string, user: Uploader, batchCode: string, parsed: Pars
 
 /** What the preview shows: every Lot (newest first), the first problems, and the counts. */
 const summarize = (r: CookerLogResult) => ({
-  sheet: r.sheet, rows: r.rows, newLots: r.newLots, newLoads: r.newLoads, unchangedLoads: r.unchangedLoads, skippedLoads: r.skippedLoads,
+  sheet: r.sheet, rows: r.rows, newLots: r.newLots, newLoads: r.newLoads, finishedLots: r.finishedLots, unchangedLoads: r.unchangedLoads, skippedLoads: r.skippedLoads,
   lots: [...r.lots].sort((a, b) => b.date.localeCompare(a.date) || b.code.localeCompare(a.code)),
   errorCount: r.errors.length, errors: r.errors.slice(0, SHOWN),
   warningCount: r.warnings.length, warnings: r.warnings.slice(0, SHOWN),
@@ -85,7 +85,7 @@ export async function commitCookerLog(user: Uploader, token: string) {
   if (!entry) throw new ImportTokenError("That preview has expired — upload the file again.");
   if (entry.userId !== user.id) throw new ForbiddenError("That preview belongs to another user.");
   const r = await run(entry.warehouse, user, entry.batchCode!, entry.parsed, { filename: entry.filename });
-  return { newLots: r.newLots, newLoads: r.newLoads };
+  return { newLots: r.newLots, newLoads: r.newLoads, finishedLots: r.finishedLots };
 }
 
 /** "6. Cooking Process Report", Sheet1's columns in its order and words. */

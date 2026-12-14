@@ -12,7 +12,7 @@ export interface PreviewEntry {
   filename: string;
   parsed: ParsedWorkbook;
   /** Which workbook previewed it: a token can only be applied by the workbook that issued it. */
-  kind?: "section" | "production" | "cooker_log";
+  kind?: "section" | "production" | "cooker_log" | "transfer_report";
   /** The production run a cooker log upload is for (kind "cooker_log"). */
   batchCode?: string;
 }
