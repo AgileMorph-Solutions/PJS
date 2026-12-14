@@ -17,8 +17,8 @@ const n0 = (v: string | undefined | null) => num(v) || 0;
 export const SORTER_STREAMS = ["Wholes", "Pieces", "Rejection + oil"] as const;
 export type SorterStream = (typeof SORTER_STREAMS)[number];
 
-/** The doc's size groups, as the sheet's Sizes column writes them ("A++ to B" 1,276 rows, "BC to E" 1,251). */
-export const SORTER_SIZE_GROUPS = ["A++ to B", "BC to E"];
+/** The sheet's Sizes column, all three of its values (6,211 samples: "A++ to B" 3,076, "BC to E" 3,044, "Pieces" 91). */
+export const SORTER_SIZE_GROUPS = ["A++ to B", "BC to E", "Pieces"];
 
 /**
  * The doc's QC-7 formulas. All five were checked against the client's 3,153 samples: rejection, brokens, shell, knife
