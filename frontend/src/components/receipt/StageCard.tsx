@@ -27,7 +27,7 @@ import { StageAuthor } from "./StageAuthor";
 import { binFieldWarning } from "./binPicker";
 import { originFieldProps } from "./originPicker";
 import { arrivalFieldChoices } from "./arrivalPickers";
-import { otherActivityChoices, warehouseFieldChoices } from "./warehousePicker";
+import { otherActivityChoices, stockFieldChoices, warehouseFieldChoices } from "./warehousePicker";
 import type { StageCardsContext } from "./useStageCards";
 
 const SUBMISSION_STATUS: Record<string, string> = { submitted: "waiting for approval", approved: "approved", rejected: "rejected" };
@@ -251,7 +251,7 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
               values={values}
               derived={derived[stage.id]}
               suggestions={suggestions}
-              choices={{ ...(stage.id === "n-bin" ? { "Bin Number": binOptions } : {}), ...warehouseFieldChoices(stage.id, masters.warehouses), ...otherActivityChoices(stage.id, binOptions, masters.warehouses), ...arrivalFieldChoices(stage.id, values, masters), ...originFieldProps(stage.id, values, masters.origins).choices }}
+              choices={{ ...(stage.id === "n-bin" ? { "Bin Number": binOptions } : {}), ...warehouseFieldChoices(stage.id, masters.warehouses), ...stockFieldChoices(stage.id, receipt.warehouse, masters), ...otherActivityChoices(stage.id, binOptions, masters.warehouses), ...arrivalFieldChoices(stage.id, values, masters), ...originFieldProps(stage.id, values, masters.origins).choices }}
               onChoicesOpen={refreshMasters}
               issues={rules.issuesOf(stage.id)}
               lockedMessage={lockedMessage}

@@ -84,7 +84,8 @@ export function DeliveryPlansPage() {
   // Everything else (receipt ids, funding reference, per-truck steps) is one click away on the plan's own page.
   const columns: Column<DeliveryPlan>[] = [
     {
-      label: "Plan", nowrap: true,
+      // By supplier, the part of this cell several plans share; one plan's own number is found with the search box.
+      label: "Plan", nowrap: true, filter: { value: (p) => normalizeSupplierName(p.supplierName), kind: "select" },
       render: (p) => (
         <div>
           <div className="font-mono text-[12.5px] font-semibold text-brand-700">{p.id}</div>

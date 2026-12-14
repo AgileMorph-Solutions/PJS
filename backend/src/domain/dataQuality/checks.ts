@@ -7,6 +7,7 @@
 import { missingRequired, type SupplierProfileValues } from "@anagroci/contract/domain/supplierProfile";
 import type { Check } from "./types.js";
 import { negativeBalanceRows, transferFlagRows } from "../juteBalance.js";
+import { FACTORY_WAREHOUSES } from "@anagroci/contract/data/fieldChoices";
 import { STAGE_FIELD_MAP } from "@anagroci/contract/generated/stageFieldMap";
 import { storedFormulaMismatches } from "@anagroci/contract/domain/receiptMath";
 import { legacyLotSeq, parseSiteId } from "@anagroci/contract/domain/ids";
@@ -477,7 +478,8 @@ export const CHECKS: Check[] = [
       // owns — CLAUDE.md's "one source of truth per fact" rule, made concrete and testable.
       const [gate, stock] = await Promise.all([
         prisma.stageGateEntry.findMany({ where: { warehouseType: { not: null, notIn: [""] } }, select: { receiptId: true, warehouseType: true } }),
-        prisma.stageStockUpdate.findMany({ where: { warehouseType: { not: null, notIn: [""] } }, select: { receiptId: true, warehouseType: true } }),
+        // A factory store (Factory WH 1…) is the stock step's own fact: the master has no such value to copy.
+        prisma.stageStockUpdate.findMany({ where: { warehouseType: { not: null, notIn: ["", ...FACTORY_WAREHOUSES] } }, select: { receiptId: true, warehouseType: true } }),
       ]);
       const rows = [...gate, ...stock];
       if (!rows.length) return null;
