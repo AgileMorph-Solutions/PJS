@@ -12,11 +12,11 @@ import { SILO_SIZE_KEYS, siloLabel, type SiloSize, type SizeValues } from "@anag
 import {
   canColourSort, canShell, coolingCheck, coolingError, cookRunError, cookerLoad, lotBagsError, lotBagsOf, lotCookFigures, lotCoolingSilos, lotStatus, startLotError,
 } from "@anagroci/contract/domain/cooking";
-import { isIsoDate } from "@anagroci/contract/domain/dateFormat";
+import { isIsoDate, todayIso } from "@anagroci/contract/domain/dateFormat";
 import { SORTER_STREAMS, isColourSorted, sortChecks, sorterStreamKg } from "@anagroci/contract/domain/colourSort";
-import { AFTER_COOLING, AFTER_SHELLING, ENTRY_DEFS, entryError, entryFinishError, entryNotes, finishedValues, isEntryKind, isOpenEntry, normalizeEntryValues, type EntryKind } from "@anagroci/contract/domain/lotEntries";
+import { AFTER_COOLING, AFTER_SHELLING, ENTRY_DEFS, ONE_AT_A_TIME, entryDateAhead, entryError, entryFinishError, entryNotes, finishedValues, isEntryKind, isOpenEntry, lastLoadStop, normalizeEntryValues, type EntryKind } from "@anagroci/contract/domain/lotEntries";
 import { bormaProcess } from "@anagroci/contract/domain/borma";
-import type { MoistureCheckStatus } from "@anagroci/contract/domain/rcnReceipt";
+import { rcnFutureLimit, type MoistureCheckStatus } from "@anagroci/contract/domain/rcnReceipt";
 import { SHELLING_KG_FIELDS, shellingDayError, shellingDayNotes, shellingFigures, type ShellingKgField } from "@anagroci/contract/domain/shelling";
 import type { CoolingInput, CookRunInput, CookRunPatch, LotEntryInput, LotEntryView, LotPatch, LotView, ShellingDayInput, ShellingDayView } from "@anagroci/contract/types/lots";
 import { prisma } from "../../db.js";
@@ -49,7 +49,8 @@ function entryView(e: LotRow["entries"][number], coolingAt: string | null): LotE
   };
 }
 
-function dayValues(d: LotRow["shellingDays"][number]) {
+/** A day record's typed kg, without its blanks. */
+export function dayValues(d: Record<ShellingKgField, string | null>) {
   const kg: Partial<Record<ShellingKgField, string>> = {};
   for (const [k] of SHELLING_KG_FIELDS) if (d[k] !== null) kg[k] = d[k]!;
   return kg;
@@ -219,12 +220,44 @@ export async function deleteCookRun(site: string, runId: number): Promise<void> 
 
 // ── Phase 3, step 2 · Cooking finished: the Lot rests in its cooling silos ──────────────────────
 
-export async function moveToCooling(site: string, code: string, input: CoolingInput): Promise<LotView> {
-  return lotView(await prisma.$transaction((tx) => moveToCoolingIn(tx, site, code, input)));
+const hasQc4 = (lot: LotRow) => lot.entries.some((e) => e.kind === "qc4" && e.status !== "rejected");
+const cookerLines = (lot: LotRow) => lot.entries.filter((e) => e.kind === "cooker_log").map((e) => ({ date: e.date, status: e.status, values: e.values as Record<string, string> }));
+
+/**
+ * The Production Incharge presses Cooking finished; the time is the Lot's last load's Stop, never typed (user, 10 Dec
+ * 2026). It is the one record of when its 24 hours start, so it can't disagree with the cooker log. A load still in its
+ * cooker is the screen's warning only: stopped later, it moves the time (finishLotEntry).
+ */
+export async function finishCooking(site: string, code: string): Promise<LotView> {
+  return lotView(await prisma.$transaction((tx) => finishCookingIn(tx, site, code)));
+}
+
+export async function finishCookingIn(tx: Tx, site: string, code: string): Promise<LotRow> {
+  const lot = await lotAt(tx, site, code);
+  if (hasQc4(lot)) throw new ValidationError(`${lot.code} already has its moisture and temperature check; when its cooking finished can't change now.`);
+  const last = lastLoadStop(cookerLines(lot));
+  if (!last) throw new ValidationError(`${lot.code} has no cooker load with a Stop yet: its cooking finishes when its last load comes out of the cooker.`);
+  await tx.factoryLot.update({ where: { code: lot.code }, data: { coolingAt: last.at } });
+  return lotAt(tx, site, lot.code);
 }
 
 /**
- * The time cooking finished, when the 24 hours in the cooling silos start. The silos are the cooker log's (each load names
+ * Undo Cooking finished, to correct a load (its loads are locked once cooking finished) or add one that was missed. Not
+ * once QC-4 has looked at the Lot: its check was taken against that time.
+ */
+export async function reopenCooking(site: string, code: string): Promise<LotView> {
+  return lotView(await prisma.$transaction(async (tx) => {
+    const lot = await lotAt(tx, site, code);
+    if (!lot.coolingAt) throw new ValidationError(`${lot.code} is still cooking.`);
+    if (hasQc4(lot)) throw new ValidationError(`${lot.code} already has its moisture and temperature check, so its cooking can't be reopened.`);
+    await tx.factoryLot.update({ where: { code: lot.code }, data: { coolingAt: null } });
+    return lotAt(tx, site, lot.code);
+  }));
+}
+
+/**
+ * The time cooking finished as a file's cooling tab types it (the app's own 22-tab workbook); the screen and file 17 take
+ * it from the cooker log instead (finishCookingIn). The silos are the cooker log's (each load names
  * its own); only an old upload brings one silo for the whole Lot. Correctable until QC-4 has looked at it. There is no
  * check after the cooker to wait for (QC-3 dropped, Nov 2026).
  */
@@ -242,6 +275,9 @@ export async function moveToCoolingIn(tx: Tx, site: string, code: string, input:
 // ── A Lot's small records ───────────────────────────────────────────────────────────────────────
 
 export async function addLotEntry(site: string, actor: Actor, code: string, input: LotEntryInput): Promise<LotView> {
+  // Only what a person types: an uploaded row goes through addLotEntryIn and is stored as it is.
+  const ahead = isEntryKind(input.kind) ? entryDateAhead(input.kind, input.date, rcnFutureLimit(todayIso())) : null;
+  if (ahead) throw new ValidationError(ahead);
   return lotView(await prisma.$transaction((tx) => addLotEntryIn(tx, site, actor, code, input)));
 }
 
@@ -258,6 +294,10 @@ export async function addLotEntryIn(tx: Tx, site: string, actor: Actor, code: st
   const problem = entryError(kind, { date, values: input.values, decision: input.decision }, view.cookedSizes);
   if (problem) throw new ValidationError(problem);
   if (kind === "qc4" && !lot.coolingAt) throw new ValidationError(`${lot.code} hasn't finished cooking yet: press Cooking finished first.`);
+  // A Lot is checked again only after a Wait (user, 10 Dec 2026): once QC-4 says OK it goes to shelling.
+  if (kind === "qc4" && view.coolingCheck === "ok") throw new ValidationError(`${lot.code} has passed its QC-4 already: it is ready for shelling.\nA new check is only taken after a Wait.`);
+  const waiting = ONE_AT_A_TIME.includes(kind) ? lot.entries.find((e) => e.kind === kind && e.status === "submitted") : undefined;
+  if (waiting) throw new ValidationError(`A ${def.check ?? def.title} for ${lot.code}, sent by ${waiting.submittedBy.displayName}, is waiting for approval.\nApprove or reject it first, so the Lot doesn't get two results.`);
   // "Cooking finished" ends a Lot's cooking: after it, no more cooker loads (its kg are then final).
   if (kind === "cooker_log" && lot.coolingAt) throw new ValidationError(`${lot.code} has finished cooking; no more cooker loads can be added.`);
   if (AFTER_SHELLING.includes(kind) && !canColourSort(view.status)) throw new ValidationError(`${lot.code} has no shelling day record yet; ${kind.startsWith("qc7") ? "the sorter has nothing of it to sort" : "the Borma has nothing of it to dry"}.`);
@@ -270,7 +310,7 @@ export async function addLotEntryIn(tx: Tx, site: string, actor: Actor, code: st
     },
   });
   // A cooker load is what the Lot takes out of the silos, so it can't take more than the run has there.
-  if (kind === "cooker_log") await assertSilosCoverCooked(tx, site, lot.batchCode, `This cooker load of ${input.values?.kg ?? ""} kg`);
+  if (kind === "cooker_log") await assertSilosCoverCooked(tx, site, lot.batchCode, "This cooker load", Number(input.values?.kg));
   return lotAt(tx, site, lot.code);
 }
 
@@ -312,7 +352,16 @@ export async function finishLotEntry(site: string, entryId: number, input: { val
     const problem = entryFinishError(kind, e.date, values, input.values ?? {});
     if (problem) throw new ValidationError(problem);
     await tx.lotEntry.update({ where: { id: e.id }, data: { values: normalizeEntryValues(kind, finishedValues(kind, values, input.values ?? {})) } });
-    return lotAt(tx, site, e.lotCode);
+    // A load stopped after Cooking finished was pressed is the Lot's last one now: its Stop is when cooking finished.
+    const lot = await lotAt(tx, site, e.lotCode);
+    if (kind === "cooker_log" && lot.coolingAt && !hasQc4(lot)) {
+      const last = lastLoadStop(cookerLines(lot));
+      if (last && last.at !== lot.coolingAt) {
+        await tx.factoryLot.update({ where: { code: lot.code }, data: { coolingAt: last.at } });
+        return lotAt(tx, site, e.lotCode);
+      }
+    }
+    return lot;
   }));
 }
 

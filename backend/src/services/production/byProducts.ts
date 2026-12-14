@@ -5,13 +5,40 @@
 import type { Prisma } from "@prisma/client";
 import { boilerError, truckDateError, truckError, truckNetKg, truckStatus, type Stream } from "@anagroci/contract/domain/byProducts";
 import { isIsoDate, todayIso } from "@anagroci/contract/domain/dateFormat";
-import type { BoilerInput, BoilerReadingView, TruckInput, TruckView } from "@anagroci/contract/types/lots";
+import { shellingFigures } from "@anagroci/contract/domain/shelling";
+import type { BoilerInput, BoilerReadingView, MadeKg, TruckInput, TruckView } from "@anagroci/contract/types/lots";
 import { prisma } from "../../db.js";
 import { ValidationError } from "../../domain/validation.js";
+import { dayValues } from "./factoryLots.js";
 import { blankToNull } from "./rcnReceipts.js";
 
 type Tx = Prisma.TransactionClient;
 const name = { select: { displayName: true } };
+
+// ── Made ────────────────────────────────────────────────────────────────────────────────────────
+
+const kgOf = (v: string | null | undefined): number => { const n = Number(v); return v && Number.isFinite(n) ? n : 0; };
+const kg3 = (n: number) => Math.round(n * 1000) / 1000;
+
+/** What the factory's runs have made of dust and voids, black rejection, shell dust and shell, from where each is recorded. */
+export async function madeKg(site: string): Promise<MadeKg> {
+  const inSite = { batch: { warehouse: site } };
+  const [loads, dayEnds, days] = await Promise.all([
+    prisma.rcnReceipt.findMany({ where: { ...inSite, finalisedAt: { not: null } }, select: { dustKg: true, voidsKg: true } }),
+    prisma.dayEndWeight.findMany({ where: inSite, select: { dustKg: true, voidsKg: true } }),
+    prisma.shellingDay.findMany({ where: { lot: inSite } }),
+  ]);
+  const weighed = [...loads, ...dayEnds];
+  // The same figures the day record shows: shell dust is the typed kg, else 1.5 % of the input; shell is what is left.
+  const figures = days.map((d) => shellingFigures({ ...dayValues(d), inputKg: d.inputKg }));
+  return {
+    dustKg: kg3(weighed.reduce((n, r) => n + kgOf(r.dustKg), 0)),
+    voidsKg: kg3(weighed.reduce((n, r) => n + kgOf(r.voidsKg), 0)),
+    blackRejectionKg: kg3(days.reduce((n, d) => n + kgOf(d.blackRejectionKg), 0)),
+    shellDustKg: kg3(figures.reduce((n, f) => n + f.shellDustKg, 0)),
+    shellKg: kg3(figures.reduce((n, f) => n + f.shellKg, 0)),
+  };
+}
 
 // ── Trucks ──────────────────────────────────────────────────────────────────────────────────────
 
