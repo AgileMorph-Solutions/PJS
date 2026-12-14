@@ -1,5 +1,6 @@
-import { CENTRAL_ONLY_ROLES, QUALITY_CHECK_VIEWERS, canAccessProduction, canReadProductionLogs, canSeeFactory, type Role } from "../data/roles";
+import { CENTRAL_ONLY_ROLES, QUALITY_CHECK_VIEWERS, canOpenProductionPages, canReadProductionLogs, canSeeFactory, type Role } from "../data/roles";
 import type { UserView } from "../types/user";
+import { runWordsFor } from "./runWords";
 
 /** Everyone with an Approvals queue: procurement's reviewers, and the Production Incharge (state/PendingApprovals.tsx). */
 export const APPROVERS: Role[] = ["admin", "warehouse_incharge", "production_incharge"];
@@ -22,6 +23,8 @@ export interface NavLeaf {
   badge?: string;
   /** A live number shown after the label (AppNav reads it); hidden while 0 or not yet loaded. */
   count?: "pendingApprovals";
+  /** A label that depends on who is signed in (e.g. config/runWords.ts); `label` stays the fallback and the key. */
+  labelFor?: (me: UserView) => string;
   /** Who sees this item. Omitted = every signed-in role. The API is the real gate (see
    * backend/src/auth/policy.ts); this only keeps people from seeing links that would 403. */
   roles?: Role[];
@@ -94,13 +97,13 @@ export const NAV: NavSection[] = [
     items: [
       // The QFS Officer opens a run to do its loads' moisture checks (Phase 1, step 2). Factory (Central) users only:
       // a Unit warehouse's Incharge or QFS Officer has no production to see.
-      { label: "Production runs", to: "/production/runs", icon: "precision_manufacturing", allow: (me) => canAccessProduction(me.role, me.warehouseType) },
+      { label: "Production runs", labelFor: (me) => runWordsFor(me.role).list, to: "/production/runs", icon: "precision_manufacturing", allow: (me) => canOpenProductionPages(me.role, me.warehouseType) },
       // The client's "3. RCN Stock Report" (4 Dec 2026): RCN in each production bin, worked out, nothing typed. The factory's team only.
-      { label: "Production bin stock", to: "/production/bin-stock", icon: "inventory", allow: (me) => canAccessProduction(me.role, me.warehouseType) && canSeeFactory(me.role) },
+      { label: "Production bin stock", to: "/production/bin-stock", icon: "inventory", allow: (me) => canOpenProductionPages(me.role, me.warehouseType) && canSeeFactory(me.role) },
       // Dust & voids, cooking waste water, black rejection (8 Dec 2026): side activities, not steps of a run. The factory's team only.
-      { label: "Auxiliary activities", to: "/production/auxiliary", icon: "recycling", allow: (me) => canAccessProduction(me.role, me.warehouseType) && canSeeFactory(me.role) },
+      { label: "Auxiliary activities", to: "/production/auxiliary", icon: "recycling", allow: (me) => canOpenProductionPages(me.role, me.warehouseType) && canSeeFactory(me.role) },
       // Who changed what in production (1 Dec 2026), as the warehouse's Logs: the Admin and the Production Incharge only.
-      { label: "Logs", to: "/production/logs", icon: "history", allow: (me) => canAccessProduction(me.role, me.warehouseType) && canReadProductionLogs(me.role) },
+      { label: "Logs", to: "/production/logs", icon: "history", allow: (me) => canOpenProductionPages(me.role, me.warehouseType) && canReadProductionLogs(me.role) },
     ],
   },
   {

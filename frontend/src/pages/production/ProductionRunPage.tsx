@@ -18,7 +18,8 @@ import { BormaSection } from "../../components/production/BormaSection";
 import { PeelingSection } from "../../components/production/PeelingSection";
 import { useBatch, useBatchCalibration, useBatchLots } from "../../state/productionBatches";
 import { useRcnReceipts } from "../../state/rcnReceipts";
-import { useProductionPermissions } from "../../state/AuthContext";
+import { useMe, useProductionPermissions } from "../../state/AuthContext";
+import { runWordsFor } from "../../config/runWords";
 import {
   RCN_QUALITY_STATUS_LABELS, RCN_QUALITY_WAITS_ON, RCN_RECEIPT_STATUS_LABELS, RCN_STATUS_WAITS_ON, isIntakeDone,
   type RcnQualityStatus, type RcnReceiptStatus,
@@ -58,6 +59,7 @@ export function ProductionRunPage() {
   const { batch: run, loading, error, refetch } = useBatch(code);
   const receipts = useRcnReceipts(code, { enabled: Boolean(code) });
   const perm = useProductionPermissions();
+  const words = runWordsFor(useMe().role);
   // The warehouse team sees its loads and nothing after them (18 Nov 2026): the silos and the Lots are never read for it.
   const calibration = useBatchCalibration(code, perm.seeFactory);
   const lots = useBatchLots(code, perm.seeFactory);
@@ -74,7 +76,8 @@ export function ProductionRunPage() {
   const entriesWaiting = lotList.flatMap((l) => l.entries).filter((e) => e.status === "submitted").length;
 
   // Stages overlap (loads keep arriving while earlier ones are cooked), so the run is "at" the furthest one reached.
-  const reached = (lots.data?.peelingDays.length ?? 0) > 0 ? 6
+  const peelingDates = new Set([...(lots.data?.machinePeelingDays ?? []), ...(lots.data?.peelingDays ?? [])].map((d) => d.date));
+  const reached = peelingDates.size > 0 ? 6
     : lotList.some((l) => l.status === "dried" || l.borma.trolleys > 0) ? 5
     : lotList.some((l) => l.status === "colour_sorted" || l.entries.some((e) => e.kind === "qc7_before" || e.kind === "qc7_after")) ? 4
     : lotList.some((l) => l.status === "ready" || l.status === "shelled") ? 3 : lotList.length > 0 ? 2 : 1;
@@ -89,7 +92,7 @@ export function ProductionRunPage() {
     shelling: `${lotList.filter((l) => l.status === "shelled" || l.status === "colour_sorted" || l.status === "dried").length} of ${plural(lotList.length, "Lot")} shelled`,
     colour_sort: `${lotList.filter((l) => l.status === "colour_sorted" || l.status === "dried").length} sorted`,
     borma: `${lotList.filter((l) => l.status === "dried").length} dried`,
-    peeling: lots.data?.peelingDays.length ? plural(lots.data.peelingDays.length, "day") : "No day yet",
+    peeling: peelingDates.size ? plural(peelingDates.size, "day") : "No day yet",
     packing: "Not built yet",
   };
   // The stages this person sees: the warehouse team only its Intake, the production team every one.
@@ -114,7 +117,7 @@ export function ProductionRunPage() {
   return (
     <div className="space-y-5">
       <div className="text-[13px] text-warmstone-500">
-        <Link to="/production/runs" className="hover:text-brand-700">Production runs</Link>
+        <Link to="/production/runs" className="hover:text-brand-700">{words.list}</Link>
         <span className="mx-1.5">/</span>
         <span className="font-mono">{run.code}</span>
       </div>
@@ -122,7 +125,7 @@ export function ProductionRunPage() {
       <Card>
         <div className="px-5 py-4 flex flex-col lg:flex-row lg:items-start justify-between gap-5">
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-warmstone-500 mb-1.5">Production run · {run.warehouse}</p>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-warmstone-500 mb-1.5">{words.one} · {run.warehouse}</p>
             <h1 className="text-2xl font-bold tracking-tight text-warmstone-900 flex flex-wrap items-center gap-3">
               <span className="font-mono">{run.code}</span> <BatchStatusPill status={run.status} />
             </h1>
