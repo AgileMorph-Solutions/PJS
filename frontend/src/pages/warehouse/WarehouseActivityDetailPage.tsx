@@ -5,6 +5,7 @@ import { useSite } from "../../state/SiteContext";
 import { useMe } from "../../state/AuthContext";
 import { useBin } from "../../state/useBins";
 import { DryingPanel } from "../../components/receipt/DryingPanel";
+import { BinMoveCard } from "../../components/warehouse/BinMoveCard";
 import { StageEntryLedger } from "../../components/StageEntryLedger";
 import { binLedgerDefaults, BIN_LEDGER_NOTES } from "../../components/warehouse/binLedgers";
 import { otherActivityChoices } from "../../components/receipt/warehousePicker";
@@ -150,6 +151,16 @@ export function WarehouseActivityDetailPage() {
             </div>
           </CollapsibleCard>
 
+          <BinMoveCard
+            key={bin.binCode}
+            binCode={bin.binCode}
+            binKg={bin.kg}
+            bins={siteBins}
+            onBinsOpen={refreshMasters}
+            moves={bin.moves}
+            canEdit={Boolean(bin.store)}
+            onMove={(draft) => api.moveBetweenBins(bin.binCode, site.warehouseName, draft).then(() => refetch())}
+          />
 
           {/* The Bin's own ledgers, each kept on its own and not tied to the other (team, 23 Nov 2026), many entries each (26 Nov 2026). */}
           {BIN_STAGE_IDS.map((id) => (

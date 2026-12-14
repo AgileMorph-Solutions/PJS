@@ -354,6 +354,9 @@ export const api = {
   /** Changes the given fields of one entry of the Bin's ledgers. */
   updateBinEntry: (code: string, warehouse: string | undefined, id: number, fields: Record<string, string>) =>
     request<BinActivityEntryView>(withWarehouse(`/bins/${encodeURIComponent(code)}/entries/${id}`, warehouse), { method: "PATCH", body: JSON.stringify({ fields }) }),
+  /** RCN moved from this Bin to another of the warehouse's; answers the Bin as it now stands. */
+  moveBetweenBins: (code: string, warehouse: string | undefined, body: { toBin: string; kg: string; bags: string; date: string }) =>
+    request<SiteBinDetail>(withWarehouse(`/bins/${encodeURIComponent(code)}/moves`, warehouse), { method: "POST", body: JSON.stringify(body) }),
   /** Sun drying from this Bin: round 1. Its return and quality check are returnDrying / checkDrying. */
   startBinDrying: (code: string, warehouse: string | undefined, body: BinDryingStartPayload) =>
     request<unknown>(withWarehouse(`/bins/${encodeURIComponent(code)}/drying`, warehouse), { method: "POST", body: JSON.stringify(body) }),
@@ -806,6 +809,8 @@ export interface SiteBinDetail {
   issuedKg: number;
   lots: import("@anagroci/contract/domain/productionBatch").LotInBin[];
   movements: import("@anagroci/contract/domain/productionBatch").BinMovement[];
+  /** RCN moved from or to another Bin of the warehouse, most recent first. */
+  moves: import("@anagroci/contract/domain/binMove").BinMove[];
   /** "Does this Bin need drying?", null until someone answers (25 Nov 2026). */
   dryingDecision: import("@anagroci/contract/domain/warehouseActivityStages").BinDryingDecision | null;
   /** Everything ever put in or taken out, most recent first (contract warehouseBinStock). */
