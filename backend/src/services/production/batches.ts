@@ -142,7 +142,8 @@ export async function createBatchIn(tx: Prisma.TransactionClient, site: string, 
     const missing = binCodes.filter((c) => !locked.some((l) => l.code === c));
     if (missing.length) throw new ValidationError(`Not in Masters › Bins: ${missing.join(", ")}. Add the bin there first.`);
 
-    const empty = binCodes.filter((c) => !stock.get(c)?.lots.length);
+    // A Bin filled by a move or by sun drying holds kg and no Lot of its own: that is stock too.
+    const empty = binCodes.filter((c) => !stock.get(c)?.lots.length && !((stock.get(c)?.kg ?? 0) > 0));
     if (empty.length) throw new ValidationError(`No procurement stock in ${empty.join(", ")} at ${site}.`);
 
     // Lots but no kg (GRN weight blank, a split, a BKT weighed with other Lots): the run would plan 0 t. Fix the trucks first.

@@ -7,6 +7,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import { buildApp } from "../src/app.js";
 import { hashPassword } from "../src/auth/password.js";
+import { siteBinStock } from "../src/services/binStock.js";
 import { createReceipt, setBranch, setStageFields } from "../src/services/receipts.js";
 
 const prisma = new PrismaClient();
@@ -32,12 +33,13 @@ async function cleanup() {
   await prisma.user.deleteMany({ where: { username: { startsWith: "bdry-" } } });
   await prisma.binStageEntry.deleteMany({ where: { binCode: { startsWith: "BDRY-" } } });
   await prisma.binActivityEntry.deleteMany({ where: { binCode: { startsWith: "BDRY-" } } });
+  await prisma.binMove.deleteMany({ where: { warehouse: { in: [SITE, OTHER] } } });
   await prisma.bin.deleteMany({ where: { code: { startsWith: "BDRY-" } } });
   await prisma.warehouse.deleteMany({ where: { site: { in: [SITE, OTHER] } } });
   await prisma.warehouse.deleteMany({ where: { name: { in: [SITE, OTHER] } } });
 }
 
-const call = (who: string, method: "GET" | "POST" | "PUT" | "PATCH", url: string, payload?: unknown) =>
+const call = (who: string, method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, payload?: unknown) =>
   app.inject({ method, url, payload: payload as object | undefined, headers: { cookie: cookies[who]!, ...(payload ? { "content-type": "application/json" } : {}) } });
 const bin = async (code: string) => (await call("wi", "GET", `/api/bins/${code}`)).json();
 
@@ -104,6 +106,48 @@ describe("does this Bin need drying?", () => {
     expect((await answer("wi", NEW_BIN, "maybe")).json().error).toMatch(/"yes" or "no"/);
     expect((await answer("wi", FOREIGN_BIN, "no")).statusCode).toBe(422);
     expect((await answer("bm", NEW_BIN, "no")).statusCode).toBe(403);
+  });
+});
+
+// 14 Dec 2026 (user): RCN moved from one Bin to another of the same warehouse.
+describe("moving RCN to another Bin", () => {
+  // The app never removes a move, so the tests below start from Bins with none.
+  afterAll(() => prisma.binMove.deleteMany({ where: { warehouse: SITE } }));
+
+  const move = (who: string, body: unknown, from = BIN) => call(who, "POST", `/api/bins/${from}/moves`, body);
+  const ok = { toBin: NEW_BIN, kg: "5000", bags: "62", date: "2026-11-02" };
+
+  it("takes the kg off one Bin and puts them in the other, and can't be removed once saved", async () => {
+    const res = await move("wi", ok);
+    expect(res.statusCode, res.body).toBe(201);
+    expect(res.json()).toMatchObject({ kg: 15000, moves: [{ fromBin: BIN, toBin: NEW_BIN, kg: 5000, bags: 62, date: "2026-11-02", movedBy: "wi" }] });
+    const into = await bin(NEW_BIN);
+    expect(into).toMatchObject({ kg: 5000, moves: [{ kg: 5000 }], history: [{ kind: "bin_in", kg: 5000 }] });
+    // Production sees it as stock, though no Lot was put in that Bin.
+    expect((await siteBinStock([SITE, STORE])).get(NEW_BIN)).toMatchObject({ kg: 5000, lots: [] });
+    const id = res.json().moves[0].id;
+    expect(await prisma.changeLog.count({ where: { entity: "BinMove", recordId: { contains: `#${id}` }, action: "create" } })).toBeGreaterThan(0);
+    // A saved move can't be removed: it is moved back instead, and both moves stay listed.
+    expect((await call("wi", "DELETE", `/api/bins/${BIN}/moves/${id}`)).statusCode).toBe(404);
+    expect((await move("wi", { ...ok, toBin: BIN }, NEW_BIN)).statusCode).toBe(201);
+    expect(await bin(BIN)).toMatchObject({ kg: 20000, moves: [{ fromBin: NEW_BIN }, { fromBin: BIN }] });
+    expect((await bin(NEW_BIN)).kg).toBe(0);
+  });
+
+  it("refuses more than the Bin holds, another warehouse's Bin, the same Bin, and a Branch Manager", async () => {
+    expect((await move("wi", { ...ok, kg: "20001" })).json().error).toMatch(/holds 20,000 kg/);
+    expect((await move("wi", { ...ok, toBin: FOREIGN_BIN })).json().error).toMatch(/isn't a Bin of this warehouse/);
+    expect((await move("wi", { ...ok, toBin: BIN })).json().error).toMatch(/already in this one/);
+    expect((await move("wi", { ...ok, date: "" })).statusCode).toBe(422);
+    expect((await move("wi", { ...ok, bags: "2.5" })).json().error).toMatch(/whole number of bags/);
+    expect((await move("bm", ok)).statusCode).toBe(403);
+    expect((await bin(BIN)).kg).toBe(20000);
+  });
+
+  it("two moves at the same moment can't both take the same kg", async () => {
+    const both = await Promise.all([move("wi", { ...ok, kg: "15000" }), move("wi", { ...ok, kg: "15000" })]);
+    expect(both.map((r) => r.statusCode).sort()).toEqual([201, 422]);
+    expect((await move("wi", { ...ok, toBin: BIN, kg: "15000" }, NEW_BIN)).statusCode).toBe(201);
   });
 });
 

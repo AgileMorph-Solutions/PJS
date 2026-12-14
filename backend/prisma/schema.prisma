@@ -157,6 +157,8 @@ model Bin {
   batchBins     ProductionBatchBin[]
   transferLots  TransferLotBin[]
   lotReturns    TransferLotReturn[]
+  movesOut      BinMove[]            @relation("BinMoveFrom")
+  movesIn       BinMove[]            @relation("BinMoveTo")
 }
 
 model Origin {
@@ -2944,6 +2946,7 @@ model User {
   binStagesEntered        BinStageEntry[]                @relation("BinStageEnteredBy")
   binStagesEdited         BinStageEntry[]                @relation("BinStageEditedBy")
   binActivitiesEntered    BinActivityEntry[]             @relation("BinActivityEnteredBy")
+  binMoves                BinMove[]                      @relation("BinMoveCreatedBy")
   binActivitiesEdited     BinActivityEntry[]             @relation("BinActivityEditedBy")
   juteVendorReceipts      JuteVendorReceipt[]            @relation("JuteVendorReceiptAuthor")
   juteEmptyBagReceipts    JuteEmptyBagReceipt[]          @relation("JuteEmptyBagReceiptAuthor")
@@ -3288,4 +3291,25 @@ model BinActivityEntry {
   editedBy    User?    @relation("BinActivityEditedBy", fields: [editedById], references: [id], onDelete: SetNull)
 
   @@index([binCode, stageId])
+}
+
+/// RCN moved from one Bin of a warehouse to another (14 Dec 2026, user), as kg of the Bin: its Lots can't be told apart.
+/// Both Bins' stock is worked out from these rows (services/binStock.ts), never stored.
+model BinMove {
+  id          Int      @id @default(autoincrement())
+  /// The site both Bins belong to.
+  warehouse   String
+  fromBin     String
+  from        Bin      @relation("BinMoveFrom", fields: [fromBin], references: [code])
+  toBin       String
+  to          Bin      @relation("BinMoveTo", fields: [toBin], references: [code])
+  kg          Decimal  @db.Decimal(14, 2)
+  /// Bags moved; null when they weren't counted. A Bin's stock is in kg, so this moves no stock.
+  bags        Int?
+  date        DateTime @db.Date
+  createdAt   DateTime @default(now())
+  createdById String?
+  createdBy   User?    @relation("BinMoveCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([warehouse])
 }
