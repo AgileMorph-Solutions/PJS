@@ -57,7 +57,7 @@ function receptionItems(receipts: ReceiptRecord[], waitingFor: Set<string>): Qua
     const decided = r.branches["n-qfs"];
     if (!decided && stageGate(r, "n-qfs").open) {
       const missing = missingFields(r.stageData, phaseFor(PHASES.QUALITY_SAMPLE, r));
-      if (missing.length) out.push({ ...base, key: `rec-sample-${r.id}`, section, title: r.transfer ? "Quality received (KOR, moisture, nut count)" : "Truck sample: moisture, nut count, cut test", missing, link: { kind: "receipt", receiptId: r.id, stageId: "n-qfs" } });
+      if (missing.length) out.push({ ...base, key: `rec-sample-${r.id}`, section, title: "Truck sample: moisture, nut count, cut test", missing, link: { kind: "receipt", receiptId: r.id, stageId: "n-qfs" } });
     }
     if (decided !== "pass") continue;
     const final = missingFields(r.stageData, phaseFor(PHASES.QUALITY_FINAL, r));

@@ -20,7 +20,7 @@ import { AUTO_FIELDS, autoFill, nextSerial, type AutoFillContext } from "@anagro
 import { WAREHOUSE_KIND_LABEL, WAREHOUSE_KINDS, type WarehouseKind } from "@anagroci/contract/data/warehouseKinds";
 import { BIN_FINALISE_FIELDS, FINALISED_WHEN_LABEL } from "@anagroci/contract/domain/binFinalise";
 import { BIN_FINALISED_MESSAGE, LOCKED_DECISIONS, LOCKED_MESSAGE, LOCKED_STAGES, isGrnComplete } from "@anagroci/contract/domain/recordLock";
-import { fieldApplies, typedOnRecord } from "@anagroci/contract/domain/transferReception";
+import { fieldApplies } from "@anagroci/contract/domain/transferReception";
 import { decisionBranchesFor } from "@anagroci/contract/domain/decisions";
 import { productionReadinessGaps } from "@anagroci/contract/domain/productionBatch";
 import { dryingOnYard, dryingRoundsByLot, straightToProduction } from "./dryingRounds.js";
@@ -454,7 +454,7 @@ async function assertCallerMayWrite(tx: Tx, id: string, stageId: string, fields:
   const notApplying = Object.keys(fields).filter((label) => !fieldApplies({ transfer: fromTransfer || undefined }, stageId, label));
   if (notApplying.length) {
     throw new ValidationError(fromTransfer
-      ? `${notApplying.join(", ")}: not recorded for a truck from the Unit warehouse (no supplier, no price, one set of quality readings).`
+      ? `${notApplying.join(", ")}: not recorded for a truck from the Unit warehouse (no supplier, no price).`
       : `${notApplying.join(", ")}: only recorded for a truck from the Unit warehouse.`);
   }
   // A field hidden from the writer's role is not theirs to write either (price and amount, for the Warehouse Incharge).
@@ -468,8 +468,6 @@ async function assertCallerMayWrite(tx: Tx, id: string, stageId: string, fields:
   const current = assembleStageData((await loadReceiptRow(id, tx)) as Record<string, unknown>);
   const after = { ...current, [stageId]: { ...current[stageId], ...fields } };
   for (const label of Object.keys(fields)) {
-    // A truck from the Unit warehouse types its KOR: it has no cut test to calculate it from (contract transferReception).
-    if (typedOnRecord({ transfer: fromTransfer || undefined }, stageId, label)) continue;
     const rule = derivedRuleInForce(after, stageId, label, from);
     if (rule) throw new ValidationError(`${label} is calculated (${rule.formula}) — change the values it is calculated from instead.`);
   }

@@ -13,7 +13,7 @@ import type { ReceiptRecord } from "../types/receipt.js";
 import { stages } from "../data/stages.js";
 import { computeDerivedFields, derivedRuleFor } from "./receiptMath.js";
 import { isGrnComplete } from "./recordLock.js";
-import { fieldApplies, isFromTransfer, typedOnRecord } from "./transferReception.js";
+import { fieldApplies, isFromTransfer } from "./transferReception.js";
 
 type StageData = ReceiptRecord["stageData"];
 /** What the gate reads of a record. `transfer`: a truck from the Unit warehouse (transferReception.ts), whose supplier and payment fields don't apply. */
@@ -25,8 +25,6 @@ export interface Phase {
   title: string;
   /** Every field that must be filled for the phase to count as complete. */
   required: readonly Ref[];
-  /** Fields typed on this record though usually calculated (KOR on a truck from the Unit warehouse): missing, they name themselves. */
-  typed?: readonly Ref[];
 }
 
 const ARRIVAL: Phase = {
@@ -150,8 +148,7 @@ export function missingFields(stageData: StageData, phase: Phase): string[] {
   return phase.required.filter(blank).flatMap((ref) => {
     // A value nobody types (KOR in the app, the tally) is missing because its inputs are: name those, the fields a person
     // can fill. One a person may type (a fallback outside the app) is named itself.
-    const typed = phase.typed?.some(([s, l]) => s === ref[0] && l === ref[1]);
-    const rule = typed ? undefined : derivedRuleFor(ref[0], ref[1]);
+    const rule = derivedRuleFor(ref[0], ref[1]);
     const locked = rule && (!rule.fallbackToTyped || rule.calculatedOnlyInApp);
     const inputs = locked ? rule.inputs.filter(blank) : [];
     return inputs.length ? inputs.map(label) : [label(ref)];
@@ -194,7 +191,7 @@ export interface GateFacts {
 /** A phase as it applies to this record: a truck from the Unit warehouse isn't asked for the supplier's or payment's fields. */
 export const phaseFor = (phase: Phase, r: { transfer?: unknown }): Phase =>
   isFromTransfer(r)
-    ? { ...phase, required: phase.required.filter(([s, l]) => fieldApplies(r, s, l)), typed: phase.required.filter(([s, l]) => typedOnRecord(r, s, l)) }
+    ? { ...phase, required: phase.required.filter(([s, l]) => fieldApplies(r, s, l)) }
     : phase;
 
 /** Is this stage open on this record, and if not, what must be done first. */
@@ -247,8 +244,8 @@ export function stageGate(
 }
 
 /**
- * Passing quality needs the sample readings (on a truck from the Unit warehouse, its received readings): the reason the Pass
- * option is unavailable, or undefined when it may be chosen.
+ * Passing quality needs the sample readings: the reason the Pass option is
+ * unavailable, or undefined when it may be chosen.
  */
 export function passBlocked(stageData: StageData, r: { transfer?: unknown } = {}): string | undefined {
   const missing = missingFields(stageData, phaseFor(QUALITY_SAMPLE, r));

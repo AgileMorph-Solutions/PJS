@@ -249,10 +249,12 @@ async function receive(id: string, { bags, loaded, empty }: { bags: number; load
   const f = String(++fiche);
   await setStageFields(id, "n-verify", { "FICHE CODE": f, FICHE: f, ORIGIN }, as);
   await setStageFields(id, "n-gross", { "Loaded truck weight (kg)": String(loaded), "Tare / empty truck weight (kg)": String(empty) }, as);
-  // One set of readings, KOR typed: no cut test and no second "final" readings on a truck from the Unit warehouse.
-  await setStageFields(id, "n-qfs", { "Sample moisture (%)": "9.6", "Sample nut count": "182", KOR: "46.2" }, as);
+  // The same quality step as a supplier truck (14 Dec 2026): KOR from the cut test, then the final readings after unloading.
+  const cutTest = (panel: "Sample" | "Final") => ({ [`${panel} moisture (%)`]: "9.6", [`${panel} nut count`]: "182", [`${panel} – Good Kernel (g)`]: "250", [`${panel} – Immature (g)`]: "12", [`${panel} – Spotted (g)`]: "12" });
+  await setStageFields(id, "n-qfs", cutTest("Sample"), as);
   await setBranch(id, "n-qfs", "pass", undefined, as);
   await setStageFields(id, "n-unload", { "BON SACS (good bags)": String(bags), "HUMID SACS (damp bags)": "0", "Sacs déchirés (torn bags)": "0", "Reconditioning of torn bags": "0", "New Jute Bag Used": "3" }, as);
+  await setStageFields(id, "n-qfs", cutTest("Final"), as);
   await setStageFields(id, "n-bin", { "Bin Number": BIN_C, "Basis for allocation (moisture / quality / KOR / space)": "KOR", "Finalised (same day / next day)": "Same day" }, as);
   const u = await prisma.user.findUniqueOrThrow({ where: { username: "tltest-receiver" }, select: { id: true, displayName: true } });
   await finaliseBin(id, u);
@@ -292,13 +294,12 @@ describe("Reception at the Central warehouse: a truck from the Unit warehouse, s
     expect(lot).toMatchObject({ kg: 24600, state: "in_bin", lotNo: done.lotNo });
   });
 
-  it("refuses the supplier's, the payment's and the cut test's fields on it, and takes its own", async () => {
+  it("refuses the supplier's and the payment's fields on it, and takes its own and a supplier truck's quality readings", async () => {
     const t = await sendOnTruck([{ lotId: (await weighedLot()).id, bags: 100 }], "TL-RIG-7");
     const [id] = await startTransferReceptions(t.id, await receiver());
     await setStageFields(id!, "n-gate", { "Laisse-Passer Entree (Yakro)": "153" }, await receiver());
     expect((await getReceipt(id!))!.stageData["n-gate"]?.["Laisse-Passer Entree (Yakro)"]).toBe("153");
-    await expect(setStageFields(id!, "n-qfs", { "Sample – Good Kernel (g)": "250" }, await receiver())).rejects.toThrow(/one set of quality readings/);
-    await expect(setStageFields(id!, "n-qfs", { "Final moisture (%)": "9" }, await receiver())).rejects.toThrow(/not recorded for a truck from the Unit warehouse/);
+    await expect(setStageFields(id!, "n-qfs", { KOR: "46" }, await receiver())).rejects.toThrow(/KOR is calculated/);
     await expect(setStageFields(id!, "n-verify", { "SUPPLIERS NAME": "SOMEONE" }, await receiver())).rejects.toThrow(/not recorded for a truck from the Unit warehouse/);
     await expect(setStageFields(id!, "n-gate", { "CREDIT/CASH": "CASH" }, await receiver())).rejects.toThrow(/not recorded/);
   });

@@ -4,8 +4,8 @@ import {
   lotRemainingKg, putBackProblems, putBackShareKg, shareByBags, transferLotStatus, transferNumberProblem,
 } from "../src/domain/transferLot";
 import { dispatchWeightProblem, transferState } from "../src/domain/transfers";
-import { dispatchedNotes, fieldApplies, hiddenOnRecord, sentVsReceived, stageDifferences, typedOnRecord } from "../src/domain/transferReception";
-import { stageGate } from "../src/domain/phaseGate";
+import { dispatchedNotes, fieldApplies, hiddenOnRecord, sentVsReceived, stageDifferences } from "../src/domain/transferReception";
+import { passBlocked, stageGate } from "../src/domain/phaseGate";
 import { binLotMovements } from "../src/domain/productionBatch";
 import { isGrnComplete } from "../src/domain/recordLock";
 
@@ -170,11 +170,12 @@ describe("a truck from the Unit warehouse goes through the same reception, witho
     const rows = sentVsReceived({ transfer, stageData: { "n-unload": { "SACS (bags)": "48" }, "n-netwt": { "NET WT KGS": "3880" }, "n-qfs": { "Final moisture (%)": "9.5", "FINAL KOR": "47.5", "Final nut count": "230" } } });
     expect(rows.map((r) => [r.label, r.diff, r.off])).toEqual([["Bags", -2, true], ["Net weight", -120, true], ["Moisture", -0.5, false], ["KOR", -0.3, false], ["Nut count", 30, true]]);
   });
-  it("asks one set of readings, KOR typed, and the transfer-only fields only of such a truck", () => {
-    expect(fieldApplies({ transfer }, "n-qfs", "Final moisture (%)")).toBe(false);
-    expect(fieldApplies({ transfer }, "n-qfs", "Sample – Good Kernel (g)")).toBe(false);
-    expect(typedOnRecord({ transfer }, "n-qfs", "KOR")).toBe(true);
-    expect(typedOnRecord({}, "n-qfs", "KOR")).toBe(false);
+  it("asks the same quality readings as a supplier truck, and the transfer-only fields only of such a truck", () => {
+    expect(hiddenOnRecord({ transfer }, "n-qfs")).toEqual([]);
+    // KOR comes from the cut test, so what is missing is named as its grams, exactly as on a supplier truck.
+    const noGrams = { "n-qfs": { "Sample moisture (%)": "9.5", "Sample nut count": "184" } };
+    expect(passBlocked(noGrams, { transfer })).toMatch(/Good Kernel/);
+    expect(passBlocked(noGrams, { transfer })).toBe(passBlocked(noGrams));
     expect(fieldApplies({ transfer }, "n-gate", "Laisse-Passer Entree (Yakro)")).toBe(true);
     expect(fieldApplies({}, "n-gate", "Laisse-Passer Entree (Yakro)")).toBe(false);
     const stageData = { "n-gate": { "DATE OF ARRIVAL": "2026-11-24", "WH LOCATION": "Y", "VEHICLE NO.": "1" }, "n-verify": { "FICHE CODE": "1", FICHE: "1", ORIGIN: "M" }, "n-gross": { "GROSS WT KGS": "4050" },
