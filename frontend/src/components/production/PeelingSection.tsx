@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { formatKg } from "./batchUi";
 import { NextStep } from "./NextStep";
 import { StepCard } from "./StepCard";
-import { PRODUCTION_PAGE_SIZE, dateCol, grouped, inDetails, kgCol, numCol, statusCol, textCol } from "./columns";
+import { PRODUCTION_PAGE_SIZE, dateCol, inDetails, kgCol, numCol, statusCol, textCol } from "./columns";
 import type { LotPermissions } from "./LotEntries";
 import { Notes } from "./LotEntries";
 import { Button } from "../ui/Button";
