@@ -117,5 +117,11 @@ describe("every warehouse number has a usual range from the workbooks (26 Nov 20
       expect(r.min, key).toBeLessThan(r.max);
       expect(r.n, key).toBeGreaterThan(50);
     }
+    // Measures with only a few days recorded so far are kept apart, so none passes for a settled range.
+    const { EARLY_RANGES } = await import("../src/data/fieldRanges");
+    for (const [key, r] of Object.entries(EARLY_RANGES)) {
+      expect(r.min, key).toBeLessThan(r.max);
+      expect(r.n, key).toBeLessThanOrEqual(50);
+    }
   });
 });

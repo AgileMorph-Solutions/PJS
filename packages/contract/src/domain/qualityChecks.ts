@@ -15,6 +15,7 @@ import type { DryingQuality } from "./sunDrying.js";
 import { dryingQualityProblem } from "./sunDrying.js";
 import { transferNumberProblem } from "./transferLot.js";
 import type { RcnCheckPoint } from "./rcnReceipt.js";
+import type { EntryKind } from "./lotEntries.js";
 
 /** The parts of the app a quality check is taken in, in the order RCN goes through them. */
 export type QualitySection =
@@ -166,6 +167,11 @@ export type QualityCheckLink =
   | { kind: "run"; runCode: string; stage: string; loadId?: string }
   // A production load's quality check, asked for by the Warehouse Incharge (30 Nov 2026): filled on the Quality checks page.
   | { kind: "load"; runCode: string; loadId: string; point: RcnCheckPoint }
+  // A Lot's checks, filled on the Quality checks page: the QFS Officer doesn't open production pages (user, 10 Dec 2026).
+  // One button per kind (shelling has four samples); startValues fill the form in (the stream of a QC-7 after the sorter).
+  | { kind: "lot_check"; runCode: string; lotCode: string; entryKinds: EntryKind[]; startValues?: Record<string, string> }
+  // QC-2, a run's silo samples, filled here too; size: the silo to check again after nuts were moved by hand.
+  | { kind: "silo_check"; runCode: string; size?: string }
   // requestId: a live request from the Incharge's open drying form (domain/qualityRequests.ts): the readings answer it.
   | { kind: "form"; submissionKind: QualitySubmissionKind; targetId: string; place?: QualityCheckPlace; requestId?: number };
 

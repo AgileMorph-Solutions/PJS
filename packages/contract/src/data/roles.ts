@@ -322,6 +322,16 @@ export function canAccessProduction(role: Role, warehouseType: WarehouseType | n
   return PRODUCTION_ROLES.includes(role) && warehouseType === "CENTRAL";
 }
 
+/**
+ * The production pages (runs, bin stock, by-products, logs). The QFS Officer reaches production's data through their
+ * checks only (user, 10 Dec 2026: "qfs can't see the production run"): every production check of theirs is filled on the
+ * Quality checks page, so they get no production page, at a Central or a Unit warehouse. The API stays open to them for
+ * those forms (canAccessProduction).
+ */
+export function canOpenProductionPages(role: Role, warehouseType: WarehouseType | null | undefined): boolean {
+  return role !== "qfs_officer" && canAccessProduction(role, warehouseType);
+}
+
 export function formForRole(role: Role): RoleForm | undefined {
   return ROLE_FORMS.find((f) => f.role === role);
 }
