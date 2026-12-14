@@ -40,6 +40,7 @@ const FACTORY_ENTITIES: Record<string, string> = {
   ProductionBinTakeOut: "Sent to the silos from a production bin",
   FactoryBin: "Production bin added to the list",
   PeelingDay: "Manual peeling day",
+  MachinePeelingDay: "Machine peeling and grading day",
   ...Object.fromEntries([
     "ProductionBin", "ProductionLot", "BtmIntake", "BtmReceipt", "BtmInputQuality", "BtmTallyRow", "CalibrationRun", "SilosStockRow",
     "WholesManualCalibration", "CookingRun", "ShellingRun", "ShellingMachineSample", "ShellingFrequencySample", "ShellingLineRun",
@@ -117,6 +118,7 @@ const FIELDS: Record<string, Record<string, string>> = {
   DayEndPalletStack: { date: "Day", factoryBin: "Production bin", weightKg: "Empty pallets' weight (kg)", count: "Empty pallets weighed" },
   ProductionBinTakeOut: { date: "Date", factoryBin: "Production bin", kg: "Kg sent to silos", createdById: "Sent by" },
   FactoryBin: { code: "Production bin", warehouse: "Factory", createdById: "Added by" },
+  MachinePeelingDay: { batchCode: "Production run", date: "Date", inputKg: "Peeling input (kg)", peeled: "Kg peeled", graded: "Kg per grade", createdById: "Recorded by" },
   PeelingDay: { batchCode: "Production run", date: "Date", grades: "Kg per grade", workers: "Workers", createdById: "Recorded by" },
   RcnMoistureCheck: {
     moisture: "Moisture (%)", nutCount: "Nut count", sampleG: "Sample (g)",
