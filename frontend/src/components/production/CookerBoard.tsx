@@ -3,7 +3,7 @@ import { EntryForm, type LotChoice } from "./LotEntries";
 import { OpenLine } from "./OpenEntries";
 import { Modal } from "../ui/Modal";
 import { siloLabel, type SiloSize } from "@anagroci/contract/domain/calibration";
-import { COOKERS, isOpenEntry } from "@anagroci/contract/domain/lotEntries";
+import { COOKERS, cookerSizesText, isOpenEntry } from "@anagroci/contract/domain/lotEntries";
 import type { LotEntryView, LotView } from "@anagroci/contract/types/lots";
 
 const minutesSince = (e: LotEntryView, now: Date) =>
@@ -46,7 +46,7 @@ export function CookerBoard({ lot, runLoads, lots, canEdit, onChanged }: {
           const since = first ? minutesSince(first, now) : null;
           const body = (
             <>
-              <span className="block text-[12px] font-semibold text-warmstone-700">Cooker {n}</span>
+              <span className="block text-[12px] font-semibold text-warmstone-700">Cooker {n} · {cookerSizesText(n)}</span>
               {first ? (
                 <>
                   <span className="block text-[13px] font-bold text-warmstone-900 tabular-nums">{first.values.size ? siloLabel(first.values.size as SiloSize) : "Load"}</span>

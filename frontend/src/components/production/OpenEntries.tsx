@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { Button } from "../ui/Button";
+import { Callout } from "../ui/Callout";
 import { Field } from "../ui/Input";
 import { FieldControl } from "./EntryFieldControl";
 import { api, ApiError } from "../../repository/api";
 import { formatDate } from "@anagroci/contract/domain/dateFormat";
-import { ENTRY_DEFS, entryFieldText, entryFinishError, entryOpenStarts, isOpenEntry, type EntryKind } from "@anagroci/contract/domain/lotEntries";
+import { ENTRY_DEFS, entryFieldNotes, entryFieldProblems, entryFieldText, entryFigures, entryFinishError, entryNotes, finishedValues, entryOpenStarts, isOpenEntry, type EntryKind } from "@anagroci/contract/domain/lotEntries";
 import type { LotEntryView, LotView } from "@anagroci/contract/types/lots";
 
 /** A Lot's lines of this kind still open: a load in its cooker, a trolley in the Borma, an oven running. Oldest first. */
@@ -47,6 +48,15 @@ export function OpenLine({ kind, e, now, canFinish, onChanged }: { kind: EntryKi
   const said = def.fields.filter((f) => !open.keys.includes(f.key) && !f.detail && e.values[f.key]).map((f) => `${f.label}: ${entryFieldText(f, e.values[f.key])}`);
   const since = minutesSince(e.date, e.values.start, now);
   const problem = values ? entryFinishError(kind, e.date, e.values, values) : null;
+  // Worked out again at every change of the time typed: a cooker load's total cooking time, Start to this Stop.
+  const figures = values ? entryFigures(kind, { ...e.values, ...values }) : [];
+
+  // Warnings on what is being typed: a field's own under its box, the rest below. One the line already carried is not said again.
+  const finished = values ? finishedValues(kind, e.values, values) : null;
+  const wrong = finished ? entryFieldProblems(kind, { date: e.date, values: finished }) : {};
+  const fieldNotes = finished ? entryFieldNotes(kind, finished) : {};
+  const under = (k: string) => (wrong[k] && values?.[k] ? { message: wrong[k]!, soft: false } : fieldNotes[k] ? { message: fieldNotes[k]!, soft: true } : undefined);
+  const notes = finished ? entryNotes(kind, finished, { date: e.date }).filter((n) => !Object.values(fieldNotes).includes(n) && !e.notes.includes(n)) : [];
 
   async function save() {
     if (!values || problem) return;
@@ -80,13 +90,19 @@ export function OpenLine({ kind, e, now, canFinish, onChanged }: { kind: EntryKi
             {open.keys.map((k) => {
               const f = def.fields.find((x) => x.key === k)!;
               return (
-                <Field key={k} label={open.required.includes(k) ? `${f.label} *` : f.label}>
+                <Field key={k} label={open.required.includes(k) ? `${f.label} *` : f.label} problem={under(k)}>
                   <FieldControl field={f} sizes={[]} value={values[k] ?? ""} onChange={(v) => setValues((p) => ({ ...p!, [k]: v }))} />
                 </Field>
               );
             })}
           </div>
-          {(problem || error) && <p role="alert" className="text-[12px] text-danger-700">{error ?? problem}</p>}
+          {figures.length > 0 && (
+            <p className="text-[13px] tabular-nums text-warmstone-800">
+              {figures.map((f, i) => <span key={f.label}>{i > 0 && " · "}{f.label}: <b className={f.alert ? "text-danger-700" : ""}>{f.value}</b></span>)}
+            </p>
+          )}
+          {notes.map((n) => <Callout key={n} text={n} />)}
+          {(problem || error) && <Callout tone="danger" text={(error ?? problem)!} />}
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setValues(null)}>Cancel</Button>
             <Button icon="check" disabled={saving || Boolean(problem)} onClick={save}>Save</Button>

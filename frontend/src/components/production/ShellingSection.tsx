@@ -13,7 +13,10 @@ import { Modal } from "../ui/Modal";
 import { api, ApiError } from "../../repository/api";
 import { canShell } from "@anagroci/contract/domain/cooking";
 import { formatDate, todayIso } from "@anagroci/contract/domain/dateFormat";
-import { SHELLING_FORM_FIELDS, SHELL_DUST_RATE, nextShellingStep, shellDustWorkedOut, shellingDayError, shellingDayNotes, shellingFigures, type ShellingDayValues } from "@anagroci/contract/domain/shelling";
+import {
+  SHELLING_FORM_FIELDS, SHELLING_WHOLES_USUAL_PCT, SHELLING_YIELD_USUAL_PCT, SHELL_DUST_RATE, nextShellingStep, shellDustWorkedOut,
+  shellingDayError, shellingDayNotes, shellingDayProblems, shellingFigures, type ShellingDayValues, type ShellingFigures,
+} from "@anagroci/contract/domain/shelling";
 import type { BatchLots, LotView, ShellingDayView } from "@anagroci/contract/types/lots";
 import { PRODUCTION_PAGE_SIZE, dateCol, inDetails, kgCol, numCol, pctCol } from "./columns";
 import { IconButton } from "../ui/IconButton";
@@ -79,7 +82,7 @@ export function ShellingSection({ data, can, onChanged }: { data: BatchLots; can
           <StepCard n={3} title="Machine checks (QC-5)" status={`${qc5Samples} sample${qc5Samples === 1 ? "" : "s"}`} active={step === "qc5"} done={counts.qc5 > 0}>
             <div className="space-y-6">
               <div><h4 className="text-[13px] font-bold text-warmstone-900 mb-2">Machine frequency</h4><EntryList kind="qc5_frequency" lot={lot} can={can} onChanged={onChanged} /></div>
-              <div><h4 className="text-[13px] font-bold text-warmstone-900 mb-2">Machine capacity sample</h4><EntryList kind="qc5_capacity" lot={lot} can={can} onChanged={onChanged} /></div>
+              <div><h4 className="text-[13px] font-bold text-warmstone-900 mb-2">Machine cut quality</h4><EntryList kind="qc5_capacity" lot={lot} can={can} onChanged={onChanged} /></div>
             </div>
           </StepCard>
           <StepCard n={4} title="Uncut quantity check (QTY-1)" status={`${counts.qty1} check${counts.qty1 === 1 ? "" : "s"}`} active={step === "qty1"} done={counts.qty1 > 0}>
@@ -145,13 +148,39 @@ function DayRecords({ lot, can, onChanged }: { lot: LotView; can: LotPermissions
   );
 }
 
+const outside = (n: number, r: { min: number; max: number }) => n < r.min || n > r.max;
+
+/** What the typed kg give, one line a group, as the form always had it: each figure bold, how it is worked out in brackets. */
+function DayFigures({ f, dustTyped }: { f: ShellingFigures; dustTyped: boolean }) {
+  const how = (t: string) => <span className="text-warmstone-500"> ({t})</span>;
+  const val = (t: string, tone?: "warning" | "danger") => (
+    <b className={tone === "warning" ? "text-ambernut-700" : tone === "danger" ? "text-danger-700" : "text-warmstone-900"}>{t}</b>
+  );
+  return (
+    <div className="rounded-xl border border-warmstone-200 bg-warmstone-50 px-4 py-3 space-y-1 text-[13px] text-warmstone-800 tabular-nums">
+      <p>
+        Good kernels {val(formatKg(f.goodKg))}{how("wholes + pieces")} · Yield {val(pct(f.yieldPct), outside(f.yieldPct, SHELLING_YIELD_USUAL_PCT) ? "warning" : undefined)}
+        {" "}· Wholes {val(pct(f.wholesPct), outside(f.wholesPct, SHELLING_WHOLES_USUAL_PCT) ? "warning" : undefined)}{how("of good kernels")}
+      </p>
+      <p>Final kernels {val(formatKg(f.finalKg))}{how("good + rejection + oil + black rejection")} · Realisation {val(pct(f.realisationPct))}</p>
+      <p>
+        Shell dust {val(formatKg(f.shellDustKg))}{how(dustTyped ? "typed" : `${SHELL_DUST_RATE * 100} % of input`)}
+        {" "}· Shell {val(formatKg(f.shellKg), f.shellKg < 0 ? "danger" : undefined)}{how("input − final kernels − shell dust")}
+      </p>
+    </div>
+  );
+}
+
 function DayForm({ lot, onSaved }: { lot: LotView; onSaved: () => void }) {
   const [v, setV] = useState<ShellingDayValues>({ date: todayIso(), inputKg: lot.leftToShellKg > 0 ? String(lot.leftToShellKg) : "" });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const f = shellingFigures(v);
   const notes = shellingDayNotes(v, lot.leftToShellKg);
-  const entered = f.finalKg > 0;
+  const problems = shellingDayProblems(v);
+  // Text or a figure below 0 can't be a weight: Save waits until it is put right. A share outside the usual only warns.
+  const blocked = Object.values(problems).some((p) => p && !p.soft);
+  const entered = !blocked && f.finalKg > 0;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -172,35 +201,30 @@ function DayForm({ lot, onSaved }: { lot: LotView; onSaved: () => void }) {
     <form onSubmit={submit} className="space-y-4">
       <div className="grid sm:grid-cols-2 gap-3">
         <Field label="Date"><DateInput value={v.date ?? ""} onChange={(d) => setV((p) => ({ ...p, date: d }))} className={inputClass} /></Field>
-        <Field label="Input (kg)" hint={`Filled in with what is left of the Lot: ${formatKg(lot.leftToShellKg)}.`}>
+        <Field label="Input (kg)" hint={`Filled in with what is left of the Lot: ${formatKg(lot.leftToShellKg)}.`} problem={problems.inputKg}>
           <Input numeric value={v.inputKg ?? ""} onChange={(e) => setV((p) => ({ ...p, inputKg: e.target.value }))} />
         </Field>
       </div>
       <fieldset>
-        <legend className="block text-[13px] font-bold text-warmstone-900 mb-3">How many kg came out?</legend>
+        <legend className="block text-[13px] font-bold text-warmstone-900">How many kg came out?</legend>
+        <p className="text-[12px] text-warmstone-500 mt-1 mb-3">Each box is compared with the input: a share unlike the client's shelling report (file 7) is shown in amber.</p>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           {SHELLING_FORM_FIELDS.map(([key, label]) => (
-            <Field key={key} label={`${label} (kg)`}><Input numeric value={v[key] ?? ""} onChange={(e) => setV((p) => ({ ...p, [key]: e.target.value }))} /></Field>
+            <Field key={key} label={`${label} (kg)`} problem={problems[key]}><Input numeric value={v[key] ?? ""} onChange={(e) => setV((p) => ({ ...p, [key]: e.target.value }))} /></Field>
           ))}
           {/* Worked out as 1.5 % of the input, but the client weighs it on most days (file 7): typed over, the typed kg count. */}
           <CalculatedInput
             label="Shell dust (kg)" typed={v.shellDustKg ?? ""} worked={v.inputKg?.trim() ? shellDustWorkedOut(v.inputKg) : null}
-            how={`${SHELL_DUST_RATE * 100} % of the input. Type the weighed kg if you have them.`} format={formatKg}
+            how={`${SHELL_DUST_RATE * 100} % of the input. Type the weighed kg if you have them.`} format={formatKg} problem={problems.shellDustKg}
             onChange={(shellDustKg) => setV((p) => ({ ...p, shellDustKg }))}
           />
         </div>
       </fieldset>
-      {entered && (
-        <div className="rounded-xl border border-warmstone-200 bg-warmstone-50 p-4 space-y-1 text-[13px] text-warmstone-800 tabular-nums">
-          <p>Good kernels = wholes + pieces = <b>{formatKg(f.goodKg)}</b> · Yield <b>{pct(f.yieldPct)}</b> · Wholes <b>{pct(f.wholesPct)}</b></p>
-          <p>Final kernels = good + rejection + oil + black rejection = <b>{formatKg(f.finalKg)}</b> · Realisation <b>{pct(f.realisationPct)}</b></p>
-          <p>Shell dust{(v.shellDustKg ?? "").trim() ? " (typed)" : " = 1.5 % of input"} = <b>{formatKg(f.shellDustKg)}</b> · Shell = input − final − dust = <b className={f.shellKg < 0 ? "text-danger-700" : ""}>{formatKg(f.shellKg)}</b></p>
-        </div>
-      )}
+      {entered && <DayFigures f={f} dustTyped={!!(v.shellDustKg ?? "").trim()} />}
       <Notes notes={notes} />
       {error && <p role="alert" className="text-[12px] text-danger-700">{error}</p>}
       <div className="flex justify-end">
-        <Button type="submit" icon="check" disabled={saving}>Save the day record</Button>
+        <Button type="submit" icon="check" disabled={saving || blocked}>Save the day record</Button>
       </div>
     </form>
   );

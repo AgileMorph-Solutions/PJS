@@ -65,7 +65,8 @@ export function CheckSilosStep({ n, batch, calibration, can, active, done, statu
   );
 }
 
-function SizingForm({ batch, point: startPoint, direct, onSaved }: { batch: BatchDetail; point: SiloSize | ""; direct: boolean; onSaved: () => void }) {
+/** Also the Quality checks page's QC-2 form (components/quality/SiloCheckForm): the QFS Officer doesn't open runs. */
+export function SizingForm({ batch, point: startPoint, direct, onSaved }: { batch: BatchDetail; point: SiloSize | ""; direct: boolean; onSaved: () => void }) {
   const [v, setV] = useState<SizingCheckInput>({ batchCode: batch.code, date: todayIso(), point: startPoint, sampleG: DEFAULT_SIZING_SAMPLE_G, grams: {} });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
