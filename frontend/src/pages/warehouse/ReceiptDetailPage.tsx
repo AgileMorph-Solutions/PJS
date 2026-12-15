@@ -83,7 +83,7 @@ export function ReceiptDetailPage() {
   // Its Bin's page — or the list, when the Lot was recorded across several Bins.
   const lotBins = receipt.branches["n-qfs"] === "fail" ? [] : splitBinCodes(receipt.binNo);
   const activitiesHref = canEdit && lotBins.length
-    ? (lotBins.length === 1 ? `/${site.slug}/warehouse-activities/${encodeURIComponent(lotBins[0]!)}` : `/${site.slug}/warehouse-activities`)
+    ? (lotBins.length === 1 ? `/${site.slug}/warehouse-activities/${encodeURIComponent(lotBins[0]!)}/activities` : `/${site.slug}/warehouse-activities`)
     : undefined;
   // The truck's own drying: straight off the truck onto the drying yard, recorded with its unloading (Sameer, 18 Nov 2026).
   const yardStage = { ...stageById[YARD_DRYING_STAGE]!, title: "Unloaded straight onto the drying yard?" };

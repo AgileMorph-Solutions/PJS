@@ -150,6 +150,7 @@ function AppRoutes() {
                 <Route path="delivery-plans/:id" element={<OneWarehouseOnly><DeliveryPlanDetailPage /></OneWarehouseOnly>} />
                 <Route path="warehouse-activities" element={<WarehouseActivitiesPage />} />
                 <Route path="warehouse-activities/:binCode" element={<OneWarehouseOnly><WarehouseActivityDetailPage /></OneWarehouseOnly>} />
+                <Route path="warehouse-activities/:binCode/activities" element={<OneWarehouseOnly><WarehouseActivityDetailPage tab="activities" /></OneWarehouseOnly>} />
                 <Route path="transfers" element={<TransfersPage />} />
                 <Route path="transfers/:id" element={<OneWarehouseOnly><TransferDetailPage /></OneWarehouseOnly>} />
                 <Route path="logs" element={<LogsPage />} />
