@@ -110,7 +110,7 @@ export function StageForm({ stage, values, derived, onFieldChange, onFieldBlur, 
     const fieldReadOnly = readOnly && !(editable?.includes(f.n) && !lockedMessage);
     const note = notes?.[f.n] ?? (editableCalc
       ? editableCalc.formula
-      // Worked out by the server across the day's trucks while blank (contract dayClosingStock); a typed figure wins.
+      // Worked out by the server across the warehouse's trucks while blank (contract dayClosingStock); a typed figure wins.
       : isDayClosingStock(stage.id, f.n)
         ? DAY_CLOSING_STOCK_FORMULA
       : stage.id === "n-lot" && f.n === "Lot Number"

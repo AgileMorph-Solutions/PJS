@@ -51,7 +51,7 @@ export interface WriteOpts {
   };
 }
 
-/** The receipt as it is sent to the screen: the stored record plus what is worked out across trucks (the day's closing stock). */
+/** The receipt as it is sent to the screen: the stored record plus what is worked out across trucks (the closing stock). */
 async function served(id: string) {
   return withDayStockOne(toReceiptRecord((await loadReceiptRow(id))!));
 }
@@ -102,7 +102,7 @@ export async function listReceipts(site?: string[]) {
     include: RECEIPT_INCLUDE,
     orderBy: { createdAt: "asc" },
   });
-  // A warehouse's whole list holds every truck of each of its days, so the day's closing stock needs no second query.
+  // A warehouse's whole list holds every truck up to each of its days, so the closing stock needs no second query.
   return withDayClosingStock(rows.map(toReceiptRecord));
 }
 
@@ -216,13 +216,13 @@ export async function applyStageFields(
   fields: Record<string, string>,
   opts: WriteOpts = {}
 ) {
-  // The day's closing stock is worked out on read while blank (contract dayClosingStock). The very figure worked out — a
+  // The closing stock is worked out on read while blank (contract dayClosingStock). The very figure worked out — a
   // sheet sending back what it was downloaded with, or a person retyping it — is kept blank, so it goes on following the
-  // day's trucks; any other figure is the warehouse's own and is stored.
+  // warehouse's trucks; any other figure is the warehouse's own and is stored.
   // Imports and the seeder (bypassValidation) store what their source holds, verbatim.
   if (!opts.bypassValidation && DAY_CLOSING_STOCK_LABEL in fields && isDayClosingStock(stageId, DAY_CLOSING_STOCK_LABEL)) {
-    const truck = await tx.receipt.findUnique({ where: { id }, select: { warehouse: true, arrivalDate: true } });
-    if (truck && parseQty(fields[DAY_CLOSING_STOCK_LABEL]) === parseQty(await dayClosingStockAt(truck.warehouse, truck.arrivalDate))) {
+    const worked = await dayClosingStockAt(id);
+    if (worked !== null && parseQty(fields[DAY_CLOSING_STOCK_LABEL]) === parseQty(worked)) {
       fields = { ...fields, [DAY_CLOSING_STOCK_LABEL]: "" };
     }
   }
