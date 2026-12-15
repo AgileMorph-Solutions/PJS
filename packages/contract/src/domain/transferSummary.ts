@@ -37,18 +37,6 @@ export interface TransferGroupRow extends TransferTotals {
   key: string;
 }
 
-/** One source Bin (or the Bins a lot was made from, together) and what it sent. */
-export interface TransferBinRow {
-  bins: string;
-  /** Distinct BKTs that carried it. */
-  bkts: number;
-  /** The lots and Lots it went as. */
-  lots: string[];
-  bags: number;
-  /** Net kg by its lines; null when no line had one. */
-  kg: number | null;
-}
-
 export interface TransferOnRoad {
   transfer: TransferRequest;
   /** Whole days since it left; null when the dispatch has no date. */
@@ -64,7 +52,6 @@ export interface TransferSummary {
   differences: TransferRequest[];
   /** Oldest on the road first. */
   onRoad: TransferOnRoad[];
-  bySourceBin: TransferBinRow[];
 }
 
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -119,30 +106,11 @@ export function transferSummary(transfers: readonly TransferRequest[], today: st
     })
     .sort((a, b) => (b.days ?? -1) - (a.days ?? -1));
 
-  const bins = new Map<string, { bkts: Set<string>; lots: Set<string>; bags: number; kg: number | null }>();
-  for (const t of transfers.filter(isSent)) {
-    for (const l of t.lines) {
-      const from = (l.transferLotId ? l.transferLotBins : [l.binCode ?? ""]).map((b) => b.trim()).filter(Boolean);
-      const key = from.length ? [...new Set(from)].sort().join(" + ") : "";
-      const row = bins.get(key) ?? { bkts: new Set<string>(), lots: new Set<string>(), bags: 0, kg: null };
-      row.bkts.add(t.id);
-      const lot = l.transferLotNo ?? l.lotNumber;
-      if (lot) row.lots.add(lot);
-      row.bags += l.bags ?? 0;
-      if (l.netWeightKg !== null) row.kg = (row.kg ?? 0) + l.netWeightKg;
-      bins.set(key, row);
-    }
-  }
-  const bySourceBin = [...bins].map(([key, r]): TransferBinRow => ({
-    bins: key, bkts: r.bkts.size, lots: [...r.lots].sort(), bags: r.bags, kg: r.kg === null ? null : round(r.kg),
-  })).sort((a, b) => (b.kg ?? 0) - (a.kg ?? 0) || b.bags - a.bags || a.bins.localeCompare(b.bins));
-
   return {
     totals: transferTotals(transfers),
     byRoute: groupBy(transfers, (t) => `${t.fromWarehouse} → ${t.toWarehouse}`).sort((a, b) => b.bkts - a.bkts || a.key.localeCompare(b.key)),
     byMonth: groupBy(transfers, (t) => t.transferDate.slice(0, 7)).sort((a, b) => b.key.localeCompare(a.key)),
     differences,
     onRoad,
-    bySourceBin,
   };
 }

@@ -1,6 +1,6 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { transferSummary, type TransferBinRow, type TransferGroupRow, type TransferOnRoad } from "@anagroci/contract/domain/transferSummary";
+import { transferSummary, type TransferGroupRow, type TransferOnRoad } from "@anagroci/contract/domain/transferSummary";
 import { transferStateLabel } from "@anagroci/contract/domain/transfers";
 import { formatDate, todayIso } from "@anagroci/contract/domain/dateFormat";
 import type { TransferRequest } from "../../types/receipt";
@@ -15,7 +15,8 @@ import { DateRangeInputs } from "../../components/ui/DateRangeInputs";
 import { useDateRangeFilter } from "../../components/ui/useDateRangeFilter";
 import { Pill } from "../../components/ui/Pill";
 import { SiteSwitcher } from "../../components/SiteSwitcher";
-import { TRANSFER_TONE } from "../../components/transfers/TransferPanel";
+import { TRANSFER_TONE, lineLabel } from "../../components/transfers/TransferPanel";
+import { TruckSummary } from "../../components/transfers/TruckSummary";
 import { dateCol, kgCol, numCol, textCol } from "../../components/production/columns";
 import { formatKg, formatKgDiff, formatTonnes } from "../../components/production/batchUi";
 
@@ -36,6 +37,7 @@ const diffCol = <T,>(label: string, get: (r: T) => number | null, unit: "kg" | "
 /**
  * Transfers › Summary (14 Dec 2026, client: "how many sent, how many received, total transfers", in detail). Every figure is
  * added up from the BKTs (contract transferSummary): a truck on the road is sent but not yet received, never a shortage.
+ * Truck by truck (15 Dec 2026, user): the same figures for each BKT, and one picked truck in full below its row.
  */
 export function TransferSummaryPage() {
   const site = useSite();
@@ -96,12 +98,23 @@ export function TransferSummaryPage() {
       render: (o) => <Pill tone={TRANSFER_TONE[o.transfer.state]} label={transferStateLabel(o.transfer, site.warehouseName)} />,
     },
   ];
-  const binColumns: Column<TransferBinRow>[] = [
-    textCol("Source Bin", (r) => r.bins || "Not recorded", { strong: true }),
-    numCol("BKTs", (r) => r.bkts),
-    textCol("Sent as", (r) => r.lots.join(", "), { wrap: true }),
-    numCol("Bags sent", (r) => r.bags),
-    kgCol("Net sent", (r) => r.kg),
+  // Newest first; the picked truck stays picked while it is listed, otherwise the newest one is shown.
+  const trucks = useMemo(() => [...dates.filtered].sort((a, b) => b.transferDate.localeCompare(a.transferDate) || b.id.localeCompare(a.id)), [dates.filtered]);
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  const picked = trucks.find((x) => x.id === pickedId) ?? trucks[0];
+  const statusLabel = (x: TransferRequest) => transferStateLabel(x, site.warehouseName);
+  const truckColumns: Column<TransferRequest>[] = [
+    dateCol("Date", (x) => x.transferDate),
+    bktCol,
+    textCol("Truck", (x) => x.truckNo),
+    textCol("From → To", (x) => `${x.fromWarehouse} → ${x.toStore ?? x.toWarehouse}`),
+    { label: "Status", nowrap: true, filter: { value: statusLabel, kind: "select" }, render: (x) => <Pill tone={TRANSFER_TONE[x.state]} label={statusLabel(x)} /> },
+    textCol("Lots", (x) => x.lines.map(lineLabel).join(", "), { wrap: true }),
+    numCol("Bags sent", (x) => x.variance.bagsDispatched),
+    numCol("Bags received", (x) => x.variance.bagsReceived),
+    kgCol("Net sent", (x) => x.variance.netDispatchedKg),
+    kgCol("Net received", (x) => x.variance.netAtArrivalKg),
+    diffCol("Kg difference", (x) => x.variance.weightVarianceKg, "kg"),
   ];
 
   const filtered = Boolean(dates.range.from || dates.range.to);
@@ -155,6 +168,16 @@ export function TransferSummaryPage() {
         </div>
       </CollapsibleCard>
 
+      <CollapsibleCard title="Truck by truck" meta={`What each truck carried, sent and received, newest first; pick one to see it in full · ${plural(trucks.length, "truck")}`} defaultOpen>
+        <div className="pt-3 space-y-5">
+          <DataTable
+            columns={truckColumns} rows={trucks} keyFn={(x) => x.id} onRowClick={(x) => setPickedId(x.id)} selectedKey={picked?.id ?? null}
+            emptyTitle="No transfers yet" emptyHint="A BKT shows here once a truck is made on the Transfers tab." pageSize={10}
+          />
+          {picked && <TruckSummary t={picked} warehouse={site.warehouseName} href={href(picked)} />}
+        </div>
+      </CollapsibleCard>
+
       <CollapsibleCard title="Trucks with a difference" meta={`Arrived with bags or kg not matching what was sent, biggest shortage first · ${plural(s.differences.length, "truck")}`} defaultOpen>
         <div className="pt-3">
           <DataTable columns={differenceColumns} rows={s.differences} keyFn={(x) => x.id} rowHref={href} emptyTitle="No difference" emptyHint="Every truck that arrived matched what was sent." pageSize={10} />
@@ -164,12 +187,6 @@ export function TransferSummaryPage() {
       <CollapsibleCard title="Trucks on the road" meta={`Dispatched, not received yet, longest on the road first · ${plural(s.onRoad.length, "truck")}`} defaultOpen>
         <div className="pt-3">
           <DataTable columns={onRoadColumns} rows={s.onRoad} keyFn={(o) => o.transfer.id} rowHref={(o) => href(o.transfer)} emptyTitle="Nothing on the road" emptyHint="Every dispatched truck has arrived." pageSize={10} />
-        </div>
-      </CollapsibleCard>
-
-      <CollapsibleCard title="By source Bin" meta="What each Bin sent, on dispatched trucks; a lot made from several Bins is shown with its Bins together" defaultOpen>
-        <div className="pt-3">
-          <DataTable columns={binColumns} rows={s.bySourceBin} keyFn={(r) => r.bins} emptyTitle="Nothing sent yet" pageSize={10} />
         </div>
       </CollapsibleCard>
 
