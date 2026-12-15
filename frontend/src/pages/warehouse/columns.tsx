@@ -104,13 +104,15 @@ const tailColumns: Column<ReceiptRecord>[] = [
  * there. A site with one store or none would show a constant, so it doesn't get the column. Which
  * sites have stores comes from the Warehouses master, not from a fixed site list.
  */
-export function receiptColumns(withStore: boolean, downstreamStatus: Map<string, DownstreamStatus>, planInfo?: Map<string, ReceiptPlanInfo>, fromUnit = false): Column<ReceiptRecord>[] {
+export function receiptColumns(withStore: boolean, downstreamStatus: Map<string, DownstreamStatus>, planInfo?: Map<string, ReceiptPlanInfo>, fromUnit = false, warehouseOf?: (warehouse: string) => string): Column<ReceiptRecord>[] {
   // Downstream comes right after Status — it is the reason that column exists (everything Dispatch
   // to Central / Receiving from Unit / Issue to Production used to show on their own pages).
   // `fromUnit`: trucks from the Unit warehouse (24 Nov 2026), the same table but for what has no meaning without a supplier.
   return [
     idColumn,
     arrivalColumn,
+    // `warehouseOf`: the All warehouses view, where each truck says which warehouse it is at.
+    ...(warehouseOf ? [{ label: "Warehouse", nowrap: true, filter: { value: (r: ReceiptRecord) => warehouseOf(r.warehouse), kind: "select" as const }, render: (r: ReceiptRecord) => warehouseOf(r.warehouse) }] : []),
     fromUnit ? fromColumn : supplierColumn,
     ficheColumn,
     vehicleColumn(withStore),

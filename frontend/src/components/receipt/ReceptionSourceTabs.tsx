@@ -17,12 +17,13 @@ export interface ReceptionSourceCounts {
  * no tabs there.
  */
 export function ReceptionSourceTabs({ site, counts, unitFrom }: {
-  site: Pick<SiteConfig, "slug" | "type">;
+  site: Pick<SiteConfig, "slug" | "type" | "all">;
   counts?: ReceptionSourceCounts;
   /** The Unit warehouse(s) trucks come from, named in the tab ("BOUAKE"). */
   unitFrom?: string;
 }) {
-  if (site.type !== "CENTRAL") return null;
+  // All warehouses has a Central one among them, so both lists.
+  if (site.type !== "CENTRAL" && !site.all) return null;
   const tabs = [
     {
       to: `/${site.slug}/receipts`, end: true, icon: "agriculture", title: "From suppliers",

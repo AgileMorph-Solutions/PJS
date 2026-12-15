@@ -26,7 +26,7 @@ export function LogsPage() {
       <PageHeader
         kicker={`${site.label} · ${site.sublabel}`}
         title="Logs"
-        lede="Every saved change at this warehouse - trucks, transfers, delivery plans, masters, loads sent to production: who made it, when and how."
+        lede={`Every saved change at ${site.all ? "every warehouse" : "this warehouse"} - trucks, transfers, delivery plans, masters, loads sent to production: who made it, when and how.`}
         actions={<SiteSwitcher value={site.slug} onChange={(s) => s && switchSite(s)} />}
       />
       <FilterBar>

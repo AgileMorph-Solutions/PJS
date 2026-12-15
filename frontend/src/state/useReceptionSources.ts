@@ -15,10 +15,11 @@ export function useReceptionSources() {
   return useMemo(() => {
     const suppliers = all.filter((r) => !r.transfer);
     const unit = all.filter((r) => r.transfer);
-    const incoming = transfers.filter((t) => t.toWarehouse === site.warehouseName);
+    // All warehouses: every BKT is coming in somewhere.
+    const incoming = site.all ? transfers : transfers.filter((t) => t.toWarehouse === site.warehouseName);
     const onTheRoad = incoming.filter((t) => t.status === "dispatched" && !t.lines.some((l) => l.receptionId));
     const counts: ReceptionSourceCounts = { suppliers: suppliers.length, unit: unit.length, onTheRoad: onTheRoad.length };
     const unitFrom = [...new Set(incoming.map((t) => t.fromWarehouse))].join(", ");
     return { suppliers, unit, onTheRoad, counts, unitFrom, refetchTransfers: refetch };
-  }, [all, transfers, site.warehouseName, refetch]);
+  }, [all, transfers, site.all, site.warehouseName, refetch]);
 }

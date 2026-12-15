@@ -10,6 +10,8 @@ export function useSiteReceipts() {
   const { receipts } = useTracking();
   const site = useSite();
   return useMemo(() => {
+    // All warehouses: every truck this person can read (the API already scoped the list to them).
+    if (site.all) return receipts;
     const names = new Set([site.warehouseName, ...site.aliases, ...site.stores]);
     return receipts.filter((r) => names.has(r.warehouse));
   }, [receipts, site]);
