@@ -89,7 +89,11 @@ export function SearchSelect({ id, value, options, onChange, placeholder = "Choo
       {c.open && c.pos && (
         <ul
           ref={c.panel} id={`${id}-list`} role="listbox" style={c.pos}
-          className="fixed z-40 max-h-64 overflow-y-auto rounded-xl border border-warmstone-200 bg-white shadow-lg py-1"
+          // Inside a <label> (every Field), a click on an option also "clicks" the label, which sends it to the box and
+          // opens the list again right after the pick (10 Dec 2026, user). Cancelling the click's default stops that.
+          onClick={(e) => e.preventDefault()}
+          // Never sideways: a long label wraps inside the list's width instead.
+          className="fixed z-40 max-h-64 overflow-y-auto overflow-x-hidden rounded-xl border border-warmstone-200 bg-white shadow-lg py-1"
         >
           {c.shown.slice(0, DRAWN).map((o, i) => {
             const on = o.value === value;
@@ -98,8 +102,13 @@ export function SearchSelect({ id, value, options, onChange, placeholder = "Choo
                 key={o.value} {...c.optionProps(i, o.value)} aria-selected={on}
                 className={`flex items-center gap-2.5 px-3 py-2 cursor-pointer text-[13px] text-warmstone-800 ${i === c.active ? "bg-warmstone-100" : ""}`}
               >
-                <span className={`shrink-0 ${on ? "font-bold text-brand-700" : "font-medium"}`}>{o.label}</span>
-                {o.detail && <span className={`min-w-0 truncate ${o.detailTone === "emphasis" ? "font-medium text-danger-700" : "text-warmstone-500"}`}>{o.detail}</span>}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className={`shrink-0 max-w-full break-words ${on ? "font-bold text-brand-700" : "font-medium"}`}>{o.label}</span>
+                    {o.detail && <span className={`min-w-0 truncate ${o.detailTone === "emphasis" ? "font-medium text-danger-700" : "text-warmstone-500"}`}>{o.detail}</span>}
+                  </div>
+                  {o.note && <p className={`text-[12px] break-words ${o.noteTone === "busy" ? "text-ambernut-700" : "text-warmstone-500"}`}>{o.note}</p>}
+                </div>
                 {o.figure && (
                   <span className="ml-auto shrink-0 tabular-nums text-right">
                     <span className="font-semibold text-warmstone-900">{o.figure.value}</span>

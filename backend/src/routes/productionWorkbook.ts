@@ -13,6 +13,7 @@ import {
   commitProductionWorkbook, downloadProductionWorkbook, listProductionWorkbookUploads, previewProductionWorkbook, productionWorkbookInfo,
 } from "../services/productionWorkbook.js";
 import { commitCookerLog, downloadCookingReport, previewCookerLog } from "../services/production/cookerLogUpload.js";
+import { commitTransferReport, previewTransferReport } from "../services/production/transferReportUpload.js";
 import { siteFor } from "./productionBatches.js";
 
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -33,15 +34,20 @@ export async function productionWorkbookRoutes(app: FastifyInstance) {
       .send(built.buffer);
   });
 
-  /** Multipart `file` (+ optional `warehouse` field for an admin). Writes nothing; answers under a token to apply. */
+  /**
+   * Multipart: one or more `file` parts, the floor's own Excel files as they are (+ optional `warehouse` field for an
+   * admin). Writes nothing; answers under a token to apply.
+   */
   app.post("/api/production/workbook/preview", uploaders, async (req, reply) => {
-    const file = await req.file();
-    if (!file) return reply.code(400).send({ error: 'No file uploaded — expected multipart field "file".' });
-    const buffer = await file.toBuffer();
-    const field = file.fields.warehouse;
-    const warehouse = field && !Array.isArray(field) && field.type === "field" ? String(field.value) : undefined;
+    const files: { name: string; buffer: Buffer }[] = [];
+    let warehouse: string | undefined;
+    for await (const part of req.parts()) {
+      if (part.type === "file") files.push({ name: part.filename, buffer: await part.toBuffer() });
+      else if (part.fieldname === "warehouse") warehouse = String(part.value);
+    }
+    if (!files.length) return reply.code(400).send({ error: 'No file uploaded — expected multipart field "file".' });
     const site = await productionSite(scopedWarehouse(req, warehouse) ?? warehouse);
-    return previewProductionWorkbook(currentUser(req), site, buffer, file.filename);
+    return previewProductionWorkbook(currentUser(req), site, files);
   });
 
   /** Who uploaded which file, when, and what it added and changed: the uploaders, and the Factory Manager who watches. */
@@ -51,6 +57,25 @@ export async function productionWorkbookRoutes(app: FastifyInstance) {
   app.post("/api/production/workbook/:token/commit", uploaders, async (req) => {
     const { token } = req.params as { token: string };
     return commitProductionWorkbook(currentUser(req), token);
+  });
+
+  // The warehouse's own Transfer to Production Report (10 Dec 2026): its bins sent, its loads and their issue, from the
+  // file it keeps. The warehouse's, as sending bins on screen is.
+  const warehouseTeam = { preHandler: requireRole("admin", "warehouse_incharge") };
+
+  app.post("/api/production/transfer-report/preview", warehouseTeam, async (req, reply) => {
+    const file = await req.file();
+    if (!file) return reply.code(400).send({ error: 'No file uploaded — expected multipart field "file".' });
+    const buffer = await file.toBuffer();
+    const field = file.fields.warehouse;
+    const warehouse = field && !Array.isArray(field) && field.type === "field" ? String(field.value) : undefined;
+    const site = await productionSite(scopedWarehouse(req, warehouse) ?? warehouse);
+    return previewTransferReport(currentUser(req), site, buffer, file.filename);
+  });
+
+  app.post("/api/production/transfer-report/:token/commit", warehouseTeam, async (req) => {
+    const { token } = req.params as { token: string };
+    return commitTransferReport(currentUser(req), token);
   });
 
   // A run's Cooking page (9 Dec 2026): the client's cooker log in (17), its cooking report out (6).

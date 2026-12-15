@@ -16,6 +16,7 @@ import type { ByProductsView, BoilerInput, BoilerReadingView, TruckInput, TruckV
 import { PRODUCTION_PAGE_SIZE, dateCol, inDetails, kgCol, numCol, statusCol, textCol } from "./columns";
 import { IconButton } from "../ui/IconButton";
 import { CalculatedBadge } from "../ui/CalculatedInput";
+import { formatKg } from "./batchUi";
 
 /**
  * The trucks taking some by-products out, and the boiler with shell: the factory's, not a run's. One truck form, the same
@@ -130,13 +131,23 @@ export function ByProducts({ streams, boiler, data, can, onChanged }: {
   );
 }
 
-/** A by-product's own card: a title, what it is, then its trucks. */
-export function ByProductsCard({ title, hint, ...rest }: { title: string; hint: string } & Parameters<typeof ByProducts>[0]) {
+/** One read-only "made" figure: what production made of it, and where that is recorded (changed there, not here). */
+export interface MadeLine { label: string; kg: number; from: string }
+
+/** A by-product's own card: a title, what it is, what production made of it, then its trucks. */
+export function ByProductsCard({ title, hint, made, ...rest }: { title: string; hint: string; made?: MadeLine[] } & Parameters<typeof ByProducts>[0]) {
   return (
     <Card>
       <div className="px-5 pt-4 pb-3 border-b border-warmstone-100">
         <CardTitle>{title}</CardTitle>
         <p className="text-[12px] text-warmstone-500 mt-0.5">{hint}</p>
+        {made && made.length > 0 && (
+          <ul className="mt-2 space-y-0.5 text-[13px] text-warmstone-800 tabular-nums">
+            {made.map((m) => (
+              <li key={m.label}>{m.label} made so far: <b className="text-warmstone-900">{formatKg(m.kg)}</b><span className="text-warmstone-500"> (from {m.from})</span></li>
+            ))}
+          </ul>
+        )}
       </div>
       <div className="px-5 pt-4 pb-5"><ByProducts {...rest} /></div>
     </Card>

@@ -1,3 +1,5 @@
+import { numberProblem, type FieldProblem } from "./fieldRules.js";
+
 /**
  * Production Phase 4: Shelling's day record. Every formula is the document's; all of them were checked against the
  * client's "7. Shelling process Report" and hold on all 107 Lots shelled, to the gram.
@@ -87,6 +89,50 @@ export function shellingFigures(v: ShellingDayValues): ShellingFigures {
   };
 }
 
+/**
+ * The usual share of the input for each output, from the client's "7. Shelling process Report" (updated file, 178 days,
+ * May–Dec 2026), 1st–99th percentile rounded outward. The kg change with the day's input, so the share is what is checked.
+ * Outside it is a warning under the field, never a refusal (never-block rule).
+ */
+export const SHELLING_USUAL_PCT: Partial<Record<ShellingKgField, { min: number; max: number }>> = {
+  wholesKg: { min: 23, max: 29 },          // p1 23.73 · median 26.18 · p99 28.38
+  piecesKg: { min: 0, max: 1.2 },           // median 0.58 · p99 1.15
+  rejectionKg: { min: 0, max: 1.8 },        // median 0.45 · p99 1.79
+  oilKg: { min: 0, max: 1 },                // 63 days typed: median 0.34 · p99 0.92
+  blackRejectionKg: { min: 0.1, max: 1.6 }, // p1 0.16 · median 0.59 · p99 1.6
+  finalUncutKg: { min: 0, max: 2.7 },       // median 0.26 · p99 2.66
+};
+/** The day's input in file 7: 13,100–161,173 kg (one day of a Lot, or the whole Lot). */
+export const SHELLING_INPUT_USUAL_KG = { min: 13000, max: 162000 } as const;
+/** Good kernels ÷ input (file 7: p1 24.33 · median 26.7 · p99 28.98 %), and wholes ÷ good kernels (p1 95.64 · median 97.83 %). */
+export const SHELLING_YIELD_USUAL_PCT = { min: 24, max: 29 } as const;
+export const SHELLING_WHOLES_USUAL_PCT = { min: 95, max: 100 } as const;
+
+export type ShellingField = ShellingKgField | "inputKg";
+
+/**
+ * Each box's own problem, shown under it as it is typed (user, 10 Dec 2026: "it's taking strings"): not a number or below 0
+ * is a refusal; a share of the input outside the client's usual range is a warning.
+ */
+export function shellingDayProblems(v: ShellingDayValues): Partial<Record<ShellingField, FieldProblem>> {
+  const out: Partial<Record<ShellingField, FieldProblem>> = {};
+  const input = numberProblem({ positive: true, unit: "kg", usual: SHELLING_INPUT_USUAL_KG }, v.inputKg, "Input");
+  if (input) out.inputKg = input;
+  const inKg = num(v.inputKg);
+  for (const [key, label] of SHELLING_KG_FIELDS) {
+    const hard = numberProblem({ min: 0, unit: "kg" }, v[key], label);
+    if (hard) { out[key] = hard; continue; }
+    const kg = num(v[key]);
+    const usual = key === "shellDustKg" ? SHELL_DUST_USUAL_PCT : SHELLING_USUAL_PCT[key];
+    if (kg === null || !usual || inKg === null || Number.isNaN(inKg) || inKg <= 0) continue;
+    const pct = (kg / inKg) * 100;
+    if (pct < usual.min || pct > usual.max) {
+      out[key] = { soft: true, message: `${pct.toFixed(2)} % of the input. Usually ${usual.min}–${usual.max} %. Please check.` };
+    }
+  }
+  return out;
+}
+
 export function shellingDayError(v: ShellingDayValues): string | null {
   if (!(v.date ?? "").trim()) return "A date is required.";
   const input = num(v.inputKg);
@@ -112,12 +158,10 @@ export function shellingDayNotes(v: ShellingDayValues, leftKg: number): string[]
   if (n0(v.inputKg) > leftKg + 0.0001) notes.push(`Only ${leftKg.toLocaleString("en-US", { maximumFractionDigits: 2 })} kg of this Lot is left to shell.`);
   // Only when a first-pass uncut is there to compare with: the form no longer asks for one.
   if (num(v.firstPassUncutKg) !== null && n0(v.finalUncutKg) > n0(v.firstPassUncutKg)) notes.push("Final uncut is more than the first-pass uncut.");
-  const dust = num(v.shellDustKg), input = n0(v.inputKg);
-  if (dust !== null && !Number.isNaN(dust) && input > 0) {
-    const pct = (dust / input) * 100;
-    if (pct < SHELL_DUST_USUAL_PCT.min || pct > SHELL_DUST_USUAL_PCT.max) {
-      notes.push(`Shell dust is ${pct.toFixed(2)} % of the input; it is usually ${SHELL_DUST_USUAL_PCT.min}–${SHELL_DUST_USUAL_PCT.max} %. Please check.`);
-    }
+  // The yield, once kernels are typed: the share each box warns about on its own, said for the day as a whole.
+  const f = shellingFigures(v);
+  if (n0(v.inputKg) > 0 && f.goodKg > 0 && (f.yieldPct < SHELLING_YIELD_USUAL_PCT.min || f.yieldPct > SHELLING_YIELD_USUAL_PCT.max)) {
+    notes.push(`Yield is ${f.yieldPct.toFixed(2)} %. It is usually ${SHELLING_YIELD_USUAL_PCT.min}–${SHELLING_YIELD_USUAL_PCT.max} %.\nCheck the input and the wholes and pieces kg.`);
   }
   return notes;
 }

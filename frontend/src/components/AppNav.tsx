@@ -36,7 +36,7 @@ function navFor(me: UserView, hasSite: boolean) {
   const qualityOnly = seesOnlyQualityChecks(me.role);
   const visible = (i: NavLeaf) => (!qualityOnly || i.qualityOnly) && (!i.roles || i.roles.includes(me.role)) && (!i.allow || i.allow(me)) && (!i.sitePath || hasSite);
   return NAV
-    .map((section) => ({ ...section, items: section.items.filter(visible) }))
+    .map((section) => ({ ...section, items: section.items.filter(visible).map((i) => (i.labelFor ? { ...i, label: i.labelFor(me) } : i)) }))
     .filter((section) => section.items.length > 0);
 }
 

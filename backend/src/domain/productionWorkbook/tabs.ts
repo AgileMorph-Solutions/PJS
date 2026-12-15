@@ -14,6 +14,7 @@
  */
 import { canRunProduction, type Role } from "@anagroci/contract/data/roles";
 import { SILO_SIZES, SIZING_GRADES, type SizingGrade } from "@anagroci/contract/domain/calibration";
+import { QC8_BEFORE_PARTS } from "@anagroci/contract/domain/borma";
 import { WASTE_CATEGORIES } from "@anagroci/contract/domain/byProducts";
 import { ENTRY_DEFS, ENTRY_KINDS, type EntryKind } from "@anagroci/contract/domain/lotEntries";
 
@@ -40,7 +41,8 @@ export interface Tab {
   title: string;
   /** Other sheet names read as this tab: the client's own, and the tab's older names. */
   aliases?: string[];
-  /** The client's Excel file this tab stands for, as it is named; absent for a record no client file has. */
+  /** The client's Excel file this tab stands for, as named in docs/updated-production-files (Dec 2026); absent for a
+   * record no client file has. Boiler Consumption is a sheet of their Shell Dispatch Tracker file. */
   file?: string;
   /** A record no client file has: the whole tab is the app's. */
   isNew?: boolean;
@@ -220,7 +222,10 @@ const DEFINED: Tab[] = [
       { key: "year", label: "Year", derived: true },
       { key: "cropYear", label: "Crop Year", derived: true },
       { key: "btmNo", label: "BTM NO", note: "Enough on its own when only one load has this BTM No." },
-      { key: "binCode", label: "BIN No", aliases: ["Source Bin"], note: "Only needed when one BTM came from more than one bin (BTM 122 came from three)." },
+      // The client's file 2 keeps the load's source bin under "Lot No" (BIN-03B) and its production bin under "BIN No"
+      // (ANA-03B): checked on their 185 rows, Dec 2026. Read as BIN No, the source bin found no load.
+      { key: "binCode", label: "Lot No", aliases: ["Source Bin", "Source Bin No"], note: "The warehouse bin the load came from, e.g. BIN-03B. Only needed when one BTM came from more than one bin (BTM 122 came from three)." },
+      { key: "factoryBin", label: "BIN No", derived: true },
       { key: "nutCount", label: "Nut Count" },
       { key: "moisture", label: "Moisture", aliases: ["Moisture (%)"] },
       { key: "sampleG", label: "Sample Weight (g)" },
@@ -353,6 +358,7 @@ const DEFINED: Tab[] = [
     v("line_run", "line", "Line"),
     v("line_run", "size", "Size"),
     v("line_run", "inputKg", "Input Qty"),
+    v("line_run", "moisture", "Input Moisture"),
     v("line_run", "start", "Start Time"),
     v("line_run", "end", "End Time"),
     { key: "duration", label: "Duration", derived: true },
@@ -365,7 +371,7 @@ const DEFINED: Tab[] = [
     { key: "cuttingHrs", label: "Cutting Hrs", derived: true },
     { key: "gapTime", label: "Gap Time", derived: true },
   ] }, ["Line Runs", "Shelling Line wise Processing Data"]),
-  entryTab("qc5_frequency", "Shelling Machine Frequency", { file: "21.Shelling Frequency Machine Report.xlsx", fields: [
+  entryTab("qc5_frequency", "Shelling Machine Frequency", { file: "25.Shelling Frequency Machine Report.xlsx", fields: [
     { key: "date", label: "Date" },
     WEEK,
     v("qc5_frequency", "line", "Line"),
@@ -457,7 +463,7 @@ const DEFINED: Tab[] = [
     // The client's "21. Boiler Consumption": a day's shell burned. Running hours are the app's.
     id: "boiler",
     title: "Boiler Consumption",
-    file: "21. Boiler Consumption.xlsx",
+    file: "15. Shell Dispatch Tracker.xlsx",
     aliases: ["21. Boiler Consumption", "Boiler"],
     key: "id",
     dateKey: "date",
@@ -477,7 +483,7 @@ const DEFINED: Tab[] = [
     // The client's "15. Waste Management Dispatch Tracker": a truck of waste, its Category saying which.
     id: "wasteTrucks",
     title: "Waste Management Dispatch",
-    file: "15. Waste Management Dispatch Tracker.xlsx",
+    file: "14. Waste Management Dispatch Tracker.xlsx",
     aliases: ["15. Waste Management Dispatch", "Waste Management Dispatch Tracker", "Waste management Tracker"],
     key: "id",
     dateKey: "date",
@@ -493,7 +499,7 @@ const DEFINED: Tab[] = [
     // The client's "16. Shell Dispatch Tracker" (Shell Sales): a truck of shell sold.
     id: "shellTrucks",
     title: "Shell Dispatch Tracker",
-    file: "16. Shell Dispatch Tracker.xlsx",
+    file: "15. Shell Dispatch Tracker.xlsx",
     aliases: ["16. Shell Dispatch Tracker", "Shell Sales"],
     key: "id",
     dateKey: "date",
@@ -579,19 +585,23 @@ const DEFINED: Tab[] = [
     v("borma_run", "cycle4Temp", "Cycle 4 Temp (deg C)"),
     v("borma_run", "cycle4Hours", "Cycle 4 Time (hrs)"),
   ] }, ["Borma Runs", "Borma Machine Monitoring report"]),
-  entryTab("qc8", "Final Output Analysis", { file: "14. Final Output Analysis Report.xlsx", fields: [
+  entryTab("qc8", "Final Output Analysis", { file: "14. Final Borma Output Analysis Report.xlsx", fields: [
     { key: "date", label: "Date" },
     WEEK,
     LOT_LINK,
     LOT_BIN,
+    v("qc8", "shift", "Shift"),
     v("qc8", "sampleG", "Sample Qty (g)"),
     v("qc8", "nutCount", "Nut Count"),
     v("qc8", "moisture", "Moisture"),
+    // "Before Peeling", under the sheet's own words: "Butts" is before, "Butts (g)" after.
+    ...QC8_BEFORE_PARTS.map(([key, , word]) => v("qc8", key, word, "Before peeling, g.")),
     v("qc8", "goodKernelsG", "Good Kernels (g)"),
     v("qc8", "piecesG", "Pieces (g)"),
     v("qc8", "buttsG", "Butts (g)"),
-    v("qc8", "scorchedG", "Scorched (g)"),
+    v("qc8", "edgeCutG", "Edge Cut (g)"),
     v("qc8", "spottedG", "Spotted (g)"),
+    v("qc8", "scorchedG", "Scorched (g)"),
     v("qc8", "puk3G", "PUK3 (g)"),
     v("qc8", "shrivelledG", "Shrivilled (g)"),
     v("qc8", "blemishG", "Blemish (g)"),
@@ -668,6 +678,22 @@ if (TABS.length !== DEFINED.length || new Set(RUN_ORDER).size !== TABS.length) t
   if (twice) throw new Error(`Two tabs answer to "${twice}"`);
 }
 for (const t of TABS) if (t.title.length > 31) throw new Error(`Excel cuts sheet names at 31 characters: "${t.title}"`);
+
+/** A tab's current title, for a message that points to it. */
+const titleOfTab = (id: Tab["id"]) => TABS.find((t) => t.id === id)!.title;
+
+/** Tabs older files carry, and what became of them: read past with a word on why, never silently. */
+export const RETIRED_TABS: Record<string, string> = {
+  // Before Intake & Calibration became one stage (Nov 2026).
+  "Calibration Runs": "kg per silo are no longer recorded. A load goes into the silos, as net − dust − voids, when its final weight is saved.",
+  // Before the tabs followed the client's own files (Nov 2026).
+  Trucks: `trucks are now on two tabs, as in your files: "${titleOfTab("wasteTrucks")}" and "${titleOfTab("shellTrucks")}".`,
+  "Sorter Before": `both sorter samples are now one tab, as in your file: "${titleOfTab("sorter")}", with Sampling Point Before CS or After CS.`,
+  // The check after the cooker was dropped (Nov 2026).
+  "New · Cooking Checks (QC-3)": `the cooking check (QC-3) is no longer done. The cooker log on "${titleOfTab("entry:cooker_log")}" is the record of each cook.`,
+  "Cooking Checks": `the cooking check (QC-3) is no longer done. The cooker log on "${titleOfTab("entry:cooker_log")}" is the record of each cook.`,
+  "Sorter After": `both sorter samples are now one tab, as in your file: "${titleOfTab("sorter")}", with Sampling Point Before CS or After CS.`,
+};
 
 /** A download's first sheet until Nov 2026 (it is no longer written): an older file's copy is read past on upload. */
 export const README_TITLE = "Read me";

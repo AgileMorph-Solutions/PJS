@@ -1,6 +1,6 @@
 /**
  * Uploaded .xlsx -> per-sheet rows keyed by header. Only structure is handled here (row 1 is the
- * header, or row 2 under a one-cell title; blank rows skipped, size limits); what a cell MEANS — its type, whether it changed — is
+ * header, or row 2 under a one-cell title, unless the caller picks it; blank rows skipped, size limits); what a cell MEANS — its type, whether it changed — is
  * cells.ts and the sheet planners.
  */
 import ExcelJS from "exceljs";
@@ -28,7 +28,26 @@ function headerRowOf(ws: ExcelJS.Worksheet): number {
   return filledCells(first) === 1 && filledCells(second) > 1 ? 2 : 1;
 }
 
-export async function readWorkbook(buffer: Buffer | ArrayBuffer): Promise<ParsedWorkbook> {
+/** How many rows from the top a caller's header picker is shown: the client's sheets put a title, a total or a band of sizes
+ * over their headers (file 24's headers are on row 3, under a row of mm sizes). */
+export const HEADER_SCAN_ROWS = 10;
+
+/** The sheet's first rows as text, for a caller that picks the header row itself (domain/productionWorkbook/recognise.ts). */
+function topRows(ws: ExcelJS.Worksheet): string[][] {
+  const rows: string[][] = [];
+  for (let n = 1; n <= Math.min(HEADER_SCAN_ROWS, ws.rowCount); n++) {
+    rows.push((ws.getRow(n).values as unknown[]).slice(1).map((v) => (isBlankCell(v) || typeof v === "object" ? "" : String(v).trim())));
+  }
+  return rows;
+}
+
+export interface ReadOptions {
+  /** The header row (1-based) of a sheet, from its first rows and its name, or 0 to leave the sheet out; omitted, row 1
+   * or row 2 under a one-cell title. */
+  headerRow?: (sheetName: string, firstRows: string[][]) => number;
+}
+
+export async function readWorkbook(buffer: Buffer | ArrayBuffer, opts: ReadOptions = {}): Promise<ParsedWorkbook> {
   const wb = new ExcelJS.Workbook();
   try {
     await wb.xlsx.load(buffer as ArrayBuffer);
@@ -47,7 +66,9 @@ export async function readWorkbook(buffer: Buffer | ArrayBuffer): Promise<Parsed
 
     const headers: string[] = [];
     const rows: ParsedSheet["rows"] = [];
-    const headerRow = headerRowOf(ws);
+    const headerRow = opts.headerRow?.(ws.name, topRows(ws)) ?? headerRowOf(ws);
+    // 0: the picker found no data sheet here (a pivot table, a chart's data, a print form) and has said so itself.
+    if (headerRow === 0) continue;
     ws.eachRow({ includeEmpty: false }, (row, rowNumber) => {
       if (rowNumber < headerRow) return;
       if (rowNumber === headerRow) {

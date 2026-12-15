@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Derives the usual range of every typed warehouse number from the client's real 2026 workbooks (user, 26 Nov 2026: "take a
+"""Derives the usual range of every typed warehouse and production number from the client's real 2026 workbooks (user, 26 Nov 2026: "take a
 reference from the Excel files, reasonable ranges, not random odd ones"). Writes:
 
   packages/contract/src/data/fieldRanges.ts   the ranges the forms warn outside of (generated: do not hand-edit)
@@ -13,9 +13,13 @@ One rule for every measure, so no range is picked by eye:
   3. Widen both ends by 10 % of that spread, for the readings a new season brings.
   4. Round outward to a round step: 1, 2 or 5 × a power of ten, about a tenth of the spread (moisture to 1 %, kg to
      1,000 kg…). Never below the measure's physical floor (0).
+A usual range needs more than FEW readings. A measure the client has recorded on only a few days so far (machine and manual
+peeling, 11 Dec 2026) goes through the same rule but into EARLY_RANGES, so nobody mistakes it for a settled one: run this again
+when the files have more days, and it moves up by itself.
 A value outside the range is only WARNED about: every plausible value still saves (Nov 2026, the team).
 
 Run from the repo root:  python tools/derive-field-ranges.py   (add --check to fail when the committed files are stale).
+Needs openpyxl, and pyxlsb for the manual peeling workbook.
 """
 import math
 import sys
@@ -52,19 +56,61 @@ WM = ("24. Wholes Manual Calibration.xlsx", "Sheet2", 3, PRODUCTION)
 # ~15-35 t, a waste truck ~2-10 t), so each register keeps its own ranges.
 WD = ("14. Waste Management Dispatch Tracker.xlsx", "Waste management Tracker", 5, UPDATED_PRODUCTION)
 SD = ("15. Shell Dispatch Tracker.xlsx", "Shell Sales", 7, UPDATED_PRODUCTION)
+# The Borma and what follows it (11 Dec 2026, user: ranges for the Borma, peeling and grading forms "like the previous steps").
+BT = ("18. Borma Loss Tally Sheet.xlsx", "Borma Loss Tally Sheet", 2, UPDATED_PRODUCTION)
+BR = ("20. Borma Machine Monitoring report.xlsx", "Online", 2, UPDATED_PRODUCTION)
+BQ = ("14. Final Borma Output Analysis Report.xlsx", "Sheet1", 3, UPDATED_PRODUCTION)
+# A column a day, not a row: see day_row().
+HC = ("Daily production report.xlsx", "11. High Care Process", 0, PRODUCTION)
+# An .xlsb, read with pyxlsb. MP: a row a day, its grades. MW: a row a worker, a column a day.
+MP = ("Manual Peeling Individual peformance.xlsb", "Online Sheet", 3, PRODUCTION)
+MW = ("Manual Peeling Individual peformance.xlsb", "Database", 9, PRODUCTION)
 # Sheets that end in a grand-total row (no S.No, every column summed): only rows with a serial number are readings.
-NUMBERED = {PT, IP, WD, SD}
+NUMBERED = {PT, IP, WD, SD, BT, BR}
 
 SHORT = {TR: "Truck Reception", WR: "Warehouse Receiving", DB: "Drying Batch", AL: "Warehouse activity Ledger",
          DI: "Bouaké offloading (DISCHARGEMENT)", CH: "Bouaké dispatch (CHARGEMENT)", YK: "Yakro receiving",
          PT: "Production RCN Receipts Tally Sheet", PQ: "Production Input RCN Quality report", WM: "Production silo check (Wholes Manual Calibration)", IP: "Factory Warehouse transfer to production",
-         WD: "Waste Management Dispatch Tracker", SD: "Shell Dispatch Tracker"}
+         WD: "Waste Management Dispatch Tracker", SD: "Shell Dispatch Tracker",
+         BT: "Borma Loss Tally Sheet", BR: "Borma Machine Monitoring report", BQ: "Final Borma Output Analysis Report",
+         HC: "Daily production report (High Care Process)", MP: "Manual Peeling workbook (Online Sheet)", MW: "Manual Peeling workbook (Database)"}
 
 
 def col(sheet, column, zero_blank=False, kind=None):
     """One column of a sheet: `column` is 1-based; `kind` keeps only activity-ledger rows of that activity type.
     A `kind` starting with "^" must start the type: "Staking" (stacking) is also inside "Destaking"."""
     return {"sheet": sheet, "column": column, "zero_blank": zero_blank, "kind": kind}
+
+
+def ratio(sheet, top, bottom, less=None):
+    """100 x one column over another, worked out here: the sheet's own % cell also reads 100 % until `top` is filled."""
+    def read():
+        for r in rows_of(sheet):
+            a, b = num(r[top - 1]), num(r[bottom - 1])
+            if num(r[0]) is not None and a and b and (less is None or num(r[less - 1])):
+                yield a / b * 100
+    return {"sheet": sheet, "read": read}
+
+
+def day_row(*rows, of=None):
+    """Rows of the High Care sheet, one column a day. `of`: as a % of that row, on the days that have it."""
+    def read():
+        sheet = rows_of(HC)
+        for row in rows:
+            for j in range(1, 12):  # the 11 days filled, 28 Jul to 10 Aug 2026; the next columns are empty formulas
+                v, whole = num(sheet[row - 1][j]), num(sheet[of - 1][j]) if of else None
+                if v and (of is None or whole):
+                    yield v / whole * 100 if of else v
+    return {"sheet": HC, "read": read}
+
+
+def worker_days():
+    """Every worker's kg on every day they came."""
+    def read():
+        for r in rows_of(MW):
+            if str(r[9] or "").strip():
+                yield from (v for v in r[11:] if isinstance(v, float) and v > 0)
+    return {"sheet": MW, "read": read}
 
 
 # Each measure: its key in the contract, what people call it, its unit, and every column that records it.
@@ -156,8 +202,44 @@ MEASURES = [
     ("shellTruckTareKg", "Shell truck empty (tare)", "kg", [col(SD, 7, True)]),
     ("shellTruckGrossKg", "Shell truck loaded (gross)", "kg", [col(SD, 8, True)]),
     ("shellTruckNetKg", "Shell truck net", "kg", [col(SD, 9, True)]),
+    # The Borma (11 Dec 2026): a trolley of kernels, weighed before and after the oven
+    ("bormaTrolleyKg", "Empty Borma trolley", "kg", [col(BT, 10, True), col(BT, 13, True)]),
+    ("bormaGrossKg", "Trolley of kernels before the Borma (gross)", "kg", [col(BT, 11, True)]),
+    ("bormaAfterGrossKg", "Trolley of kernels after the Borma (gross)", "kg", [col(BT, 14, True)]),
+    ("bormaLossPct", "Loss of a trolley in the Borma", "%", [ratio(BT, 16, 12, less=14)]),
+    ("bormaTrolleyNo", "Borma trolley number", "", [col(BT, 9, True)]),
+    # An oven run. Its four cycles share one range: a cycle has only 1 to 3 different settings of its own.
+    ("bormaPressureBar", "Borma set pressure", "bar", [col(BR, 12, True)]),
+    ("bormaCycleTemp", "Temperature of a Borma cycle", "°C", [col(BR, c, True) for c in (13, 15, 17, 19)]),
+    ("bormaCycleHours", "Time of a Borma cycle", "h", [col(BR, c) for c in (14, 16, 18, 20)]),
+    ("bormaRunHours", "Running hours of a Borma", "h", [col(BR, 11, True)]),
+    # QC-8: the 1,000 g after the Borma, before and after it is peeled
+    ("qc8NutCount", "Nut count after the Borma", "", [col(BQ, 9, True)]),
+    ("qc8Moisture", "Moisture after the Borma", "%", [col(BQ, 10, True)]),
+    *[(f"qc8Before{k}G", f"{n} before peeling (QC-8)", "g", [col(BQ, c)]) for k, n, c in (
+        ("Wholes", "Wholes", 11), ("Broken", "Broken", 12), ("Butts", "Butts", 13), ("Spotted", "Spotted", 14), ("Backcut", "Backcut", 15),
+        ("Edgecut", "Edgecut", 16), ("Rejection", "Rejection", 17), ("Oil", "Oil / adhering matter", 18), ("Shell", "Shell", 19), ("Infestation", "Infestation", 20))],
+    *[(f"qc8{k}G", f"{n} after peeling (QC-8)", "g", [col(BQ, c)]) for k, n, c in (
+        ("GoodKernels", "Good kernels", 21), ("Pieces", "Pieces", 22), ("Butts", "Butts", 23), ("EdgeCut", "Edge cut", 24), ("Spotted", "Spotted", 25),
+        ("Scorched", "Scorched", 26), ("Puk3", "PUK3", 27), ("Shrivelled", "Shrivelled", 28), ("Blemish", "Blemish", 29), ("Dessert", "Dessert / NW", 30),
+        ("Oil", "Oil", 31), ("Dirty", "Dirty", 32), ("MechanicalDamage", "Mechanical damage", 33), ("Rejection", "Rejection", 34), ("Husk", "Husk", 35))],
+    # A day of machine peeling and colour sorting. The sheet has only 10 full days: a part or a grade has too few of its own,
+    # so all of them share one range.
+    ("machinePeelingInputKg", "Machine peeling input of a day", "kg", [day_row(3)]),
+    ("machinePeeledPartKg", "One part out of the peeler in a day", "kg", [day_row(5, 6, 7, 8, 9)]),
+    ("machineHuskPct", "Husk of a day's machine peeling", "%", [day_row(9, of=3)]),
+    ("gradedKg", "One grade off the colour sorter in a day", "kg", [day_row(*range(14, 24), *range(25, 33), 34, 35, *range(37, 42), *range(43, 50), 51, 52, 53)]),
+    # A day of manual peeling. A grade with 20 days or more has its own range, the others share one.
+    ("manualWorkerKg", "Kg one worker peels in a day", "kg", [worker_days()]),
+    ("manualAvgPerHead", "Kg per head of a manual peeling day", "kg", [col(MP, 30, True)]),
+    *[(f"manual{k}Kg", f"{n} of a manual peeling day", "kg", [col(MP, c, True)]) for k, n, c in (
+        ("Cw", "CW", 5), ("Dw", "DW", 8), ("Puk2", "PUK2", 10), ("Puk3", "PUK3", 11), ("Ss", "SS", 12), ("Lp", "LP", 13), ("Ow", "OW", 15), ("Sb", "SB", 18))],
+    ("manualGradeKg", "Any other grade of a manual peeling day", "kg", [col(MP, c, True) for c in (4, 6, 7, 21, 22, 23, 26)]),
 ]
 
+
+# More readings than this make a usual range; this many or fewer, an early one.
+FEW = 50
 
 # A measure whose range is the sum of two others' (min + min, max + max), its own readings kept only for the table.
 SUMS = {"loadedTruckKg": ("tareKg", "truckLoadKg")}
@@ -199,12 +281,19 @@ _cache = {}
 def rows_of(sheet):
     if sheet not in _cache:
         file, name, header, *folder = sheet
+        if file.endswith(".xlsb"):
+            from pyxlsb import open_workbook
+            with open_workbook(str(folder[0] / file)) as wb, wb.get_sheet(name) as ws:
+                _cache[sheet] = [[c.v for c in r] for r in ws.rows()][header:]
+            return _cache[sheet]
         wb = openpyxl.load_workbook((folder[0] if folder else SHEETS) / file, read_only=True, data_only=True)
         _cache[sheet] = list(wb[name].iter_rows(values_only=True))[header:]
     return _cache[sheet]
 
 
 def values(spec):
+    if "read" in spec:
+        return list(spec["read"]())
     out = []
     for r in rows_of(spec["sheet"]):
         kind, activity = spec["kind"], str(r[1] if len(r) > 1 else "").strip().upper()
@@ -248,7 +337,7 @@ def main():
 
     ts = ['/**',
           ' * GENERATED by tools/derive-field-ranges.py from the client\'s 2026 workbooks: do not edit by hand. Re-run the script',
-          ' * when the workbooks change. The usual range of each typed warehouse number: the middle 98 % of real readings (1st to',
+          ' * when the workbooks change. The usual range of each typed number: the middle 98 % of real readings (1st to',
           ' * 99th percentile), widened by 10 % of that spread and rounded outward to a round step. A value outside only warns',
           ' * (domain/fieldRules.ts usual ranges); the table with where each comes from is docs/FIELD_RANGES.md.',
           ' */',
@@ -261,12 +350,24 @@ def main():
           '}',
           '',
           'export const USUAL_RANGES = {']
-    for key, name, unit, r, _ in results:
-        ts.append(f'  /** {name}: {r["n"]:,} readings, 1st–99th percentile {fmt(r["p1"])}–{fmt(r["p99"])} {unit}. */')
+    usual, early = [x for x in results if x[3]["n"] > FEW], [x for x in results if x[3]["n"] <= FEW]
+
+    def ts_line(key, name, unit, r):
+        ts.append(f'  /** {name}: {r["n"]:,} readings, 1st–99th percentile {fmt(r["p1"])}–{fmt(r["p99"])}{" " + unit if unit else ""}. */')
         ts.append(f'  {key}: {{ min: {r["min"]:g}, max: {r["max"]:g}, unit: "{unit}", n: {r["n"]} }},')
+    for key, name, unit, r, _ in usual:
+        ts_line(key, name, unit, r)
+    ts += ['} as const satisfies Record<string, UsualRange>;', '',
+           '/**',
+           f' * The same rule on measures with {FEW} readings or fewer so far: a first idea of what is usual, not a settled range. They warn',
+           ' * like the others. Re-run the script when the client\'s files have more days; a measure moves up once it has enough.',
+           ' */',
+           'export const EARLY_RANGES = {']
+    for key, name, unit, r, _ in early:
+        ts_line(key, name, unit, r)
     ts += ['} as const satisfies Record<string, UsualRange>;', '', 'export type UsualRangeKey = keyof typeof USUAL_RANGES;', '']
 
-    md = ['# Usual ranges of the warehouse numbers',
+    md = ['# Usual ranges of the warehouse and production numbers',
           '',
           '_Generated by `tools/derive-field-ranges.py` from the client\'s 2026 workbooks. Do not edit by hand._',
           '',
@@ -277,10 +378,19 @@ def main():
           '',
           '| Measure | Usual range | Real readings | Middle 98 % | Lowest – highest seen | Outside the range | From |',
           '|---|---|---|---|---|---|---|']
-    for key, name, unit, r, sources in results:
+
+    def md_line(key, name, unit, r, sources):
         how = f' (= {r["sum_of"][0]} + {r["sum_of"][1]})' if "sum_of" in r else ""
-        md.append(f'| {name} (`{key}`) | **{fmt(r["min"])} – {fmt(r["max"])} {unit}**{how} | {r["n"]:,} | {fmt(r["p1"])} – {fmt(r["p99"])} | '
+        md.append(f'| {name} (`{key}`) | **{fmt(r["min"])} – {fmt(r["max"])}{" " + unit if unit else ""}**{how} | {r["n"]:,} | {fmt(r["p1"])} – {fmt(r["p99"])} | '
                   f'{fmt(r["lowest"])} – {fmt(r["highest"])} | {"-" if "sum_of" in r else r["outside"]} | {", ".join(sources)} |')
+
+    for row in usual:
+        md_line(*row)
+    md += ['', '## From few days so far', '',
+           f'The same rule, on {FEW} readings or fewer: a first idea, not a settled range. Run the script again when the files have more days.', '',
+           *md[md.index(next(x for x in md if x.startswith("| Measure"))):][:2]]
+    for row in early:
+        md_line(*row)
     md.append('')
 
     new_ts, new_md = "\n".join(ts), "\n".join(md)

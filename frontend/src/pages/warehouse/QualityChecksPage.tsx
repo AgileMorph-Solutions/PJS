@@ -20,7 +20,7 @@ import { AllWarehousesNote } from "../../components/AllWarehousesNote";
 import { api } from "../../repository/api";
 import { useMe } from "../../state/AuthContext";
 import { useLiveVersion } from "../../state/LiveUpdates";
-import { QUALITY_CHECK_TAKERS, seesOnlyQualityChecks } from "@anagroci/contract/data/roles";
+import { QUALITY_CHECK_TAKERS, canRunProduction, seesOnlyQualityChecks } from "@anagroci/contract/data/roles";
 import { TruckQualityForm } from "../../components/quality/TruckQualityForm";
 import { ProductionCheckForm } from "../../components/quality/ProductionCheckForm";
 
@@ -160,6 +160,7 @@ export function QualityChecksPage() {
                 linksOut={!seesOnlyQualityChecks(role)}
                 open={open === item.key} onOpen={() => setOpen(open === item.key ? null : item.key)}
                 onSent={() => { setSentNow((s) => new Set(s).add(item.key)); setOpen(null); setGone(null); setSaved((n) => n + 1); }}
+                onSaved={() => setSaved((n) => n + 1)}
               />
             ))}
           </section>
@@ -187,16 +188,20 @@ function openOf(link: QualityCheckLink, siteSlug: string, editsDirectly: boolean
   return { href: `/${siteSlug}/transfers`, label: "Open Transfers" };
 }
 
-function CheckRow({ item, siteSlug, showWarehouse = false, canTake, canApprove, linksOut, open, onOpen, onSent }: {
+function CheckRow({ item, siteSlug, showWarehouse = false, canTake, canApprove, linksOut, open, onOpen, onSent, onSaved }: {
   item: QualityCheckItem; siteSlug: string; showWarehouse?: boolean; canTake: boolean; canApprove: boolean;
   /** Offer the page the record lives on: not to a quality-only role, whose forms all open here (14 Dec 2026). */
   linksOut: boolean;
   open: boolean; onOpen: () => void; onSent: () => void;
+  /** A sample saved with "Save and add another": the list reads itself again, the form stays open for the next one. */
+  onSaved: () => void;
 }) {
+  // An Admin's (or the Production Incharge's) own production check counts as saved; a QFS Officer's waits for approval.
+  const canApproveProduction = canRunProduction(useMe().role);
   const target = linksOut ? openOf(item.link, siteSlug, canApprove) : null;
   const info = QUALITY_SECTIONS[item.section];
   // Every check still to take opens its form here: a truck's readings, a drying round, a transfer lot, a production load (again
-  // after a rejection), and production's silo, QC-4 and QC-7 checks.
+  // after a rejection), and production's silo and QC-4 to QC-8 checks.
   const link = item.link;
   const formHere = canTake && (
     (item.state === "to_do" && (link.kind === "form" || (link.kind === "receipt" && Boolean(link.check)) || (link.kind === "run" && Boolean(link.check))))
@@ -253,7 +258,7 @@ function CheckRow({ item, siteSlug, showWarehouse = false, canTake, canApprove, 
         </div>
       )}
       {open && link.kind === "receipt" && link.check && <TruckQualityForm receiptId={link.receiptId} onSent={onSent} onCancel={onOpen} />}
-      {open && link.kind === "run" && link.check && <ProductionCheckForm runCode={link.runCode} check={link.check} direct={canTake && canApprove} onSent={onSent} onCancel={onOpen} />}
+      {open && link.kind === "run" && link.check && <ProductionCheckForm runCode={link.runCode} check={link.check} direct={canApproveProduction} onSent={onSent} onSaved={onSaved} onCancel={onOpen} />}
     </div>
   );
 }

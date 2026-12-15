@@ -18,7 +18,8 @@ import type {
 import type { BatchTruckRow } from "@anagroci/contract/data/batchEntry";
 import type { AvailableBin, BatchDetail, BatchSummary } from "@anagroci/contract/types/productionBatch";
 import type { PeelingDayInput } from "@anagroci/contract/domain/peeling";
-import type { BatchLots, BoilerInput, ByProductsView, BoilerReadingView, CoolingInput, CoolingStockReport, CookRunInput, CookRunPatch, LotEntryInput, LotPatch, LotView, ShellingDayInput, TruckInput, TruckView } from "@anagroci/contract/types/lots";
+import type { MachinePeelingInput } from "@anagroci/contract/domain/machinePeeling";
+import type { BatchLots, BoilerInput, ByProductsView, BoilerReadingView, CoolingStockReport, CookRunInput, CookRunPatch, LotEntryInput, LotPatch, LotView, ShellingDayInput, TruckInput, TruckView } from "@anagroci/contract/types/lots";
 import type { BatchCalibration, ManualCalibrationInput, SiloStockReport, SizingCheck, SizingCheckInput } from "@anagroci/contract/types/calibration";
 import type { SiloSize } from "@anagroci/contract/domain/calibration";
 import type { MoistureCheckInput, RcnIssueInput, RcnPalletInput, RcnReceipt, RcnReceiptInput } from "@anagroci/contract/types/rcnReceipt";
@@ -128,10 +129,11 @@ async function fetchWorkbookFile(path: string): Promise<{ blob: Blob; filename: 
 
 /** Multipart upload — the calls here that aren't JSON, so they can't go through request(): a FormData
  * body needs the browser's own multipart Content-Type (with boundary), never "application/json". Writes nothing. */
-async function postWorkbookFile<T = WorkbookPreview>(path: string, file: File, warehouse?: string): Promise<T> {
+async function postWorkbookFile<T = WorkbookPreview>(path: string, file: File | File[], warehouse?: string): Promise<T> {
   const form = new FormData();
   if (warehouse) form.append("warehouse", warehouse); // fields before the file, so the server has it when it reads the file
-  form.append("file", file);
+  // The production upload takes several of the floor's files at once, each as its own "file" part.
+  for (const f of Array.isArray(file) ? file : [file]) form.append("file", f);
   const res = await send(`${BASE}${path}`, { method: "POST", body: form, credentials: "include" });
   checkUnauthorized(res, path);
   if (!res.ok) throw await errorFromResponse(res);
@@ -536,12 +538,17 @@ export const api = {
     if (opts.to) q.set("to", opts.to);
     return fetchWorkbookFile(prod(`/production/workbook${q.size ? `?${q}` : ""}`));
   },
-  previewProductionWorkbook: (file: File) => postWorkbookFile("/production/workbook/preview", file, productionFactory),
+  /** One or more files: our own download, or the floor's own Excel files as they are, recognised by their headings. */
+  /** The warehouse's own Transfer to Production Report: its bins sent, its loads and their issue (10 Dec 2026). */
+  previewTransferReport: (file: File) => postWorkbookFile("/production/transfer-report/preview", file, productionFactory),
+  commitTransferReport: (token: string) =>
+    request<WorkbookCommitResult>(`/production/transfer-report/${encodeURIComponent(token)}/commit`, { method: "POST" }),
+  previewProductionWorkbook: (files: File[]) => postWorkbookFile("/production/workbook/preview", files, productionFactory),
   commitProductionWorkbook: (token: string) =>
     request<WorkbookCommitResult>(`/production/workbook/${encodeURIComponent(token)}/commit`, { method: "POST" }),
   /** A run's Cooking page: the client's cooker log (file 17) previewed, then applied; its cooking report (file 6) out. */
   previewCookerLog: (batchCode: string, file: File) => postWorkbookFile<CookerLogPreview>(`/production/batches/${encodeURIComponent(batchCode)}/cooker-log/preview`, file, productionFactory),
-  commitCookerLog: (token: string) => request<{ newLots: number; newLoads: number }>(`/production/cooker-log/${encodeURIComponent(token)}/commit`, { method: "POST" }),
+  commitCookerLog: (token: string) => request<{ newLots: number; newLoads: number; finishedLots: number }>(`/production/cooker-log/${encodeURIComponent(token)}/commit`, { method: "POST" }),
   downloadCookingReport: (batchCode: string) => fetchWorkbookFile(prod(`/production/batches/${encodeURIComponent(batchCode)}/cooking-report`)),
   /** Who uploaded which production workbook, when, and what it added and changed, newest first. */
   listProductionWorkbookUploads: () => request<ProductionWorkbookUpload[]>(prod("/production/workbook/uploads")),
@@ -602,12 +609,17 @@ export const api = {
   updateFactoryLot: (code: string, p: LotPatch) => request<LotView>(prod(`/production/factory-lots/${encodeURIComponent(code)}`), { method: "PATCH", body: JSON.stringify(p) }),
   updateCookRun: (id: number, p: CookRunPatch) => request<LotView>(prod(`/production/lot-cook-runs/${id}`), { method: "PATCH", body: JSON.stringify(p) }),
   deleteCookRun: (id: number) => request<void>(prod(`/production/lot-cook-runs/${id}`), { method: "DELETE" }),
-  moveLotToCooling: (code: string, c: CoolingInput) => request<LotView>(prod(`/production/factory-lots/${encodeURIComponent(code)}/cooling`), { method: "POST", body: JSON.stringify(c) }),
+  /** Cooking finished: the server takes the time from the Lot's last cooker load's Stop. */
+  moveLotToCooling: (code: string) => request<LotView>(prod(`/production/factory-lots/${encodeURIComponent(code)}/cooling`), { method: "POST", body: "{}" }),
+  reopenLotCooking: (code: string) => request<LotView>(prod(`/production/factory-lots/${encodeURIComponent(code)}/cooling`), { method: "DELETE" }),
   addLotEntry: (code: string, e: LotEntryInput) => request<LotView>(prod(`/production/factory-lots/${encodeURIComponent(code)}/entries`), { method: "POST", body: JSON.stringify(e) }),
   approveLotEntry: (id: number) => request<LotView>(prod(`/production/lot-entries/${id}/approve`), { method: "POST" }),
   rejectLotEntry: (id: number, reason: string) => request<LotView>(prod(`/production/lot-entries/${id}/reject`), { method: "POST", body: JSON.stringify({ reason }) }),
   approveAllLotEntries: (code: string, kind: string) => request<LotView>(prod(`/production/factory-lots/${encodeURIComponent(code)}/entries/approve-all`), { method: "POST", body: JSON.stringify({ kind }) }),
   finishLotEntry: (id: number, values: Record<string, string>) => request<LotView>(prod(`/production/lot-entries/${id}/finish`), { method: "POST", body: JSON.stringify({ values }) }),
+  addMachinePeelingDay: (input: MachinePeelingInput) => request<{ ok: true }>(prod("/production/machine-peeling-days"), { method: "POST", body: JSON.stringify(input) }),
+  updateMachinePeelingDay: (id: number, input: MachinePeelingInput) => request<{ ok: true }>(prod(`/production/machine-peeling-days/${id}`), { method: "PUT", body: JSON.stringify(input) }),
+  deleteMachinePeelingDay: (id: number) => request<void>(prod(`/production/machine-peeling-days/${id}`), { method: "DELETE" }),
   addPeelingDay: (input: PeelingDayInput) => request<{ ok: true }>(prod("/production/peeling-days"), { method: "POST", body: JSON.stringify(input) }),
   deletePeelingDay: (id: number) => request<void>(prod(`/production/peeling-days/${id}`), { method: "DELETE" }),
   deleteLotEntry: (id: number) => request<void>(prod(`/production/lot-entries/${id}`), { method: "DELETE" }),
@@ -736,7 +748,13 @@ export interface WorkbookSheetInfo {
   /** The date a from/to range filters this sheet on, or null when it isn't date-filterable. */
   dateLabel: string | null;
 }
-export interface WorkbookInfo { warehouse: string; type: "UNIT" | "CENTRAL"; sheets: WorkbookSheetInfo[] }
+export interface WorkbookInfo {
+  warehouse: string;
+  type: "UNIT" | "CENTRAL";
+  sheets: WorkbookSheetInfo[];
+  /** Production only: the client's own files, stage by stage; `madeFrom` set on a report the app works out itself. */
+  files?: { no: string; name: string; stage: string; madeFrom?: string }[];
+}
 
 export interface WorkbookRowError { row: number; column?: string; message: string }
 export interface WorkbookSample { row: number; key: string; changes: { column: string; from: string; to: string }[] }
@@ -746,6 +764,10 @@ export interface WorkbookSheetPlan {
   created: number;
   changed: number;
   unchanged: number;
+  /** Production only: rows for something the app doesn't have yet (a bin not sent, a Lot not started), left for later. */
+  waiting?: number;
+  /** Those rows by reason, with the first few bins / loads / Lots named and how many more there are. */
+  waitingFor?: { kind: WaitKind; rows: number; items: string[]; more: number }[];
   errorCount: number;
   /** The first few only; `errorCount` is the full number. */
   errors: WorkbookRowError[];
@@ -835,11 +857,15 @@ export interface WorkbookPreview {
   type: "UNIT" | "CENTRAL";
   sheets: WorkbookSheetPlan[];
   notices: string[];
+  /** Production only: fine print to check against the paper (sheets not read, empty rows, each load's totals). */
+  details?: string[];
   errorCount: number;
   warningCount: number;
   totalCreated: number;
   totalChanged: number;
 }
+/** Why a production row waits: a bin not sent, a load (BTM) not recorded, a Lot not started, no run yet. */
+export type WaitKind = "bin" | "load" | "lot" | "run";
 /** What the cooker log file would do (backend services/production/cookerLogUpload.ts), Lot by Lot. */
 export interface CookerLogLot {
   code: string;
@@ -851,6 +877,7 @@ export interface CookerLogLot {
   totalKg: number;
   outcome: "new" | "adds" | "unchanged" | "skipped" | "refused";
   reason?: string;
+  finishedAt?: string;
 }
 export interface CookerLogPreview {
   token: string;
@@ -859,6 +886,7 @@ export interface CookerLogPreview {
   rows: number;
   newLots: number;
   newLoads: number;
+  finishedLots: number;
   unchangedLoads: number;
   skippedLoads: number;
   lots: CookerLogLot[];
@@ -885,6 +913,8 @@ export interface WorkbookCommitResult {
   applied: { name: string; created: number; updated: number }[];
   totalCreated: number;
   totalUpdated: number;
+  /** Rows left out for a problem, when the upload saves the rest (the warehouse's transfer report). */
+  skipped?: number;
 }
 
 /** Cross-referenced by the receipt's own Lot Number — see backend/src/services/receiptLinks.ts's

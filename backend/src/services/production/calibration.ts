@@ -81,9 +81,27 @@ export async function siloStockKg(tx: Tx, site: string, batchCode: string): Prom
  * After a change that takes kg out of the silos' input (a load's weighing lowered or reopened): refuse it, rolling the
  * transaction back, when the silos would now hold less than was already cooked out of them.
  */
-export async function assertSilosCoverCooked(tx: Tx, site: string, batchCode: string, what: string): Promise<void> {
+/**
+ * Said in plain lines, a title then the figures (user, 10 Dec 2026: "-633 kg silo stock" was too hard to read). `addedKg`:
+ * what was just taken out (a cooker load), so the message can say what was left for it.
+ */
+export async function assertSilosCoverCooked(tx: Tx, site: string, batchCode: string, what: string, addedKg?: number): Promise<void> {
   const stock = await siloStockKg(tx, site, batchCode);
-  if (stock < 0) throw new ValidationError(`${what} would leave production run ${batchCode}'s silo stock at ${stock.toLocaleString("en-US")} kg: the run has already cooked more than that.`);
+  if (stock >= 0) return;
+  const kg = (n: number) => `${Math.round(n * 100) / 100 === 0 ? 0 : (Math.round(n * 100) / 100).toLocaleString("en-US")} kg`;
+  if (addedKg !== undefined && Number.isFinite(addedKg)) {
+    throw new ValidationError([
+      "Not enough RCN in the silos for this.",
+      `• ${what}: ${kg(addedKg)}`,
+      `• Left in the silos of run ${batchCode}: ${kg(Math.max(0, stock + addedKg))}`,
+      "Check the quantity, or send more calibrated RCN to the silos first.",
+    ].join("\n"));
+  }
+  throw new ValidationError([
+    `${what} can't be saved: the silos of run ${batchCode} would be ${kg(-stock)} short.`,
+    "• The run has already cooked more RCN than would then have gone into its silos.",
+    "Check the figures.",
+  ].join("\n"));
 }
 
 // ── QC-2 sizing check ──────────────────────────────────────────────────────────────────

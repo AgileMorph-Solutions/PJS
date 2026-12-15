@@ -8,6 +8,7 @@ import { Pill } from "../ui/Pill";
 import { StatBlock } from "../ui/StatBlock";
 import { api, ApiError, type CookerLogLot, type CookerLogPreview } from "../../repository/api";
 import { SILO_SIZES } from "@anagroci/contract/domain/calibration";
+import { formatDate } from "@anagroci/contract/domain/dateFormat";
 
 const msgOf = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : String(e));
 const count = (n: number) => n.toLocaleString("en-US");
@@ -102,6 +103,7 @@ function CookerLogUpload({ batchCode, onClose, onSaved }: { batchCode: string; o
     numCol("Lines", (l) => l.loads),
     kgCol("Cooked", (l) => l.totalKg, { strong: true }),
     statusCol("What happens", (l) => OUTCOME[l.outcome].word(l), (l) => <Pill tone={OUTCOME[l.outcome].tone} label={OUTCOME[l.outcome].word(l)} />),
+    textCol("Cooking finished", (l) => (l.finishedAt ? `${formatDate(l.finishedAt.slice(0, 10))} ${l.finishedAt.slice(11)}` : null)),
     inDetails(textCol("Kg by size", sizesText, { wrap: true })),
     inDetails(textCol("Why", (l) => l.reason ?? null, { wrap: true })),
   ];
@@ -125,9 +127,10 @@ function CookerLogUpload({ batchCode, onClose, onSaved }: { batchCode: string; o
         {preview && (
           <>
             <p className="text-[12px] text-warmstone-500">{preview.filename} · sheet {preview.sheet ?? "-"} · {count(preview.rows)} lines</p>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
               <StatBlock icon="add_circle" label="Lots to start" value={count(preview.newLots)} sub="Step 1, from the file" />
               <StatBlock icon="local_fire_department" label="Cooker loads to add" value={count(preview.newLoads)} sub="Step 2" tone={preview.newLoads && !preview.errorCount ? "success" : "default"} />
+              <StatBlock icon="ac_unit" label="Cooking finished" value={count(preview.finishedLots)} sub="Past days, all loads stopped" />
               <StatBlock icon="check" label="Already in the app" value={count(preview.unchangedLoads)} sub="Lines left out" />
               <StatBlock icon="call_split" label="Other runs' lines" value={count(preview.skippedLoads)} sub="Not this run's Lots" />
             </div>
@@ -163,8 +166,8 @@ function CookerLogUpload({ batchCode, onClose, onSaved }: { batchCode: string; o
         <div className="flex justify-end gap-2 pt-1">
           {preview && <Button variant="secondary" icon="restart_alt" disabled={saving} onClick={() => fileRef.current?.click()}>Choose another file</Button>}
           {preview && (
-            <Button icon="check" disabled={saving || preview.errorCount > 0 || preview.newLoads === 0} onClick={() => void save()}>
-              {saving ? "Saving…" : preview.newLoads ? `Save ${count(preview.newLoads)} cooker loads` : "Nothing new to save"}
+            <Button icon="check" disabled={saving || preview.errorCount > 0 || (preview.newLoads === 0 && preview.finishedLots === 0)} onClick={() => void save()}>
+              {saving ? "Saving…" : preview.newLoads ? `Save ${count(preview.newLoads)} cooker loads` : preview.finishedLots ? `Mark ${count(preview.finishedLots)} Lots cooking finished` : "Nothing new to save"}
             </Button>
           )}
         </div>

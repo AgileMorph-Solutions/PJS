@@ -14,10 +14,14 @@
  * Saved records are never rewritten from the file except where the app itself edits them (a load's final weight). Anything else that differs is reported, so an edit is never silently lost.
  * A new row identical to a saved one (a silo check, a move, a cooking row) is the same record uploaded twice, not a
  * second record: the doc says an upload is "never duplicated".
+ *
+ * The floor uploads its own files whole (10 Dec 2026), every row since April, so most rows are for things the app doesn't
+ * have yet: a bin the warehouse hasn't sent, a load or a Lot not made yet. Such a row WAITS: counted and named in the
+ * preview, never an error, so the rest of the file still goes in and the same file uploaded later takes it. A production
+ * upload no longer starts a run: the warehouse sends its bins (user, 10 Dec 2026).
  */
 import type { Prisma } from "@prisma/client";
 import type { WarehouseBinStock } from "@anagroci/contract/domain/productionBatch";
-import { isIsoDate } from "@anagroci/contract/domain/dateFormat";
 import { WASTE_CATEGORIES, streamFromCategory, truckCategory, type Stream } from "@anagroci/contract/domain/byProducts";
 import { SILO_SIZES, SIZING_GRADES, samplingPointFromWord, siloFromWord, siloLabel, type SizingGrams } from "@anagroci/contract/domain/calibration";
 import { ENTRY_DEFS, normalizeEntryValues, type EntryKind } from "@anagroci/contract/domain/lotEntries";
@@ -30,13 +34,15 @@ import { parseCell } from "../workbook/cells.js";
 import { normalizeHeader } from "../workbook/fields.js";
 import type { Change, ParsedSheet, ParsedWorkbook, RowError, RowWarning, Sample } from "../workbook/types.js";
 import { SAMPLE_LIMIT } from "../workbook/types.js";
-import { createBatchIn, runWhere } from "../../services/production/batches.js";
+import { runWhere } from "../../services/production/batches.js";
 import { addBoilerReadingIn, addTruckIn, updateTruckIn } from "../../services/production/byProducts.js";
 import { addManualCalibrationIn, submitSizingCheckIn } from "../../services/production/calibration.js";
 import { addLotEntryIn, addShellingDayIn, cookLotIn, moveToCoolingIn } from "../../services/production/factoryLots.js";
 import { createRcnReceiptIn, receiptAt, runSizes, setRcnCropYearIn, submitMoistureCheckIn, toView, type Actor } from "../../services/production/rcnReceipts.js";
 import { addPalletsIn, saveFinalWeightIn } from "../../services/production/rcnWeighing.js";
-import { README_TITLE, RUN_ORDER, SORTER_POINTS, gramKey, mayUploadTab, runKgKey, splitList, tabHeader, TABS, type Tab } from "./tabs.js";
+import { README_TITLE, RETIRED_TABS, RUN_ORDER, SORTER_POINTS, gramKey, mayUploadTab, runKgKey, splitList, tabHeader, TABS, type Tab, type TabId } from "./tabs.js";
+import { tabOfSheet } from "./recognise.js";
+import { runCookerLogFile } from "./cookerLogFile.js";
 
 type Tx = Prisma.TransactionClient;
 
@@ -44,10 +50,10 @@ export interface ProductionCtx {
   tx: Tx;
   site: string;
   actor: Actor;
-  /** The site's bin stock, as the New run screen reads it: an upload starts a run with the same rules. */
+  /** The site's bin stock, as the New run screen reads it. */
   stock: Map<string, WarehouseBinStock>;
-  /** Source bins new to production that the file couldn't start a run with, and why: their loads say so. */
-  binProblems?: Map<string, string>;
+  /** What the upload has looked up already: is a Lot / a source bin in the app (see known()). */
+  seen?: Map<string, boolean>;
 }
 
 export interface TabResult {
@@ -56,6 +62,10 @@ export interface TabResult {
   created: number;
   changed: number;
   unchanged: number;
+  /** Rows for something the app doesn't have yet (a bin not sent, a load or Lot not made): left for a later upload. */
+  waiting: number;
+  /** What they wait for, by reason: the bins, loads and Lots named, and how many rows each reason holds back. */
+  waitingFor: Map<WaitKind, { rows: number; items: Set<string> }>;
   errors: RowError[];
   warnings: RowWarning[];
   samples: Sample[];
@@ -64,6 +74,52 @@ export interface TabResult {
 /** One uploaded row, re-keyed from the file's headers to the tab's keys; only the columns the file has. */
 export type Cells = Map<string, string | null>;
 type Outcome = "created" | "changed" | "unchanged";
+
+/**
+ * A row that names something the app doesn't have yet. Thrown by the lookups, counted by the row loop: never an error, so
+ * a whole-history file still goes in.
+ */
+export class Waiting extends Error {
+  constructor(public kind: WaitKind, public item: string) { super(`waiting for ${kind} ${item}`); }
+}
+
+/**
+ * Why a row waits, so the preview can say what to do about it in one line per reason: a bin the warehouse hasn't sent, a
+ * load (BTM) not recorded, a Lot not started (it starts from the cooker log), or no production run at all yet.
+ */
+export type WaitKind = "bin" | "load" | "lot" | "run";
+
+function addWaiting(result: TabResult, kind: WaitKind, item: string, rows = 1) {
+  const g = result.waitingFor.get(kind) ?? { rows: 0, items: new Set<string>() };
+  g.rows += rows;
+  g.items.add(item);
+  result.waitingFor.set(kind, g);
+  result.waiting += rows;
+}
+
+/** Whether a Lot or a source bin is in the app at this site, looked up once per upload (cleared when a tab makes Lots). */
+async function known(ctx: ProductionCtx, key: string, look: () => Promise<unknown>): Promise<boolean> {
+  ctx.seen ??= new Map();
+  const had = ctx.seen.get(key);
+  if (had !== undefined) return had;
+  const yes = Boolean(await look());
+  ctx.seen.set(key, yes);
+  return yes;
+}
+
+/** The Lot a row names, or the row waits for it. Lots start from the cooker log (file 17), never from a later step. */
+async function lotOrWait(ctx: ProductionCtx, code: string) {
+  if (!(await known(ctx, `lot:${code}`, () => ctx.tx.factoryLot.findFirst({ where: { code, batch: { warehouse: ctx.site } }, select: { code: true } })))) {
+    throw new Waiting("lot", code);
+  }
+}
+
+/** A source bin in a production run here, or the row waits for the warehouse to send it. */
+async function binOrWait(ctx: ProductionCtx, bin: string) {
+  if (!(await known(ctx, `bin:${bin}`, () => ctx.tx.productionBatchBin.findFirst({ where: { binCode: bin, batch: { warehouse: ctx.site } }, select: { binCode: true } })))) {
+    throw new Waiting("bin", bin);
+  }
+}
 
 /** A row the file got wrong in a way the rules never see (a cell, a missing link): reported like a rule's refusal. */
 const refuse = (message: string): never => { throw new ValidationError(message); };
@@ -96,7 +152,7 @@ async function loadOf(ctx: ProductionCtx, cells: Cells) {
     where: { btmNo: { equals: btm, mode: "insensitive" }, ...(bin ? { binCode: bin } : {}), batch: { warehouse: ctx.site } },
     select: { id: true, btmNo: true, finalisedAt: true }, orderBy: { id: "asc" },
   });
-  if (loads.length === 0) return refuse(`No load with BTM ${btm}${from} at ${ctx.site}. Add it on the RCN Receipts or RCN Receipts summary tab first.`);
+  if (loads.length === 0) throw new Waiting("load", `BTM ${btm}${from}`);
   // One BTM can come from several bins (BTM 122 from three), and the client's file has real repeats (BTM 120 twice
   // from BIN-03B), so a BTM alone may not be enough.
   if (loads.length > 1) refuse(`BTM ${btm}${from} is on ${loads.length} loads (${loads.map((l) => l.id).join(", ")}). Give the RCN Receipt ID${bin ? "" : " or the Source Bin"} instead.`);
@@ -135,7 +191,7 @@ async function receiptRow(ctx: ProductionCtx, cells: Cells, warn: (m: string) =>
     }
     return "unchanged";
   }
-  binReady(ctx, upper(input.binCode ?? null));
+  if (input.binCode) await binOrWait(ctx, upper(input.binCode));
   await createRcnReceiptIn(ctx.tx, ctx.site, ctx.actor.id, input);
   return "created";
 }
@@ -218,7 +274,7 @@ async function tallyLoad(ctx: ProductionCtx, t: Tally, warn: (row: number, m: st
   const others = dates.filter((d) => d !== loadDate);
   if (others.length) warn(t.rows[0]!.rowNumber, `BTM ${t.btm} from ${t.bin} has rows dated ${others.join(", ")}; the load is dated ${loadDate}.`);
   if (loads[0]) return { id: loads[0].id, isNew: false };
-  binReady(ctx, t.bin);
+  await binOrWait(ctx, t.bin);
   const row = await createRcnReceiptIn(ctx.tx, ctx.site, ctx.actor.id, { date: dates[0], btmNo: (t.rows[0]!.cells.get("btmNo") ?? "").trim(), binCode: t.bin });
   return { id: row.id, isNew: true };
 }
@@ -234,7 +290,7 @@ function combined(rows: TallyRow[], key: string): string | undefined {
 }
 
 /** One load's rows: the load, its pallets, then its final weight. Problems are the rows' own; a load-wide one is its first row's. */
-async function tallyOne(ctx: ProductionCtx, tab: Tab, t: Tally, result: TabResult, notices: string[], sample: (row: number, key: string, changes: Change[]) => void) {
+async function tallyOne(ctx: ProductionCtx, tab: Tab, t: Tally, result: TabResult, details: string[], sample: (row: number, key: string, changes: Change[]) => void) {
   const first = t.rows[0]!.rowNumber;
   const warn = (row: number, message: string) => result.warnings.push({ row, message, severity: "warning" });
   const fail = (row: number, e: unknown) => {
@@ -242,7 +298,10 @@ async function tallyOne(ctx: ProductionCtx, tab: Tab, t: Tally, result: TabResul
     else throw e;
   };
   let load: { id: string; isNew: boolean };
-  try { load = await tallyLoad(ctx, t, warn); } catch (e) { return fail(first, e); }
+  try { load = await tallyLoad(ctx, t, warn); } catch (e) {
+    if (e instanceof Waiting) return addWaiting(result, e.kind, e.item, t.rows.length);
+    return fail(first, e);
+  }
   const name = `BTM ${t.btm} from ${t.bin}`;
 
   const adds = t.rows.filter((r) => isPalletRow(r.cells));
@@ -296,11 +355,11 @@ async function tallyOne(ctx: ProductionCtx, tab: Tab, t: Tally, result: TabResul
     const view = toView(await receiptAt(ctx.tx, ctx.site, load.id));
     const w = weighingTotals(view.pallets, view.finalWeight ?? undefined);
     const net = view.finalWeight ? ` · net ${kgWord(w.netKg)} kg · to silos ${kgWord(w.toSilosKg)} kg` : " · no pallet weight yet";
-    notices.push(`${tab.title}: ${name}${load.isNew ? " (new load)" : ` (${load.id})`} · ${w.pallets} pallets · ${kgWord(w.bags)} bags · gross ${kgWord(w.grossKg)} kg${net}.`);
+    details.push(`${result.name}: ${name}${load.isNew ? " (new load)" : ` (${load.id})`} · ${w.pallets} pallets · ${kgWord(w.bags)} bags · gross ${kgWord(w.grossKg)} kg${net}.`);
   }
 }
 
-async function tallyTab(ctx: ProductionCtx, tab: Tab, rows: { rowNumber: number; cells: Cells; bad: RowError[] }[], result: TabResult, notices: string[]) {
+async function tallyTab(ctx: ProductionCtx, tab: Tab, rows: { rowNumber: number; cells: Cells; bad: RowError[] }[], result: TabResult, details: string[]) {
   const sample = (row: number, key: string, changes: Change[]) => { if (result.samples.length < SAMPLE_LIMIT) result.samples.push({ row, key, changes }); };
   const loads = new Map<string, Tally>();
   let skipped = 0;
@@ -316,8 +375,8 @@ async function tallyTab(ctx: ProductionCtx, tab: Tab, rows: { rowNumber: number;
     t.rows.push({ rowNumber, cells });
     loads.set(key, t);
   }
-  if (skipped) notices.push(`${tab.title}: ${skipped} row${skipped === 1 ? "" : "s"} with no BTM, bin or date (the sheet's empty formula rows, or its totals row) — skipped.`);
-  for (const t of loads.values()) await tallyOne(ctx, tab, t, result, notices, sample);
+  if (skipped) details.push(`${result.name}: ${skipped} empty row${skipped === 1 ? "" : "s"} skipped (no BTM, bin or date: the sheet's empty formula rows or its total).`);
+  for (const t of loads.values()) await tallyOne(ctx, tab, t, result, details, sample);
 }
 
 // ── Phase 2: Calibration ─────────────────────────────────────────────────────────────────────────
@@ -360,7 +419,13 @@ async function siloCheckRow(ctx: ProductionCtx, cells: Cells): Promise<Outcome> 
     if (!unchanged) refuse(`Silo check ${raw} is already saved, and the file can't change it. A saved check isn't edited: add a new check as a new row.`);
     return "unchanged";
   }
-  const batchCode = upper(cells.get("batchCode") ?? null);
+  // The client's file 24 names no run, only the warehouse bin the nuts came from: the run is the one that bin is in.
+  let batchCode = upper(cells.get("batchCode") ?? null);
+  const bin = upper(cells.get("binCode") ?? null);
+  if (!batchCode && bin) {
+    await binOrWait(ctx, bin);
+    batchCode = (await ctx.tx.productionBatchBin.findFirst({ where: { binCode: bin, batch: { warehouse: ctx.site } }, select: { batchCode: true } }))!.batchCode;
+  }
   const date = (cells.get("date") ?? "").trim();
   if (point) {
     // A row naming no run matches no saved check; submitting it then says the run is missing.
@@ -413,6 +478,13 @@ async function cookingRow(ctx: ProductionCtx, cells: Cells): Promise<Outcome> {
     return "unchanged";
   }
   const code = upper(cells.get("lotCode") ?? null);
+  // The client's file 6 names no run: it is worked out from the cooker log (file 17), where a Lot starts, and a Lot with
+  // cooker loads takes its kg from them, so its file 6 row adds nothing (cookerLogFile.ts). Our own download names the
+  // run (Batch Name), and its row still starts the Lot.
+  if (code && !filled(cells, "batchCode")) {
+    await lotOrWait(ctx, code);
+    if (await ctx.tx.lotEntry.count({ where: { lotCode: code, kind: "cooker_log" } })) return "unchanged";
+  }
   const twins = code ? await ctx.tx.lotCookRun.findMany({ where: { lotCode: code, date, lot: { batch: { warehouse: ctx.site } } } }) : [];
   if (twins.some((r) => sameSizes(sizes, runSizes(r)) && same(cells.get("adjustedKg") ?? null, r.adjustedKg))) return "unchanged";
   await cookLotIn(ctx.tx, ctx.site, ctx.actor.id, { batchCode: cells.get("batchCode") ?? undefined, code, date, sizes, adjustedKg: cells.get("adjustedKg") ?? undefined, factoryBin: cells.get("factoryBin") ?? undefined });
@@ -422,10 +494,10 @@ async function cookingRow(ctx: ProductionCtx, cells: Cells): Promise<Outcome> {
 async function coolingRow(ctx: ProductionCtx, cells: Cells): Promise<Outcome> {
   const code = upper(cells.get("lotCode") ?? null);
   if (!code) return refuse("Give the Lot No.");
-  const lot = await ctx.tx.factoryLot.findFirst({ where: { code, batch: { warehouse: ctx.site } } });
-  if (!lot) return refuse(`Lot ${code} doesn't exist at ${ctx.site}.`);
+  await lotOrWait(ctx, code);
+  const lot = (await ctx.tx.factoryLot.findFirst({ where: { code, batch: { warehouse: ctx.site } } }))!;
   const [date, time, silo] = [(cells.get("date") ?? "").trim(), (cells.get("time") ?? "").trim(), (cells.get("silo") ?? "").trim()];
-  if (lot.coolingAt === `${date}T${time}` && lot.coolingSilo === silo) return "unchanged";
+  if (lot.coolingAt === `${date}T${time}` && (lot.coolingSilo ?? "") === silo) return "unchanged";
   await moveToCoolingIn(ctx.tx, ctx.site, code, { silo, date, time });
   return lot.coolingAt ? "changed" : "created";
 }
@@ -454,6 +526,7 @@ async function entryRow(ctx: ProductionCtx, kind: EntryKind, cells: Cells): Prom
   }
   const code = upper(cells.get("lotCode") ?? null);
   if (!code) return refuse("Give the Lot No.");
+  await lotOrWait(ctx, code);
   const twins = await ctx.tx.lotEntry.findMany({ where: { lotCode: code, kind, date, lot: { batch: { warehouse: ctx.site } } } });
   if (twins.some(sameEntry)) return "unchanged";
   await addLotEntryIn(ctx.tx, ctx.site, ctx.actor, code, { kind, date, values, decision });
@@ -481,6 +554,7 @@ async function shellingDayRow(ctx: ProductionCtx, cells: Cells): Promise<Outcome
   }
   const code = upper(cells.get("lotCode") ?? null);
   if (!code) return refuse("Give the Lot No.");
+  await lotOrWait(ctx, code);
   const twins = await ctx.tx.shellingDay.findMany({ where: { lotCode: code, date, lot: { batch: { warehouse: ctx.site } } } });
   if (twins.some(sameDay)) return "unchanged";
   await addShellingDayIn(ctx.tx, ctx.site, ctx.actor.id, code, { date, inputKg: input, ...kg });
@@ -550,57 +624,6 @@ async function truckRow(ctx: ProductionCtx, tab: Tab, cells: Cells, sample: (key
   return "changed";
 }
 
-// ── A production run started by the file ─────────────────────────────────────────────────────────
-
-/** A load's source bin that couldn't start a run: refused with the reason, not a bare "start a run first". */
-const binReady = (ctx: ProductionCtx, bin: string) => {
-  const problem = ctx.binProblems?.get(bin);
-  if (problem) refuse(problem);
-};
-
-/**
- * The upload starts its own production run (team decision, Nov 2026): no one has to open the New run screen first.
- * Every source bin in the file's new loads that is in no run yet goes into ONE new run, started on the earliest of their
- * dates, under exactly the New run screen's rules (createBatchIn). A bin those rules would refuse (not in Masters › Bins,
- * no procurement stock, already in another site's run) is left out of it, and its loads are refused with that reason.
- */
-async function startRunForNewBins(ctx: ProductionCtx, sheets: { tab: Tab; rows: { cells: Cells }[] }[], notices: string[]) {
-  const dates = new Map<string, string[]>();
-  for (const { rows } of sheets) {
-    for (const { cells } of rows) {
-      // A row naming a saved pallet or load isn't a new load.
-      if (filled(cells, "id") || filled(cells, "receiptId")) continue;
-      const bin = upper(cells.get("binCode") ?? null);
-      if (!bin) continue;
-      const list = dates.get(bin) ?? [];
-      const date = (cells.get("date") ?? "").trim();
-      if (isIsoDate(date)) list.push(date);
-      dates.set(bin, list);
-    }
-  }
-  if (!dates.size) return;
-  const bins = [...dates.keys()];
-  const [taken, master] = await Promise.all([
-    ctx.tx.productionBatchBin.findMany({ where: { binCode: { in: bins } }, select: { binCode: true, batchCode: true, batch: { select: { warehouse: true } } } }),
-    ctx.tx.bin.findMany({ where: { code: { in: bins } }, select: { code: true } }),
-  ]);
-  const problems = new Map<string, string>();
-  const fresh: string[] = [];
-  for (const bin of bins) {
-    const run = taken.find((t) => t.binCode === bin);
-    if (run && run.batch.warehouse === ctx.site) continue; // already in a run here: its loads join it
-    if (run) problems.set(bin, `${bin} is already in production run ${run.batchCode} at ${run.batch.warehouse}.`);
-    else if (!master.some((m) => m.code === bin)) problems.set(bin, `${bin} isn't in Masters › Bins, so no production run can start with it. Add the bin there first.`);
-    else if (!ctx.stock.get(bin)?.lots.length) problems.set(bin, `${bin} has no procurement stock at ${ctx.site}, so no production run can start with it.`);
-    else fresh.push(bin);
-  }
-  ctx.binProblems = problems;
-  const startDate = fresh.flatMap((b) => dates.get(b)!).sort()[0];
-  if (!fresh.length || !startDate) return; // no date: the loads themselves then say a date is required
-  const code = await createBatchIn(ctx.tx, ctx.site, ctx.actor.id, { startDate, bins: fresh, proposedBy: "Production workbook upload" }, ctx.stock);
-  notices.push(`A new production run ${code} starts on ${startDate} with ${fresh.join(", ")}, the file's bins that were in no run.`);
-}
-
 // ── The file → tabs → rows ───────────────────────────────────────────────────────────────────────
 
 /**
@@ -611,7 +634,7 @@ export function cellsOf(tab: Tab, sheet: ParsedSheet, notices: string[]) {
   const byLabel = new Map(tab.fields.flatMap((f) => [f.label, ...(f.aliases ?? [])].map((w) => [tabHeader(w), f] as const)));
   const timeKeys = new Set(tab.fields.filter((f) => f.time).map((f) => f.key));
   const unknown = sheet.headers.filter((h) => !byLabel.has(tabHeader(h)));
-  if (unknown.length) notices.push(`${tab.title}: ${unknown.map((u) => `"${u}"`).join(", ")} ${unknown.length > 1 ? "aren't columns we use" : "isn't a column we use"} — ignored.`);
+  if (unknown.length) notices.push(`${tab.title}: column${unknown.length > 1 ? "s" : ""} ${unknown.map((u) => `"${u}"`).join(", ")} not used.`);
   const columns = sheet.headers.flatMap((h) => {
     const f = byLabel.get(tabHeader(h));
     return f && !f.derived ? [[h, f.key] as const] : [];
@@ -634,22 +657,6 @@ export function cellsOf(tab: Tab, sheet: ParsedSheet, notices: string[]) {
   };
 }
 
-/** A tab's current title, for a message that points to it. */
-const titleOfTab = (id: Tab["id"]) => TABS.find((t) => t.id === id)!.title;
-
-/** Tabs older files carry, and what became of them: read past with a word on why, never silently. */
-const RETIRED_TABS: Record<string, string> = {
-  // Before Intake & Calibration became one stage (Nov 2026).
-  "Calibration Runs": "kg per silo are no longer recorded. A load goes into the silos, as net − dust − voids, when its final weight is saved.",
-  // Before the tabs followed the client's own files (Nov 2026).
-  Trucks: `trucks are now on two tabs, as in your files: "${titleOfTab("wasteTrucks")}" and "${titleOfTab("shellTrucks")}".`,
-  "Sorter Before": `both sorter samples are now one tab, as in your file: "${titleOfTab("sorter")}", with Sampling Point Before CS or After CS.`,
-  // The check after the cooker was dropped (Nov 2026).
-  "New · Cooking Checks (QC-3)": `the cooking check (QC-3) is no longer done. The cooker log on "${titleOfTab("entry:cooker_log")}" is the record of each cook.`,
-  "Cooking Checks": `the cooking check (QC-3) is no longer done. The cooker log on "${titleOfTab("entry:cooker_log")}" is the record of each cook.`,
-  "Sorter After": `both sorter samples are now one tab, as in your file: "${titleOfTab("sorter")}", with Sampling Point Before CS or After CS.`,
-};
-
 /**
  * Each tab's link column(s): without them a row could name no load or Lot. The app's ID column isn't among them on a
  * client file's tab: the client's own file has none, and a row identical to a saved one is still known as that record.
@@ -658,76 +665,140 @@ const NEEDS: Partial<Record<Tab["id"], string[][]>> = {
   cooking: [["lotCode"]], cooling: [["lotCode"]], shellingDays: [["lotCode"]], boiler: [["date"]],
   wasteTrucks: [["truckNo"]], shellTrucks: [["truckNo"]],
   receipts: [["btmNo"], ["binCode"]], tally: [["btmNo"], ["binCode"]], checks: [["receiptId", "btmNo"]],
-  siloChecks: [["batchCode"]], siloMoves: [["id"], ["fromSize"]],
+  siloChecks: [["batchCode", "binCode"]], siloMoves: [["id"], ["fromSize"]],
 };
 
-export async function runProductionWorkbook(ctx: ProductionCtx, wb: ParsedWorkbook): Promise<{ tabs: TabResult[]; notices: string[] }> {
+/**
+ * The client's cooker log (file 17) in a factory-wide upload: read by its own reader (cookerLogFile.ts), which starts a
+ * Lot from its first line, once per run here. A Lot no run takes (its production bin is in none of them) waits.
+ */
+async function cookerLogTab(ctx: ProductionCtx, sheet: ParsedSheet, result: TabResult, notices: string[], finish: boolean) {
+  const runs = await ctx.tx.productionBatch.findMany({ where: { warehouse: ctx.site }, select: { code: true }, orderBy: { startDate: "asc" } });
+  if (!runs.length) {
+    return addWaiting(result, "run", "none yet", sheet.rows.length);
+  }
+  const said = new Set<string>();
+  const taken = new Set<string>();
+  const waiting = new Map<string, number>();
+  let finished = 0;
+  for (const run of runs) {
+    const r = await runCookerLogFile(ctx, { sheets: new Map([[sheet.name, sheet]]), notices: [] }, run.code, { quiet: true, finish });
+    result.created += r.newLoads;
+    result.unchanged += r.unchangedLoads;
+    finished += r.finishedLots;
+    result.errors.push(...r.errors);
+    result.warnings.push(...r.warnings);
+    // The same sheet read once per run: what it says about the sheet itself (a totals row, a column not used) only once.
+    for (const n of r.notices) if (!said.has(n)) { said.add(n); notices.push(n); }
+    for (const lot of r.lots) {
+      if (lot.outcome === "skipped") waiting.set(lot.code, lot.loads);
+      else taken.add(lot.code);
+    }
+  }
+  // As on a run's Cooking page (cookerLogFile.ts): a past day's Lot with every load stopped has finished cooking.
+  if (finished) notices.push(`${finished} Lot${finished === 1 ? " was" : "s were"} cooked before today with every load stopped: marked Cooking finished at ${finished === 1 ? "its" : "each one's"} last load's Stop, where the 24 h in the cooling silos start.`);
+  for (const [code, loads] of waiting) {
+    if (taken.has(code)) continue;
+    addWaiting(result, "lot", code, loads);
+  }
+  // Lots were made: the later tabs (shelling) look them up afresh.
+  ctx.seen?.clear();
+}
+
+/**
+ * notices: what the uploader should read (a retired tab, a report not needed). details: the fine print a person only
+ * opens to check (sheets not read, empty rows, columns not used, what each load comes to).
+ */
+export async function runProductionWorkbook(ctx: ProductionCtx, wb: ParsedWorkbook): Promise<{ tabs: TabResult[]; notices: string[]; details: string[] }> {
   const notices = [...wb.notices];
-  const byTitle = new Map([...wb.sheets.values()].map((s) => [normalizeHeader(s.name), s]));
-  const namesOf = (t: Tab) => [t.title, ...(t.aliases ?? [])].map(normalizeHeader);
+  const details = [...(wb.details ?? [])];
+  // Each sheet's tab, by its headings (the client's own files) or its name (our download): several files may bring the
+  // same tab, read one after the other.
+  const sheetsOf = new Map<TabId, ParsedSheet[]>();
   for (const s of wb.sheets.values()) {
-    const name = normalizeHeader(s.name);
-    const retired = Object.entries(RETIRED_TABS).find(([t]) => normalizeHeader(t) === name)?.[1];
-    if (name === normalizeHeader(README_TITLE) || TABS.some((t) => namesOf(t).includes(name))) continue;
-    notices.push(retired ? `Sheet "${s.name}" — ignored: ${retired}` : `Sheet "${s.name}" isn't one of the production workbook's tabs — ignored.`);
+    const own = s.name.split(" › ").at(-1)!;
+    if (normalizeHeader(own) === normalizeHeader(README_TITLE)) continue;
+    const retired = Object.entries(RETIRED_TABS).find(([t]) => normalizeHeader(t) === normalizeHeader(own))?.[1];
+    if (retired) { notices.push(`Sheet "${s.name}" — ignored: ${retired}`); continue; }
+    const tab = tabOfSheet(own, s.headers);
+    if (!tab) { details.push(`Sheet "${s.name}" not read: it isn't one of the production files.`); continue; }
+    sheetsOf.set(tab.id, [...(sheetsOf.get(tab.id) ?? []), s]);
   }
   if (!wb.sheets.size) notices.push("The file has no data sheets.");
-
-  // Before any load is made: the run its new bins need, if the file brings bins no run has yet. Only an uploader who may
-  // make loads starts a run for them.
-  const loadTabs = TABS.filter((t) => (t.id === "tally" || t.id === "receipts") && mayUploadTab(ctx.actor.role, t.id)).flatMap((tab) => {
-    const sheet = namesOf(tab).map((n) => byTitle.get(n)).find(Boolean);
-    return sheet ? [{ tab, rows: cellsOf(tab, sheet, []).rows }] : [];
-  });
-  await startRunForNewBins(ctx, loadTabs, notices);
 
   const tabs: TabResult[] = [];
   // In the order things happen, so each row finds what the rows before it created; reported in the file's tab order.
   for (const tab of RUN_ORDER.map((id) => TABS.find((t) => t.id === id)!)) {
-    const sheet = namesOf(tab).map((n) => byTitle.get(n)).find(Boolean);
-    if (!sheet) continue;
-    // The other side's tab is theirs to upload: its rows are left as they are, never refused, so one file can go round.
-    if (!mayUploadTab(ctx.actor.role, tab.id)) {
-      notices.push(`${tab.title}: skipped — only Admin and the Production Incharge upload this workbook.`);
-      continue;
-    }
-    const result: TabResult = { name: tab.title, rows: sheet.rows.length, created: 0, changed: 0, unchanged: 0, errors: [], warnings: [], samples: [] };
-    tabs.push(result);
-    const { keys, rows } = cellsOf(tab, sheet, notices);
-    // A Lot's small records name their Lot, or their own row.
-    const needs = NEEDS[tab.id] ?? (tab.isNew ? [["id"], ["lotCode"]] : [["lotCode"]]);
-    const missing = needs.find((any) => !any.some((k) => keys.has(k)));
-    if (missing) {
-      result.errors.push({ row: 1, column: missing.map((k) => label(tab, k)).join(" or "), message: `the "${missing.map((k) => label(tab, k)).join('" or "')}" column is missing` });
-      continue;
-    }
-    if (tab.id === "tally") { await tallyTab(ctx, tab, rows, result, notices); continue; }
-
-    for (const { rowNumber, cells, bad } of rows) {
-      if (bad.length) { result.errors.push(...bad); continue; }
-      const warn = (message: string) => result.warnings.push({ row: rowNumber, message, severity: "warning" });
-      const sample = (key: string, changes: Change[]) => { if (result.samples.length < SAMPLE_LIMIT) result.samples.push({ row: rowNumber, key, changes }); };
-      try {
-        const outcome =
-          tab.id === "receipts" ? await receiptRow(ctx, cells, warn)
-          : tab.id === "checks" ? await checkRow(ctx, tab, cells)
-          : tab.id === "siloChecks" ? await siloCheckRow(ctx, cells)
-          : tab.id === "siloMoves" ? await siloMoveRow(ctx, cells)
-          : tab.id === "cooking" ? await cookingRow(ctx, cells)
-          : tab.id === "cooling" ? await coolingRow(ctx, cells)
-          : tab.id === "shellingDays" ? await shellingDayRow(ctx, cells)
-          : tab.id === "boiler" ? await boilerRow(ctx, cells)
-          : tab.id === "wasteTrucks" || tab.id === "shellTrucks" ? await truckRow(ctx, tab, cells, sample)
-          : tab.id === "sorter" ? await sorterRow(ctx, cells)
-          : await entryRow(ctx, tab.id.slice("entry:".length) as EntryKind, cells);
-        result[outcome]++;
-      } catch (e) {
-        // A rule's refusal is the row's problem; anything else (the database) stops the whole upload.
-        if (e instanceof ValidationError) result.errors.push({ row: rowNumber, message: e.message });
-        else throw e;
+    for (const sheet of sheetsOf.get(tab.id) ?? []) {
+      const name = resultName(tab, sheet, sheetsOf.get(tab.id)!.length);
+      // The other side's tab is theirs to upload: its rows are left as they are, never refused, so one file can go round.
+      if (!mayUploadTab(ctx.actor.role, tab.id)) {
+        notices.push(`${name}: skipped — only Admin and the Production Incharge upload this workbook.`);
+        continue;
       }
+      const result: TabResult = { name, rows: sheet.rows.length, created: 0, changed: 0, unchanged: 0, waiting: 0, waitingFor: new Map(), errors: [], warnings: [], samples: [] };
+      tabs.push(result);
+      await runTab(ctx, tab, sheet, result, details, sheetsOf.has("cooling"));
     }
   }
-  const shown = (name: string) => TABS.findIndex((t) => t.title === name);
-  return { tabs: tabs.sort((a, b) => shown(a.name) - shown(b.name)), notices };
+  const order = new Map(tabs.map((r, i) => [r, i]));
+  return { tabs: tabs.sort((a, b) => order.get(a)! - order.get(b)!), notices, details };
+}
+
+/**
+ * What the preview calls a sheet: the client's own file name when the sheet was recognised by its headings ("19. RCN
+ * Receipts Tally Sheet", not our tab's "1. RCN Receipts"), our tab's title when it is our own download's tab.
+ */
+function resultName(tab: Tab, sheet: ParsedSheet, sameTab: number): string {
+  const own = sheet.name.split(" › ").at(-1)!;
+  const byName = [tab.title, ...(tab.aliases ?? [])].some((n) => normalizeHeader(n) === normalizeHeader(own));
+  const file = tab.file?.replace(/\.xlsx$/i, "").replace(/^(\d+)\.\s*/, "$1. ");
+  const base = !byName && file ? file : tab.title;
+  return sameTab > 1 ? `${base} (${sheet.name})` : base;
+}
+
+async function runTab(ctx: ProductionCtx, tab: Tab, sheet: ParsedSheet, result: TabResult, details: string[], typedCooling: boolean) {
+  // A file with its own cooling tab (the app's workbook) types when cooking finished; without one, file 17 says it.
+  if (tab.id === "entry:cooker_log") return cookerLogTab(ctx, sheet, result, details, !typedCooling);
+  const { keys, rows } = cellsOf(tab, sheet, details);
+  // A Lot's small records name their Lot, or their own row.
+  const needs = NEEDS[tab.id] ?? (tab.isNew ? [["id"], ["lotCode"]] : [["lotCode"]]);
+  const missing = needs.find((any) => !any.some((k) => keys.has(k)));
+  if (missing) {
+    result.errors.push({ row: 1, column: missing.map((k) => label(tab, k)).join(" or "), message: `the "${missing.map((k) => label(tab, k)).join('" or "')}" column is missing` });
+    return;
+  }
+  if (tab.id === "tally") return tallyTab(ctx, tab, rows, result, details);
+
+  let blank = 0;
+  for (const { rowNumber, cells, bad } of rows) {
+    if (bad.length) { result.errors.push(...bad); continue; }
+    // The client's sheets run their formulas down empty rows (file 2 to row 195, its S.No and a 1900 date filled in):
+    // a row naming nothing its tab needs is one of those, not a record.
+    if (!needs.flat().some((k) => filled(cells, k))) { blank++; continue; }
+    const warn = (message: string) => result.warnings.push({ row: rowNumber, message, severity: "warning" });
+    const sample = (key: string, changes: Change[]) => { if (result.samples.length < SAMPLE_LIMIT) result.samples.push({ row: rowNumber, key, changes }); };
+    try {
+      const outcome =
+        tab.id === "receipts" ? await receiptRow(ctx, cells, warn)
+        : tab.id === "checks" ? await checkRow(ctx, tab, cells)
+        : tab.id === "siloChecks" ? await siloCheckRow(ctx, cells)
+        : tab.id === "siloMoves" ? await siloMoveRow(ctx, cells)
+        : tab.id === "cooking" ? await cookingRow(ctx, cells)
+        : tab.id === "cooling" ? await coolingRow(ctx, cells)
+        : tab.id === "shellingDays" ? await shellingDayRow(ctx, cells)
+        : tab.id === "boiler" ? await boilerRow(ctx, cells)
+        : tab.id === "wasteTrucks" || tab.id === "shellTrucks" ? await truckRow(ctx, tab, cells, sample)
+        : tab.id === "sorter" ? await sorterRow(ctx, cells)
+        : await entryRow(ctx, tab.id.slice("entry:".length) as EntryKind, cells);
+      result[outcome]++;
+    } catch (e) {
+      // A row for something not in the app yet waits; a rule's refusal is the row's problem; anything else (the
+      // database) stops the whole upload.
+      if (e instanceof Waiting) addWaiting(result, e.kind, e.item);
+      else if (e instanceof ValidationError) result.errors.push({ row: rowNumber, message: e.message });
+      else throw e;
+    }
+  }
+  if (blank) details.push(`${result.name}: ${blank} empty row${blank === 1 ? "" : "s"} skipped (the sheet's formulas run down past its data, or its total).`);
 }

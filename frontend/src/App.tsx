@@ -9,7 +9,7 @@ import { LogsPage } from "./pages/warehouse/LogsPage";
 import { SupplierAssignmentPage } from "./pages/masters/SupplierAssignmentPage";
 import { MySuppliersPage } from "./pages/MySuppliersPage";
 import { MySubmissionsPage } from "./pages/MySubmissionsPage";
-import { QUALITY_CHECK_VIEWERS, canAccessProduction, canReadProductionLogs, canSeeFactory, type Role } from "./data/roles";
+import { QUALITY_CHECK_VIEWERS, canOpenProductionPages, canReadProductionLogs, canSeeFactory, type Role } from "./data/roles";
 import { Layout } from "./components/Layout";
 import { TrackingProvider, useTracking } from "./state/TrackingContext";
 import { PendingApprovalsProvider } from "./state/PendingApprovals";
@@ -213,7 +213,7 @@ function AppRoutes() {
 
             {/* Production is the factory's (Central warehouse's) work: a Unit warehouse user sees none of it, whatever their
                 role (contract's canAccessProduction; the API refuses them in auth/productionAccess.ts). */}
-            <Route element={<RequireRole allow={(me) => canAccessProduction(me.role, me.warehouseType)} />}>
+            <Route element={<RequireRole allow={(me) => canOpenProductionPages(me.role, me.warehouseType)} />}>
               <Route element={<RequireRole roles={REVIEWERS} />}>
                 <Route path="/production/btm" element={<BtmListPage />} />
                 <Route path="/production/btm/:btmNo" element={<BtmDetailPage />} />

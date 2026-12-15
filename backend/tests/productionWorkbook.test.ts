@@ -74,8 +74,8 @@ const BTM_109 = [
 ];
 
 /** The Production Incharge's upload: only Admin and the Production Incharge upload (18 Nov 2026), every tab. */
-const preview = (buf: Buffer) => previewProductionWorkbook(pi, SITE, buf, "test.xlsx");
-const previewAs = (who: { id: string; role: "warehouse_incharge" | "production_incharge" }, buf: Buffer) => previewProductionWorkbook(who, SITE, buf, "test.xlsx");
+const preview = (buf: Buffer) => previewProductionWorkbook(pi, SITE, [{ name: "test.xlsx", buffer: buf }]);
+const previewAs = (who: { id: string; role: "warehouse_incharge" | "production_incharge" }, buf: Buffer) => previewProductionWorkbook(who, SITE, [{ name: "test.xlsx", buffer: buf }]);
 /** A tab's result by its title, or by an older name a test file still uses (those keep uploading). */
 const titleOf = (name: string) => TABS.find((t) => t.title === name || t.aliases?.includes(name))!.title;
 const byName = (p: Awaited<ReturnType<typeof preview>>, name: string) => p.sheets.find((s) => s.name === titleOf(name))!;
@@ -187,7 +187,7 @@ describe("one file, the whole of Intake", () => {
     expect(p.errorCount).toBe(0);
     expect(p.sheets.map((s) => [s.name, s.created])).toEqual([["1. RCN Receipts", 2], ["3. Input RCN Quality", 2]]);
     // 4,780.4 gross − 39 (60 bags) − 200 (pallets) = 4,541.4 net; − 2.5 dust = 4,538.9 to the silos.
-    expect(p.notices).toContain("1. RCN Receipts: BTM 109 from PWB-03B (new load) · 2 pallets · 60 bags · gross 4,780.4 kg · net 4,541.4 kg · to silos 4,538.9 kg.");
+    expect(p.details).toContain("1. RCN Receipts: BTM 109 from PWB-03B (new load) · 2 pallets · 60 bags · gross 4,780.4 kg · net 4,541.4 kg · to silos 4,538.9 kg.");
     expect(await prisma.rcnReceipt.count({ where: { batch: { warehouse: SITE } } })).toBe(0);
   });
 
@@ -258,35 +258,43 @@ describe("the client's own tally sheet, pasted in as it is", () => {
     const p = await preview(await file());
     expect(p.sheets.flatMap((s) => s.errors)).toEqual([]);
     expect(byName(p, "RCN Tally Sheet").created).toBe(3);
-    expect(p.notices).toEqual(expect.arrayContaining([
-      expect.stringMatching(/1 row with no BTM, bin or date .* skipped/),
-      expect.stringMatching(/Sheet "Print" isn't one of the production workbook's tabs/),
+    // The fine print, for whoever checks the file against the paper: not in the notices a person must read.
+    expect(p.details).toEqual(expect.arrayContaining([
+      expect.stringMatching(/1 empty row skipped \(no BTM, bin or date/),
+      expect.stringMatching(/sheet "Print" not read/),
       // 2,400 − 19.5 − 210 = 2,170.5 net; − 200 dust − 2 voids = 1,968.5.
       "1. RCN Receipts: BTM 122 from PWB-03B (new load) · 1 pallets · 30 bags · gross 2,400 kg · net 2,170.5 kg · to silos 1,968.5 kg.",
       // 4,500 − 39 − 205 = 4,256 net; dust 150 + 145 = 295, voids 1 → 3,960 to the silos.
       "1. RCN Receipts: BTM 122 from PWB-10 (new load) · 2 pallets · 60 bags · gross 4,500 kg · net 4,256 kg · to silos 3,960 kg.",
     ]));
-    expect(p.notices.some((n) => /SL\.NO|Week|Bags Weight/.test(n))).toBe(false);
+    expect([...p.notices, ...p.details].some((n) => /SL\.NO|Week|Bags Weight/.test(n))).toBe(false);
   });
 
-  it("a bin in no production run starts one: the file's new bins, from their earliest date, by the New run screen's rules", async () => {
+  // The warehouse sends its bins (user, 10 Dec 2026): a production upload never starts a run. A bin it hasn't sent waits,
+  // and the rest of the file still goes in.
+  it("a bin the warehouse hasn't sent waits: no run is started, its rows are named, the rest of the file goes in", async () => {
     const p = await preview(await xlsx({
       "RCN Tally Sheet": [TALLY, ["2026-08-07", "PWB-11", "ANA-11", "123", 2000, 30, 200, null, null], ["2026-08-06", "PWB-11", "ANA-11", "124", 2100, 30, 210, null, null]],
-      // A bin already in a run joins it: no second run for PWB-10.
+      // A bin already in a run joins it.
       "RCN Receipts summary": [LOADS, ["2026-08-08", "125", "PWB-10"]],
     }));
     expect(p.sheets.flatMap((s) => s.errors)).toEqual([]);
-    expect(p.notices).toContain("A new production run PR-PWB-2026-002 starts on 2026-08-06 with PWB-11, the file's bins that were in no run.");
-    expect(byName(p, "RCN Tally Sheet").created).toBe(2);
+    expect(p.notices.some((n) => /new production run/.test(n))).toBe(false);
+    expect(byName(p, "RCN Tally Sheet")).toMatchObject({ created: 0, waiting: 2 });
+    expect(byName(p, "RCN Tally Sheet").waitingFor).toEqual([{ kind: "bin", rows: 2, items: ["PWB-11"], more: 0 }]);
     expect(byName(p, "RCN Receipts summary").created).toBe(1);
-    // Previewed only.
     expect(await prisma.productionBatch.count({ where: { warehouse: SITE } })).toBe(1);
   });
 
-  it("a bin the New run screen would refuse starts no run, and its loads say why", async () => {
+  it("a bin that isn't in the masters at all waits the same way, never an error", async () => {
     const p = await preview(await xlsx({ "RCN Tally Sheet": [TALLY, ["2026-08-06", "PWB-NOPE", "ANA-11", "123", 2000, 30, 200, null, null]] }));
-    expect(p.notices.some((n) => /new production run/.test(n))).toBe(false);
-    expect(byName(p, "RCN Tally Sheet").errors.map((e) => [e.row, e.message])).toEqual([[2, expect.stringMatching(/PWB-NOPE isn't in Masters › Bins, so no production run can start with it/)]]);
+    expect(byName(p, "RCN Tally Sheet")).toMatchObject({ errorCount: 0, waiting: 1 });
+  });
+
+  it("a check for a load the app doesn't have yet waits for its BTM", async () => {
+    const p = await preview(await xlsx({ "Moisture Checks": [CHECKS, [null, null, "9999", 9.5, 180, null, null, null, null, "OK"]] }));
+    expect(byName(p, "Moisture Checks")).toMatchObject({ errorCount: 0, waiting: 1, created: 0 });
+    expect(byName(p, "Moisture Checks").waitingFor).toEqual([{ kind: "load", rows: 1, items: ["BTM 9999"], more: 0 }]);
   });
 });
 
@@ -298,7 +306,7 @@ describe("what the file can't do — the screens' own refusals, row by row", () 
     }));
     expect(p.sheets.flatMap((s) => s.errors)).toEqual([]);
     expect(p.sheets.map((s) => [s.name, s.created])).toEqual([["1. RCN Receipts", 1], ["3. Input RCN Quality", 1]]);
-    expect(p.notices).toContain("1. RCN Receipts: BTM 110 from PWB-10 (new load) · 1 pallets · 30 bags · gross 2,000 kg · no pallet weight yet.");
+    expect(p.details).toContain("1. RCN Receipts: BTM 110 from PWB-10 (new load) · 1 pallets · 30 bags · gross 2,000 kg · no pallet weight yet.");
     // Previewed only: the tests below go on from the one load.
     expect(await prisma.rcnReceipt.count({ where: { batch: { warehouse: SITE } } })).toBe(1);
   });
@@ -409,14 +417,14 @@ describe("who may upload, and the log of who did", () => {
     const wiCookie = await cookieOf("pwb-wi");
     expect((await app.inject({ method: "POST", url: "/api/production/workbook/preview", headers: { cookie: wiCookie } })).statusCode).toBe(403);
     // Called past the route, the rules still write nothing of theirs.
-    const p = await previewProductionWorkbook(wi, SITE, await xlsx({ "RCN Tally Sheet": [TALLY, ...BTM_109] }), "test.xlsx");
+    const p = await previewProductionWorkbook(wi, SITE, [{ name: "test.xlsx", buffer: await xlsx({ "RCN Tally Sheet": [TALLY, ...BTM_109] }) }]);
     expect(p.sheets).toEqual([]);
     expect(p.notices).toContain("1. RCN Receipts: skipped — only Admin and the Production Incharge upload this workbook.");
   });
 
   it("logs every applied upload: who, when, which file and what it wrote; a preview logs nothing", async () => {
     const before = await prisma.productionWorkbookUpload.count({ where: { warehouse: SITE } });
-    const p = await previewProductionWorkbook(pi, SITE, await xlsx({ "RCN Receipts summary": [LOADS, ["2026-08-30", "777", "PWB-10"]] }), "log-test.xlsx");
+    const p = await previewProductionWorkbook(pi, SITE, [{ name: "log-test.xlsx", buffer: await xlsx({ "RCN Receipts summary": [LOADS, ["2026-08-30", "777", "PWB-10"]] }) }]);
     expect(await prisma.productionWorkbookUpload.count({ where: { warehouse: SITE } })).toBe(before);
     await commitProductionWorkbook(pi, p.token);
     const res = await app.inject({ method: "GET", url: "/api/production/workbook/uploads?warehouse=PWB-FACTORY", headers: { cookie: await cookieOf("pwb-pi") } });

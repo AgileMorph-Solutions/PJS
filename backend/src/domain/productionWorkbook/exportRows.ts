@@ -138,7 +138,7 @@ export async function exportRows(site: string): Promise<Partial<Record<Tab["id"]
     checks: loads.flatMap((r) => r.moistureChecks.map((c) => {
       const q = qualityFigures({ ...c.grams, sampleG: c.sampleG });
       return {
-        id: c.id, receiptId: r.id, btmNo: r.btmNo, binCode: r.binCode, loadDate: r.date, cropYear: r.cropYear, moisture: c.moisture, nutCount: c.nutCount, sampleG: c.sampleG, ...c.grams,
+        id: c.id, receiptId: r.id, btmNo: r.btmNo, binCode: r.binCode, factoryBin: joinList([...new Set(r.pallets.map((p) => p.factoryBin))]), loadDate: r.date, cropYear: r.cropYear, moisture: c.moisture, nutCount: c.nutCount, sampleG: c.sampleG, ...c.grams,
         decision: c.decision === "ok" ? "OK" : "Hold", kor: r2(c.kor), shot: r2(q.shot), fot: r2(q.fot), fruitWastePct: r2(q.fruitWastePct),
         gkYieldPct: r2(q.gkYieldPct), totalYieldPct: r2(q.totalYieldPct), status: CHECK_STATUS[c.status],
       };

@@ -25,12 +25,14 @@ describe("QC-7's figures", () => {
 
   it("notes, never refuses, parts that don't add up to the sample", () => {
     expect(entryNotes("qc7_before", { sampleG: "1000", wholesG: "990" }, {})).toEqual(["The parts add up to 990 g, not the 1,000 g sample."]);
-    expect(entryError("qc7_before", { date: "2026-07-21", values: { stream: "Wholes", sampleG: "1000", wholesG: "990" } })).toBeNull();
+    expect(entryError("qc7_before", { date: "2026-07-21", values: { stream: "Wholes", sizes: "A++ to B", sampleG: "1000", wholesG: "990", shift: "A", nutCount: "234", moisture: "9.5", brokensG: "0", buttsG: "0", knifeMarkG: "0", rejectionG: "0", oilDirtG: "0", edgeCutG: "0", uncutG: "0", unscoopG: "0", shellG: "10" } })).toBeNull();
+    // Every column of file 12 is asked for, before the sorter and after it.
+    expect(entryError("qc7_before", { date: "2026-07-21", values: { stream: "Wholes", sampleG: "1000", wholesG: "990" } })).toMatch(/Enter sizes/);
   });
 
   it("only the sample after the sorter asks for OK or No", () => {
     expect(ENTRY_DEFS.qc7_before.decision).toBeUndefined();
-    expect(entryError("qc7_after", { date: "2026-07-21", values: { stream: "Wholes", sampleG: "1000" } })).toMatch(/Choose OK or No · sort again/);
+    expect(entryError("qc7_after", { date: "2026-07-21", values: { stream: "Wholes", sizes: "A++ to B", sampleG: "1000", wholesG: "990", shift: "A", nutCount: "234", moisture: "9.5", brokensG: "0", buttsG: "0", knifeMarkG: "0", rejectionG: "0", oilDirtG: "0", edgeCutG: "0", uncutG: "0", unscoopG: "0", shellG: "10" } })).toMatch(/Choose OK or No · sort again/);
     expect(entryError("qc7_after", { date: "2026-07-21", values: { stream: "Kernels", sampleG: "1000" }, decision: "ok" })).toMatch(/Stream must be one of Wholes, Pieces, Rejection \+ oil/);
   });
 });

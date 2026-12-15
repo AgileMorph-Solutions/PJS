@@ -17,14 +17,14 @@
  * the sheet has some (7 and 15 lines). Only a line that can't be a load (no Lot, no size, no kg) is refused.
  */
 import { canRunProduction } from "@anagroci/contract/data/roles";
-import { formatDate } from "@anagroci/contract/domain/dateFormat";
+import { formatDate, todayIso } from "@anagroci/contract/domain/dateFormat";
 import { SILO_SIZES, type SiloSize } from "@anagroci/contract/domain/calibration";
-import { entryFieldProblems, normalizeEntryValues, ENTRY_DEFS } from "@anagroci/contract/domain/lotEntries";
+import { entryFieldProblems, isOpenEntry, normalizeEntryValues, ENTRY_DEFS } from "@anagroci/contract/domain/lotEntries";
 import { ForbiddenError, ValidationError } from "../validation.js";
 import { normalizeHeader } from "../workbook/fields.js";
 import type { ParsedSheet, ParsedWorkbook, RowError, RowWarning } from "../workbook/types.js";
 import { assertSilosCoverCooked, siloStockKg } from "../../services/production/calibration.js";
-import { cookLotIn, lotAt, lotView } from "../../services/production/factoryLots.js";
+import { cookLotIn, finishCookingIn, lotAt, lotView } from "../../services/production/factoryLots.js";
 import { runFactoryBins } from "../../services/production/productionBins.js";
 import { cellsOf, sameNumber, upper, type Cells, type ProductionCtx } from "./apply.js";
 import { TABS, tabHeader, type Tab } from "./tabs.js";
@@ -50,6 +50,8 @@ export interface CookerLogLot {
   outcome: CookerLotOutcome;
   /** Why a Lot is skipped (another run's) or refused (a rule said no: see the errors). */
   reason?: string;
+  /** "YYYY-MM-DDTHH:MM" the upload marks it Cooking finished at: its last load's Stop. */
+  finishedAt?: string;
 }
 
 export interface CookerLogResult {
@@ -59,6 +61,8 @@ export interface CookerLogResult {
   lots: CookerLogLot[];
   newLots: number;
   newLoads: number;
+  /** Lots cooked before the upload day, every load stopped, now marked Cooking finished. */
+  finishedLots: number;
   unchangedLoads: number;
   skippedLoads: number;
   errors: RowError[];
@@ -98,9 +102,13 @@ const mostCommon = (xs: string[]) => {
   return [...n.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
 };
 
-export async function runCookerLogFile(ctx: ProductionCtx, wb: ParsedWorkbook, batchCode: string): Promise<CookerLogResult> {
+/**
+ * quiet: the factory-wide upload reads the sheet once per run and says itself which Lots no run took (apply.ts).
+ * finish false: the file has its own cooling tab, so it says when cooking finished, not the loads.
+ */
+export async function runCookerLogFile(ctx: ProductionCtx, wb: ParsedWorkbook, batchCode: string, opts: { quiet?: boolean; finish?: boolean } = {}): Promise<CookerLogResult> {
   if (!canRunProduction(ctx.actor.role)) throw new ForbiddenError("The cooker log is the Production Incharge's to upload.");
-  const result: CookerLogResult = { sheet: null, rows: 0, lots: [], newLots: 0, newLoads: 0, unchangedLoads: 0, skippedLoads: 0, errors: [], warnings: [], notices: [...wb.notices] };
+  const result: CookerLogResult = { sheet: null, rows: 0, lots: [], newLots: 0, newLoads: 0, finishedLots: 0, unchangedLoads: 0, skippedLoads: 0, errors: [], warnings: [], notices: [...wb.notices] };
   const sheet = sheetOf(wb);
   if (!sheet) {
     result.errors.push({ row: 1, message: "No cooker log found in the file: it needs a sheet like the Online sheet of 17. Cooking Cycles Monitoring report, with Lot No, Size Description and Quantity (kg's) columns." });
@@ -139,6 +147,20 @@ export async function runCookerLogFile(ctx: ProductionCtx, wb: ParsedWorkbook, b
   // What the run's silos still hold: the file's new loads, Lot after Lot, can't take more (the screen's rule, said once
   // per Lot here rather than as a negative stock on every Lot after the first one too many).
   let silosKg = await siloStockKg(ctx.tx, ctx.site, batchCode);
+  /**
+   * A Lot of a past day whose loads are all stopped has finished cooking: the upload presses Cooking finished for it (user,
+   * 10 Dec 2026), as 118 Lots can't each be pressed by hand. Today's Lots may still be cooking, so they wait for the button.
+   */
+  const today = todayIso();
+  const finishIfPast = async (lot: CookerLogLot) => {
+    if (opts.finish === false) return;
+    const row = await lotAt(ctx.tx, ctx.site, lot.code);
+    const loads = row.entries.filter((e) => e.kind === KIND && e.status !== "rejected");
+    if (row.coolingAt || !loads.length || row.entries.some((e) => e.kind === "qc4" && e.status !== "rejected")) return;
+    if (loads.some((e) => e.date >= today || isOpenEntry({ kind: KIND, status: e.status, values: e.values as Record<string, string> }))) return;
+    lot.finishedAt = (await finishCookingIn(ctx.tx, ctx.site, lot.code)).coolingAt ?? undefined;
+    result.finishedLots++;
+  };
   const saved = await ctx.tx.factoryLot.findMany({ where: { code: { in: [...byLot.keys()] } }, select: { code: true, batchCode: true } });
 
   for (const [code, lines] of byLot) {
@@ -187,9 +209,9 @@ export async function runCookerLogFile(ctx: ProductionCtx, wb: ParsedWorkbook, b
     }
     const refuse = (message: string) => { lot.outcome = "refused"; lot.reason = message; result.errors.push({ row: fresh[0]?.row ?? lines[0]!.row, message: `Lot ${code}: ${message}` }); };
     if (refused) { lot.outcome = "refused"; lot.reason = "Some of its lines can't be read: see the problems."; continue; }
-    if (!fresh.length) continue;
+    if (!fresh.length) { await finishIfPast(lot); continue; }
     const n = `${fresh.length} new cooker load${fresh.length === 1 ? "" : "s"}`;
-    if (view?.coolingAt) { refuse(`it has finished cooking, so its ${n} can't be added. Correct its Cooking finished time first if they belong to it.`); continue; }
+    if (view?.coolingAt) { refuse(`it has finished cooking, so its ${n} can't be added. If they belong to it, press Undo cooking finished on the Lot, then upload again.`); continue; }
     const freshKg = Math.round(fresh.reduce((t, l) => t + Number(l.values.kg), 0) * 100) / 100;
     if (freshKg > Math.round(silosKg * 100) / 100) {
       refuse(`its ${n} ${fresh.length === 1 ? "comes" : "come"} to ${freshKg.toLocaleString("en-US")} kg, but the run has only ${Math.max(0, silosKg).toLocaleString("en-US")} kg left in its silos. Send more calibrated RCN to the silos first, or check the Lot is this run's.`);
@@ -214,14 +236,24 @@ export async function runCookerLogFile(ctx: ProductionCtx, wb: ParsedWorkbook, b
       lot.newLoads = fresh.length;
       result.newLoads += fresh.length;
       silosKg -= freshKg;
+      await finishIfPast(lot);
     } catch (e) {
       if (!(e instanceof ValidationError)) throw e;
       refuse(e.message);
     }
   }
 
+  const at = (t: string) => `${formatDate(t.slice(0, 10))} ${t.slice(11)}`;
+  if (result.finishedLots && !opts.quiet) {
+    const done = result.lots.filter((l) => l.finishedAt).sort((a, b) => a.finishedAt!.localeCompare(b.finishedAt!));
+    result.notices.push(
+      `${result.finishedLots} Lot${result.finishedLots === 1 ? " was" : "s were"} cooked before today with every load stopped: ${result.finishedLots === 1 ? "it is" : "they are"} marked Cooking finished at ${result.finishedLots === 1 ? "its" : "each one's"} last load's Stop ` +
+      `(${at(done[0]!.finishedAt!)}${done.length > 1 ? ` to ${at(done.at(-1)!.finishedAt!)}` : ""}), where ${result.finishedLots === 1 ? "its" : "their"} 24 h in the cooling silos start. Today's Lots wait for Cooking finished on the Lot.`,
+    );
+  }
+
   const skipped = result.lots.filter((l) => l.outcome === "skipped");
-  if (skipped.length) {
+  if (skipped.length && !opts.quiet) {
     // Said in the run's own terms, so "none of these are this run's" explains itself: which bins and dates the run takes,
     // and which the file's other Lots came from.
     const dates = skipped.map((l) => l.date).filter(Boolean).sort();

@@ -55,7 +55,24 @@ in the file (a new origin town typed on Truck Reception is simply added).
 
 ## The production workbook (Production runs → Upload / Export)
 
-The same idea for **Production Phases 1 to 5**: one `.xlsx`, the same dialog, the same preview → apply.
+The same idea for **Production Phases 1 to 5**: the same dialog, the same preview → apply.
+
+**The floor's own files, as they are (10 Dec 2026).** Upload takes our download, or the client's own Excel files
+(19, 2, 24, 6, 17, 7, 23, 25, 13, 11, …), several at once. Each sheet is recognised by its **headings**, not its
+name ("Sheet1" is five of their files, "Online" three), wherever the headings sit (row 1, 2 or 3, under a title, a
+total or file 24's band of sizes): `domain/productionWorkbook/recognise.ts`. Pivot tables, chart data and print forms
+are ignored with a note. The reports the app works out (1. RCN Receipts, 3. RCN Stock, 4. Calibration Process,
+5. Silos Stock) are recognised and answered "not needed". File 6 is worked out from the cooker log (17): a Lot starts
+there, and file 6 adds nothing to a Lot that has cooker loads.
+
+**Rows wait; they are not errors.** The floor's files hold every row since April, so most rows are for something the
+app doesn't have yet: a source bin the warehouse hasn't sent to production, a load (BTM) or a Lot not made yet. Such a
+row **waits**: counted in a Waiting column, named in a note ("BIN-015 (not sent to production yet)", "Lot ANG26E01"),
+and the rest of the file still goes in. Upload the same file again later and it is taken then; what already went in
+is recognised and not added twice.
+
+**A production upload never starts a run.** The warehouse sends its bins (Send RCN to production); a tally-sheet row
+for a bin no run has waits for it.
 
 **Who uploads.** Only **Admin** and the **Production Incharge** upload this workbook (Nov 2026), every tab, the RCN
 ones included. Nothing an upload brings waits for an approval: its quality checks are saved approved, and the loads it
@@ -79,12 +96,12 @@ under their old names; the old `Trucks` and
 |---|---|---|---|---|
 | Intake | **1. RCN Receipts** | 19. RCN Receipts Tally Sheet (Online) | one pallet on the scale, with none of the app's IDs | see below |
 | Intake | **2. RCN Receipts summary** | 1. RCN Receipts | a load from one bin | only needed for a load that arrived and isn't weighed yet; a BTM + bin already saved is that load. Its kg are worked out from the tally sheet |
-| Intake | **3. Input RCN Quality** | 2. Input RCN Quality report | one moisture check, naming its load by BTM NO (+ BIN No, the source bin) | approved as it is saved (Result OK, or Hold then a re-check row) |
-| Calibration | **4. Wholes Manual Calibration** | 24. Wholes Manual Calibration (Sheet2) | one QC-2 sample | approved as it is saved. Sampling Point is the silo (`A++` … `D`, `DE`) or `Received RCN`; Result `OK` or `Fail` |
+| Intake | **3. Input RCN Quality** | 2. Input RCN Quality report | one moisture check, naming its load by BTM NO (+ Lot No, which in this file is the source bin; its BIN No is the production bin) | approved as it is saved (Result OK, or Hold then a re-check row) |
+| Calibration | **4. Wholes Manual Calibration** | 24. Wholes Manual Calibration (Sheet2) | one QC-2 sample | approved as it is saved. Sampling Point is the silo (`A++` … `D`, `DE`) or `Received RCN`; Result `OK` or `Fail`. The client's file names no run: the run is the one its BIN NO is in |
 | Calibration | **5. Silo Moves** | — | kg moved by hand after a failed check | recorded; the silos' total doesn't change |
 | Cooking | **6. Cooking Process** | 6. Cooking Process Report | a Lot's kg per size, and its Adjusted Quantity | a new Lot No makes the Lot; takes the kg out of the silos' total (never more than they hold). When the Lot also has cooker loads (tab 7), its kg per size are those loads added up, and any difference from this tab is shown on the Lot. The adjusted quantity leaves the silos but isn't left to shell |
 | Cooking | **7. Cooking Cycles Monitoring** | 17. Cooking Cycles Monitoring report (Online) | a cooker load | recorded on the Lot; Cooker No, Size, Silo Name (the cooling silo the load went into: one of A++, A+, A1, A2, AB, B1, B2, B3, BC, C1, C2, C3, D, DE), Gate No (1, 2 or 3) and Quantity are required. The loads, added up per size, are the Lot's kg; each takes its kg out of the silos |
-| Cooking | **8. Cooling** | — | when a Lot's cooking finished (Date In, Time In) | starts the 24 h clock. The Lot's cooling silos come from its cooker loads; Cooling Silo may be left blank |
+| Cooking | **8. Cooling** | — | when a Lot's cooking finished (Date In, Time In) | starts the 24 h clock. The Lot's cooling silos come from its cooker loads; Cooling Silo may be left blank. A file with this tab keeps its own time; without it, a past day's Lot from file 17 is finished at its last load's Stop |
 | Cooking | **9. Cooling Checks** | — | a QC-4 | Result `OK` or `Wait`; shelling opens on OK |
 | Shelling | **10. Shelling Process** | 7. Shelling process Report | a day's outputs | the app works out good and final kernels, shell dust, shell and every % |
 | Shelling | **11. Shelling Line wise Data** | 23. Shelling Line wise Processing Data | a line's run, with its uncut re-run and breakdown | recorded on a Lot past QC-4; durations, Uncut % and Cutting Hrs worked out |
@@ -92,6 +109,9 @@ under their old names; the old `Trucks` and
 | Shelling | **14. Uncut Checks** | — | a QTY-1 | recorded on a Lot past QC-4 |
 | Shelling | **15. Shell Waste Sample** | 11. Shell Waste Sample Report | a QC-6 sample | recorded on a Lot past QC-4 |
 | Colour sorting | **16. Shelled Kernels Quality** | 12. Shelled Kernels Quality Report | a QC-7 sample; Sampling Point `Before CS` or `After CS` | recorded on a shelled Lot; an After CS row's Result is `OK` or `No`. Borma rows wait for Borma |
+| Borma | **20. Borma Loss Tally** | 18. Borma Loss Tally Sheet | a trolley, before and after the Borma | nets, Loss and Loss % worked out |
+| Borma | **21. Borma Machine Monitoring** | 20. Borma Machine Monitoring report | an oven run and its four cycles | running hours worked out; the cycles may be blank |
+| Borma | **22. Final Output Analysis** | 14. Final Borma Output Analysis Report | a QC-8 sample, before and after peeling | `Butts` is before peeling, `Butts (g)` after, as in the client's file; every % worked out |
 | By-products | **17. Boiler Consumption** | 21. Boiler Consumption | a day's shell burned | takes the kg out of the shell silo |
 | By-products | **18. Waste Management Dispatch** | 15. Waste Management Dispatch Tracker | a waste truck; Category `Calibration Dust`, `Cooking Waste Water`, `Shell Dust` or `Black Rejection` | filled in as the truck moves; both weights and the Vendor close it and take its net out of that store (cooking waste water has no store: no client file says how much is made, so its trucks are only recorded). Factory, toilet and pouch waste aren't production by-products and are refused |
 | By-products | **19. Shell Dispatch Tracker** | 16. Shell Dispatch Tracker | a shell truck | as above, from the shell silo |
@@ -101,7 +121,8 @@ client's own file can be uploaded without any ID column at all.
 
 **Client columns not in the workbook yet:** Lot No (2), Material, Time and Sample Time (13), Cost Type (15), Gap Time
 (23), Adjusted Quantity and BIN No (6), the Error and % columns of 12. Client files with no tab: 3, 4 and 5 (the app
-works them out as reports), 8, 18 and 20 (Borma, not built), 14 (Final Output Analysis), Manual Peeling.
+works them out as reports), 8 (worked out from the Borma trolleys), the Daily production report's High Care Process and
+Manual Peeling (both typed on the Peeling & grading page).
 
 - **There is no calibration tab.** Intake and Calibration are one stage (agreed with the client, Nov 2026): nobody
   weighs what goes into each of the 9 silos, so a load goes into the silos as one total, net − dust − voids, as
@@ -117,10 +138,8 @@ works them out as reports), 8, 18 and 20 (Borma, not built), 14 (Final Output An
   **Dust** and **Voids** are added up over the load's rows, as the sheet's own SUMIF does. The sheet's
   formula columns (SL.NO, Week, Month, Pallet No, Bags Weight, Net Weight) are read past. The preview lists
   each load's pallets, bags, gross, net and to-silos kg, to check against the paper form.
-- **No production run in the file — the upload starts it.** A load finds its run by its source bin, which is in
-  exactly one run. The file's bins that are in no run yet all go into ONE new run, started on their earliest
-  date, under the New run screen's own rules; the preview says so. A bin those rules refuse (not in Masters ›
-  Bins, no procurement stock, already in another site's run) starts nothing, and its loads say why.
+- **No production run in the file.** A load finds its run by its source bin, which is in exactly one run. A bin in
+  no run (the warehouse hasn't sent it) makes its rows wait; no run is started from the file (10 Dec 2026).
 - **The first tab is the only one to fill in for a load.** RCN Receipts is the register the export works
   out from it; the user doesn't type there.
 - **The same file uploaded again creates nothing twice.** On the tally sheet, pallets that match a load's
@@ -139,6 +158,36 @@ works them out as reports), 8, 18 and 20 (Borma, not built), 14 (Final Output An
 - **Not yet:** loads from before the tally form (April – 19 July 2026, BTM 1001–1055 and 101–108) have no
   pallet rows, only the register's totals, so they can't be uploaded with their kg.
 
+## The warehouse's Transfer to Production Report (RCN to production → Upload transfer report)
+
+The Warehouse Incharge (or an admin) uploads **Factory Warehouse RCN Transfer to Production Report.xlsx** as they
+keep it: sheet **Issued to Production Section**, headers on row 5 (found by their words, not by position). Each row
+does what the warehouse does on screen, through the same rules:
+
+1. **Sends its Source Bin to production** when the bin isn't in a run yet (one run per bin, started on the row's date).
+   The bin is never made from the file:
+   - a Source Bin **not in Masters › Bins** is refused ("add it there first"), as in Reception's upload;
+   - a bin with **no RCN in the app** (no truck recorded into it) is refused: production can't run on RCN the app never
+     received.
+2. **Records the load** (BTM + Source Bin + Date).
+3. **Saves the load's issue** (RCN, Bin Status, DRY BIN, bags, empty-bag and pallet weights, gross, remarks) with the
+   issue form's own rules: a value the form requires that is blank refuses the row. Bag Wt, Pallet Weight and Net are
+   kept only where they differ from the sheet's own formula (typed over), as on the form.
+
+- **DRY BIN is production's bin** (files 1–4 call it "BIN No", e.g. ANA-01): kept as text on the issue, never a master.
+- **Warnings, saved anyway:** the same BTM on several rows (13 BTMs in the real file, mostly one slip for several bins);
+  a bin sent from after a row marked it Closed; more RCN sent than the app has in the bin (drying loss, gross vs net).
+- **A row with a problem is skipped; the other rows are saved.** Each row is written on its own, so a refused row
+  leaves nothing half-done. The preview lists the skipped rows with the reason.
+- **Uploading the same file again adds nothing twice.** A row finds its load by BTM and Source Bin (the second row of
+  the same BTM and bin is the second load), as production's tally sheet does. A changed value updates that load's issue.
+- **Not read:** the quality columns (KOR-Issued … Shell: QFS checks quality in the app) and production's columns
+  (Received By Production, Diff in Issue, Date of Issue to Calibration: production's own weighing gives them). Both are
+  listed under Details.
+- On the real file (125 rows), with the dev data of 10 Dec 2026: 101 rows go in and 9 bins are sent. 24 rows are
+  skipped: BIN-05, BIN-016 and BIN-015 are not in Masters › Bins; BIN-04, BIN-08B and BKE-001-DRY have no RCN in the
+  app; and 6 rows leave blank a value the issue form requires (pallets, bin status, bags in stock).
+
 ## The cooker log on a run's Cooking page (file 17 in, file 6 out)
 
 14 cookers run at once (~190 loads a day), so the floor keeps **17. Cooking Cycles Monitoring report** as it always
@@ -152,7 +201,12 @@ as it is: its **Online** sheet, its own column words, its total row under the li
   uploaded again every day and only the new lines go in. A line is saved as the file has it: a blank pressure or a
   Stop equal to Start is a warning, not a refusal. A line with no Lot, size or quantity is refused.
 - **Never more than the silos hold:** a Lot whose new loads come to more than the run has left in its silos is
-  refused, with both figures. A Lot already marked Cooking finished takes no new loads.
+  refused, with both figures. A Lot already marked Cooking finished takes no new loads: press **Undo cooking
+  finished** on the Lot first if they belong to it.
+- **Cooking finished is marked for past days.** A Lot cooked before the upload day, with every load stopped, is
+  marked Cooking finished at its last load's End Time (past midnight counts as the next day). Its 24 h in the cooling
+  silos start there. Today's Lots may still be cooking, so they wait for **Cooking finished** on the Lot. No Excel
+  has a finish time of its own: it is always the last load's Stop, on screen too.
 - The preview lists every Lot of the run in the file with its kg by size (its row of file 6) before anything is saved.
 
 **Download cooking report** writes the run's **6. Cooking Process Report**: one row per Lot, in the client's columns

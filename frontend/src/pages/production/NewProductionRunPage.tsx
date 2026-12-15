@@ -15,9 +15,12 @@ import { ProductionFactorySwitcher, useProductionFactory } from "../../state/pro
 import { api, ApiError } from "../../repository/api";
 import { DAILY_CAPACITY_KG, MONTHLY_GUIDE_KG, planBatch } from "@anagroci/contract/domain/productionBatch";
 import { formatDate, todayIso } from "@anagroci/contract/domain/dateFormat";
-import type { AvailableBin } from "@anagroci/contract/types/productionBatch";/** Why a bin can't be ticked, or undefined when it can. */
-function unavailableReason(b: AvailableBin): string | undefined {
-  if (b.inBatch) return `Already in production run ${b.inBatch}`;
+import type { AvailableBin } from "@anagroci/contract/types/productionBatch";
+import { useMe } from "../../state/AuthContext";
+import { runWordsFor, type RunWords } from "../../config/runWords";
+/** Why a bin can't be ticked, or undefined when it can. */
+function unavailableReason(b: AvailableBin, words: RunWords): string | undefined {
+  if (b.inBatch) return words.inRun(b.inBatch);
   if (!b.inMaster) return "Not in Masters › Bins";
   // A Bin filled by a move from another Bin, or by sun drying, holds kg and no Lot of its own.
   if (b.lotCount === 0 && b.kg <= 0) return "No stock";
@@ -35,6 +38,7 @@ function unavailableReason(b: AvailableBin): string | undefined {
  */
 export function NewProductionRunPage() {
   const navigate = useNavigate();
+  const words = runWordsFor(useMe().role);
   const { rows: bins, loading, error: loadError } = useBatchBins();
   // An admin picks the factory on the runs list; with more than one, say which this run is for.
   const { factory, factories } = useProductionFactory();
@@ -57,7 +61,7 @@ export function NewProductionRunPage() {
     {
       label: "", nowrap: true,
       render: (b) => (
-        <input type="checkbox" disabled={Boolean(unavailableReason(b))} checked={selected.includes(b.binCode)} onChange={() => toggle(b.binCode)} aria-label={`Select ${b.binCode}`} />
+        <input type="checkbox" disabled={Boolean(unavailableReason(b, words))} checked={selected.includes(b.binCode)} onChange={() => toggle(b.binCode)} aria-label={`Select ${b.binCode}`} />
       ),
     },
     {
@@ -74,8 +78,8 @@ export function NewProductionRunPage() {
     ...binQualityColumns<AvailableBin>((b) => b.lots),
     numCol("Lots", (b) => b.lotCount, { digits: 0 }),
     { ...kgCol("Net stock", (b) => b.kg, { zeroAsDash: true, strong: true }), render: (b) => (b.kg ? <b className="font-semibold">{formatTonnes(b.kg)}</b> : "-") },
-    statusCol("Can be taken", (b) => unavailableReason(b) ?? "Yes", (b) => {
-      const reason = unavailableReason(b);
+    statusCol("Can be taken", (b) => unavailableReason(b, words) ?? "Yes", (b) => {
+      const reason = unavailableReason(b, words);
       return reason ? <span className="text-[12px] text-warmstone-500">{reason}</span> : <Pill tone="entry" label={selected.includes(b.binCode) ? "Ticked" : "Yes"} />;
     }),
   ];
@@ -97,7 +101,7 @@ export function NewProductionRunPage() {
     <form onSubmit={submit} className="space-y-5">
       <PageHeader
         kicker={factories.length > 1 ? `Production · ${factory}` : "Production"}
-        title="Start a production run"
+        title={words.start}
         lede="Tick the warehouse bins that go to the factory floor together. Each bin shows how many Lots it holds and their weight."
         actions={<ProductionFactorySwitcher />}
       />
@@ -119,7 +123,7 @@ export function NewProductionRunPage() {
           )}
           {bins.length > 0 && (
             <div className="px-5 pb-5">
-              <DataTable pageSize={PRODUCTION_PAGE_SIZE} columns={binColumns} rows={bins} keyFn={(b) => b.binCode} onRowClick={(b) => !unavailableReason(b) && toggle(b.binCode)} />
+              <DataTable pageSize={PRODUCTION_PAGE_SIZE} columns={binColumns} rows={bins} keyFn={(b) => b.binCode} onRowClick={(b) => !unavailableReason(b, words) && toggle(b.binCode)} />
             </div>
           )}
         </Card>
@@ -155,7 +159,7 @@ export function NewProductionRunPage() {
           {error && <p role="alert" className="text-[12px] text-danger-700">{error}</p>}
           <div className="flex gap-2 pt-1">
             <Button variant="secondary" onClick={() => navigate("/production/runs")}>Cancel</Button>
-            <Button type="submit" icon="play_arrow" disabled={saving || !selected.length || !startDate}>Start production run</Button>
+            <Button type="submit" icon="play_arrow" disabled={saving || !selected.length || !startDate}>{words.startSubmit}</Button>
           </div>
         </aside>
       </div>

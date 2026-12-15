@@ -210,7 +210,7 @@ async function add() {
   }
 
   const user = { id: admin.id, role: "admin" as const };
-  const preview = await previewProductionWorkbook(user, SITE, await workbook(demoRows()), "demo-production.xlsx");
+  const preview = await previewProductionWorkbook(user, SITE, [{ name: "demo-production.xlsx", buffer: await workbook(demoRows()) }]);
   const errors = preview.sheets.flatMap((s) => s.errors.map((e) => `${s.name} row ${e.row}: ${e.message}`));
   if (errors.length) throw new Error(`The demo workbook was refused:\n${errors.slice(0, 40).join("\n")}${errors.length > 40 ? `\n… and ${errors.length - 40} more` : ""}`);
   const done = await commitProductionWorkbook(user, preview.token);

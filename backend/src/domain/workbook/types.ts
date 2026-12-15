@@ -39,6 +39,8 @@ export interface ParsedWorkbook {
   sheets: Map<string, ParsedSheet>;
   /** Plain-language things that didn't stop the upload (ignored sheet / column, …). */
   notices: string[];
+  /** Fine print a person only opens to check (the production upload: sheets not read, empty rows). */
+  details?: string[];
 }
 
 /** One row to write to a plain table. */

@@ -172,10 +172,14 @@ export type QualityCheckLink =
   // requestId: a live request from the Incharge's open drying form (domain/qualityRequests.ts): the readings answer it.
   | { kind: "form"; submissionKind: QualitySubmissionKind; targetId: string; place?: QualityCheckPlace; requestId?: number };
 
-/** A production check the QFS Officer takes: a QC-2 silo sample ("" = the silo chosen on the form), or a Lot's check line. */
+/**
+ * A production check the QFS Officer takes: a QC-2 silo sample ("" = the silo chosen on the form), or a Lot's check line.
+ * entryKinds: one button per kind when there are several (shelling's samples, taken through the shift); startValues fill
+ * the form in (the stream of a QC-7 after the sorter).
+ */
 export type RunCheck =
   | { kind: "silo"; size: string }
-  | { kind: "entry"; entryKind: EntryKind; lotCode: string };
+  | { kind: "entry"; entryKinds: EntryKind[]; lotCode: string; startValues?: Record<string, string> };
 
 /**
  * One line of the QFS Officer's list: a check still to take, or one of theirs waiting for approval or rejected. `missing`

@@ -13,7 +13,9 @@ import {
 import { canSendDryingToProduction, dryingPhase } from "@anagroci/contract/domain/sunDrying";
 import { classifyActivity } from "@anagroci/contract/data/warehouseActivities";
 import { formById } from "@anagroci/contract/data/roles";
-import { ENTRY_DEFS } from "@anagroci/contract/domain/lotEntries";
+import { ENTRY_DEFS, type EntryKind } from "@anagroci/contract/domain/lotEntries";
+import { canColourSort } from "@anagroci/contract/domain/cooking";
+import { formatDate } from "@anagroci/contract/domain/dateFormat";
 import { samplingPointLabel, siloChecks, SILO_SIZE_KEYS, siloLabel } from "@anagroci/contract/domain/calibration";
 import { isWarehouseType, type WarehouseType } from "@anagroci/contract/data/warehouseTypes";
 import type { ReceiptRecord } from "@anagroci/contract/types/receipt";
@@ -29,7 +31,7 @@ import { listSubmissions } from "./submissions.js";
 import { siteTypeOf } from "./ids.js";
 import { listRcnReceipts } from "./production/rcnReceipts.js";
 import { listLots } from "./production/factoryLots.js";
-import { listSizingChecks } from "./production/calibration.js";
+import { batchCalibration, listSizingChecks } from "./production/calibration.js";
 
 const QFS_FORM = formById("qfs-jute-check")!;
 /** Rejected checks stay on the list this long, so the QFS Officer sees why. */
@@ -156,6 +158,12 @@ function requestItems(requests: QualityRequestView[], waiting: Set<string>): Qua
   return out;
 }
 
+/** Shelling's QFS samples, in the order the Lot's Shelling page lists them. */
+const SHELLING_SAMPLES = ["qc5_frequency", "qc5_capacity", "qty1", "qc6"] as const satisfies readonly EntryKind[];
+/** The run page's step a Lot's check line is taken in, for "Open the run". */
+const stageOfEntry = (kind: EntryKind): string =>
+  kind === "qc4" ? "cooking" : kind.startsWith("qc7") ? "colour_sort" : kind === "qc8" || kind.startsWith("borma") ? "borma" : "shelling";
+
 /** The factory's checks: each load's moisture, the silos to check again, each Lot's QC-4 and the sorter's QC-7. */
 async function productionItems(site: string): Promise<QualityCheckItem[]> {
   const out: QualityCheckItem[] = [];
@@ -196,20 +204,44 @@ async function productionItems(site: string): Promise<QualityCheckItem[]> {
   for (const c of checks.filter((x) => x.status === "submitted")) {
     out.push({ key: `sizing-${c.id}`, section: "production", title: `QC-2 · ${samplingPointLabel(c.point)}`, reference: runName(c.batchCode), warehouse: site, state: "waiting_approval", missing: [], since: c.submittedAt, link: { kind: "run", runCode: c.batchCode, stage: "intake" } });
   }
+  // A run with calibrated RCN in its silos: QFS samples them as it is calibrated (QC-2), here rather than on the run.
+  for (const code of runs.keys()) {
+    const cal = await batchCalibration(site, code);
+    if (!cal || cal.silos.stockKg <= 0) continue;
+    out.push({
+      key: `silos-${code}`, section: "production", title: "QC-2 silo samples", reference: runName(code), warehouse: site, state: "to_do",
+      context: `${Math.round(cal.silos.stockKg).toLocaleString("en-US")} kg in the run's silos. Sample each silo as it is calibrated.`,
+      missing: ["Silo sample"], since: null, link: { kind: "run", runCode: code, stage: "intake", check: { kind: "silo", size: "" } },
+    });
+  }
 
   for (const lot of await listLots(site)) {
     const reference = `Lot ${lot.code} · ${runName(lot.batchCode)}`;
+    const lotLink = (stage: string, entryKinds: EntryKind[], startValues?: Record<string, string>) => ({ kind: "run" as const, runCode: lot.batchCode, stage, check: { kind: "entry" as const, entryKinds, lotCode: lot.code, ...(startValues ? { startValues } : {}) } });
     if (lot.coolingAt && (lot.coolingCheck === "not_checked" || lot.coolingCheck === "wait")) {
-      out.push({ key: `qc4-${lot.code}`, section: "production", title: lot.coolingCheck === "wait" ? "QC-4 moisture and temperature, again" : "QC-4 moisture and temperature", reference, warehouse: site, state: "to_do", context: `In the cooling silos${lot.coolingSilos.length ? ` ${lot.coolingSilos.map((c) => c.silo).filter(Boolean).join(", ")}` : lot.coolingSilo ? ` ${lot.coolingSilo}` : ""} since ${lot.coolingAt.replace("T", " ")}`, missing: ["Moisture", "Temperature", "Result"], since: lot.coolingAt, link: { kind: "run", runCode: lot.batchCode, stage: "cooking", check: { kind: "entry", entryKind: "qc4", lotCode: lot.code } } });
+      out.push({ key: `qc4-${lot.code}`, section: "production", title: lot.coolingCheck === "wait" ? "QC-4 moisture and temperature, again" : "QC-4 moisture and temperature", reference, warehouse: site, state: "to_do", context: `Cooling silos: ${lot.coolingSilos.map((c) => c.silo).filter(Boolean).join(", ") || lot.coolingSilo || "-"} · cooking finished ${formatDate(lot.coolingAt.slice(0, 10))} ${lot.coolingAt.slice(11)}`, missing: ["Moisture", "Temperature", "Result"], since: lot.coolingAt, link: lotLink("cooking", ["qc4"]) });
+    }
+    // Shelling's samples, taken through the shift while the Lot is shelled: from QC-4 OK until it reaches the sorter.
+    if (lot.status === "ready" || lot.status === "shelled") {
+      out.push({ key: `shelling-${lot.code}`, section: "production", title: "Shelling samples (QC-5, QTY-1, QC-6)", reference, warehouse: site, state: "to_do", context: "Taken through the shift while the Lot is shelled.", missing: SHELLING_SAMPLES.map((k) => ENTRY_DEFS[k].title), since: null, link: lotLink("shelling", [...SHELLING_SAMPLES]) });
+    }
+    // The sorter: a sample before it while the Lot is sorted, and one after it for each stream not passed yet.
+    if (canColourSort(lot.status) && lot.status !== "dried") {
+      out.push({ key: `qc7b-${lot.code}`, section: "production", title: "QC-7 sample before the sorter", reference, warehouse: site, state: "to_do", missing: ["Sample before the sorter"], since: null, link: lotLink("colour_sort", ["qc7_before"]) });
     }
     for (const [stream, state] of Object.entries(lot.sortChecks)) {
       if (state === "not_checked" || state === "resort") {
-        out.push({ key: `qc7-${lot.code}-${stream}`, section: "production", title: `QC-7 sample after the sorter: ${stream}${state === "resort" ? ", again" : ""}`, reference, warehouse: site, state: "to_do", missing: ["Sample after the sorter"], since: null, link: { kind: "run", runCode: lot.batchCode, stage: "colour_sort", check: { kind: "entry", entryKind: "qc7_after", lotCode: lot.code } } });
+        out.push({ key: `qc7-${lot.code}-${stream}`, section: "production", title: `QC-7 sample after the sorter: ${stream}${state === "resort" ? ", again" : ""}`, reference, warehouse: site, state: "to_do", missing: ["Sample after the sorter"], since: null, link: lotLink("colour_sort", ["qc7_after"], { stream }) });
       }
+    }
+    // QC-8 once every trolley is out of the Borma, until a sample says OK (a Wait sends it back to the Borma, then again).
+    const qc8Waiting = lot.entries.some((e) => e.kind === "qc8" && e.status === "submitted");
+    if (lot.borma.trolleys > 0 && lot.borma.inOven === 0 && !qc8Waiting && (lot.bormaCheck === "not_checked" || lot.bormaCheck === "wait")) {
+      out.push({ key: `qc8-${lot.code}`, section: "production", title: `QC-8 quality after the Borma${lot.bormaCheck === "wait" ? ", again" : ""}`, reference, warehouse: site, state: "to_do", missing: ["Sample after the Borma"], since: null, link: lotLink("borma", ["qc8"]) });
     }
     for (const e of lot.entries.filter((x) => x.status === "submitted" && ENTRY_DEFS[x.kind]?.who === "qfs")) {
       const def = ENTRY_DEFS[e.kind];
-      out.push({ key: `entry-${e.id}`, section: "production", title: `${def.check ? `${def.check} · ` : ""}${def.title}`, reference, warehouse: site, state: "waiting_approval", missing: [], since: e.submittedAt, link: { kind: "run", runCode: lot.batchCode, stage: e.kind === "qc4" ? "cooking" : e.kind.startsWith("qc7") ? "colour_sort" : "shelling" } });
+      out.push({ key: `entry-${e.id}`, section: "production", title: `${def.check ? `${def.check} · ` : ""}${def.title}`, reference, warehouse: site, state: "waiting_approval", missing: [], since: e.submittedAt, link: { kind: "run", runCode: lot.batchCode, stage: stageOfEntry(e.kind) } });
     }
   }
   return out;

@@ -14,6 +14,8 @@ import { batchCalibration } from "../src/services/production/calibration.js";
 import { addLotEntry, listLots } from "../src/services/production/factoryLots.js";
 import { TABS } from "../src/domain/productionWorkbook/tabs.js";
 import { commitCookerLog, downloadCookingReport, previewCookerLog } from "../src/services/production/cookerLogUpload.js";
+import { todayIso } from "@anagroci/contract/domain/dateFormat";
+import { qualityChecks } from "../src/services/qualityChecks.js";
 
 const prisma = new PrismaClient();
 const app = buildApp();
@@ -44,6 +46,7 @@ async function cleanup() {
   await prisma.dayEndWeight.deleteMany({ where: { batch: { warehouse: SITE } } });
   await prisma.productionBinTakeOut.deleteMany({ where: { batch: { warehouse: SITE } } });
   await prisma.peelingDay.deleteMany({ where: { batch: { warehouse: SITE } } });
+  await prisma.machinePeelingDay.deleteMany({ where: { batch: { warehouse: SITE } } });
   await prisma.productionBatch.deleteMany({ where: { warehouse: SITE } });
   await prisma.receipt.deleteMany({ where: { warehouse: SITE } });
   await prisma.bin.deleteMany({ where: { code: { startsWith: "FLT-" } } });
@@ -89,7 +92,7 @@ const dayRow = { date: "2026-07-21", inputKg: "20000", wholesKg: "5000", piecesK
 async function readyLot(code: string) {
   expect((await call("pi", "POST", "/factory-lots", { batchCode: BATCH, bags: "500", code, date: "2026-07-20", factoryBin: "ANA-01" })).statusCode).toBe(201);
   expect((await entry("pi", code, load("A", "20000"))).statusCode).toBe(201);
-  expect((await call("pi", "POST", `/factory-lots/${code}/cooling`, { silo: "B1", date: "2026-07-20", time: "09:00" })).statusCode).toBe(200);
+  expect((await call("pi", "POST", `/factory-lots/${code}/cooling`)).statusCode).toBe(200);
   expect((await entry("pi", code, qc4Ok)).statusCode).toBe(201);
 }
 
@@ -146,7 +149,7 @@ describe("Cooking (Phase 3)", () => {
     expect((await call("pi", "POST", "/factory-lots", { batchCode: BATCH, bags: "500", code: "ANG26G16", date: "2026-07-20", factoryBin: "ANA-01" })).json().error).toMatch(/already exists. Open it in the list of Lots/);
     const over = await entry("pi", "ANG26G16", load("A", "158722.6"));
     expect(over.statusCode).toBe(422);
-    expect(over.json().error).toMatch(/This cooker load of 158722.6 kg would leave production run .* silo stock at -0.1 kg/);
+    expect(over.json().error).toBe(`Not enough RCN in the silos for this.\n• This cooker load: 158,722.6 kg\n• Left in the silos of run PR-FLT-2026-001: 158,722.5 kg\nCheck the quantity, or send more calibrated RCN to the silos first.`);
     expect(await silos()).toBe(IN_SILOS - 40_000);
     expect((await call("pi", "POST", "/factory-lots", { batchCode: BATCH, bags: "500", code: "ANG26G17", date: "2026-07-20", factoryBin: "ANA-01", adjustedKg: "158722.6" })).json().error).toMatch(/has 158,722.5 kg in the silos; 158,722.6 kg can.t be taken/);
     // A Lot is cooked from one of the run's production bins (the cooking report's BIN No).
@@ -202,7 +205,7 @@ describe("Cooking (Phase 3)", () => {
     const takeOut = (await call("pi", "GET", `/batches/${BATCH}/production-bins`)).json().takeOuts[0];
     const undo = await call("pi", "DELETE", `/take-outs/${takeOut.id}`);
     expect(undo.statusCode).toBe(422);
-    expect(undo.json().error).toMatch(/silo stock at -40,000 kg: the run has already cooked more than that/);
+    expect(undo.json().error).toMatch(/would be 40,000 kg short/);
     expect(await silos()).toBe(IN_SILOS - 40_000);
   });
 
@@ -231,16 +234,37 @@ describe("Cooking (Phase 3)", () => {
     expect((await call("pi", "DELETE", `/lot-entries/${line.id}`)).statusCode).toBe(204);
   });
 
-  it("a Lot goes to its cooling silo straight after cooking, with no check in between; then cooking is over", async () => {
-    const cooling = { silo: "B1", date: "2026-07-20", time: "09:00" };
-    expect((await call("pi", "POST", "/factory-lots/ANG26G16/cooling", { ...cooling, time: "9am" })).json().error).toMatch(/HH:MM/);
-    expect((await call("pi", "POST", "/factory-lots/ANG26G16/cooling", cooling)).json()).toMatchObject({ status: "cooling", coolingSilo: "B1", coolingAt: "2026-07-20T09:00" });
+  it("Cooking finished takes its time from the last load's Stop, never typed; undone to correct a load (10 Dec 2026)", async () => {
+    // Nothing is typed: a time sent with it is not read.
+    const done = (await call("pi", "POST", "/factory-lots/ANG26G16/cooling", { date: "2026-07-25", time: "23:00" })).json();
+    expect(done).toMatchObject({ status: "cooling", coolingAt: "2026-07-20T07:00" });
     // Cooking is over: nothing more cooks into it, and its rows stand.
     expect((await call("pi", "DELETE", `/lot-cook-runs/${(await lot("ANG26G16")).runs[0].id}`)).json().error).toMatch(/can't be changed/);
-    // Going to the cooling silo is the end of cooking: the cooker log is closed.
-    expect((await entry("pi", "ANG26G16", load("A", "800"))).json().error).toMatch(/its cooking is over/);
+    expect((await entry("pi", "ANG26G16", load("A", "800"))).json().error).toMatch(/has finished cooking/);
     const logged = (await lot("ANG26G16")).entries.find((e: { kind: string }) => e.kind === "cooker_log");
     expect((await call("pi", "DELETE", `/lot-entries/${logged.id}`)).json().error).toMatch(/cooker log can't be changed/);
+
+    // Undo, add a load that was missed (still in its cooker past midnight), press again, then stop it: the time follows.
+    expect((await call("qfs", "DELETE", "/factory-lots/ANG26G16/cooling")).statusCode).toBe(403);
+    expect((await call("pi", "DELETE", "/factory-lots/ANG26G16/cooling")).json()).toMatchObject({ status: "cooking", coolingAt: null });
+    const { stop: _, ...going } = cookerLog.values;
+    const late = (await entry("pi", "ANG26G16", { ...cookerLog, values: { ...going, cookerNo: "6", start: "23:50", kg: "1" } })).json();
+    const line = late.entries.find((e: { kind: string; values: { cookerNo?: string } }) => e.kind === "cooker_log" && e.values.cookerNo === "6");
+    expect((await call("pi", "POST", "/factory-lots/ANG26G16/cooling")).json().coolingAt).toBe("2026-07-20T07:00");
+    expect((await call("pi", "POST", `/lot-entries/${line.id}/finish`, { values: { stop: "00:20" } })).json().coolingAt).toBe("2026-07-21T00:20");
+    // Put back as it was for the tests after: the late load out again, cooking finished at 07:00.
+    expect((await call("pi", "DELETE", "/factory-lots/ANG26G16/cooling")).statusCode).toBe(200);
+    expect((await call("pi", "DELETE", `/lot-entries/${line.id}`)).statusCode).toBe(204);
+    expect((await call("pi", "POST", "/factory-lots/ANG26G16/cooling")).json().coolingAt).toBe("2026-07-20T07:00");
+    // QC-4 is on the QFS Officer's Quality checks page at once, filled there: no link into the production run (10 Dec 2026).
+    const qc4 = (await qualityChecks(SITE, qfsId)).items.find((i) => i.key === "qc4-ANG26G16");
+    expect(qc4).toMatchObject({ state: "to_do", link: { kind: "run", runCode: "PR-FLT-2026-001", stage: "cooking", check: { kind: "entry", lotCode: "ANG26G16", entryKinds: ["qc4"] } }, context: "Cooling silos: B1 · cooking finished 20/07/2026 07:00" });
+  });
+
+  it("Cooking finished needs a stopped load to take its time from", async () => {
+    expect((await call("pi", "POST", "/factory-lots", { batchCode: BATCH, bags: "1", code: "ANG26G17", date: "2026-07-20", factoryBin: "ANA-01" })).statusCode).toBe(201);
+    expect((await call("pi", "POST", "/factory-lots/ANG26G17/cooling")).json().error).toMatch(/no cooker load with a Stop yet/);
+    expect((await call("pi", "DELETE", `/lot-cook-runs/${(await lot("ANG26G17")).runs[0].id}`)).statusCode).toBe(204);
   });
 
   it("QC-4: shelling stays shut on Wait, a re-check opens it, and under 24 hours is a note", async () => {
@@ -248,15 +272,27 @@ describe("Cooking (Phase 3)", () => {
     expect((await shelling()).json().error).toMatch(/has not passed its moisture and temperature check/);
     const wait = await submit("ANG26G16", { kind: "qc4", date: "2026-07-20", values: { time: "20:00", moisture: "12", tempC: "45" }, decision: "wait" });
     const e = wait.entries.at(-1)!;
-    expect(e.notes[0]).toMatch(/Only 11.0 hours in the cooling silo/);
+    expect(e.notes[0]).toMatch(/Only 13.0 hours in the cooling silo/);
     expect(wait.coolingCheck).toBe("waiting");
+    // One QC-4 at a time (10 Dec 2026): while QFS's waits, the Incharge approves or rejects it rather than adding a second.
+    expect((await entry("pi", "ANG26G16", qc4Ok)).json().error).toMatch(/A QC-4 for ANG26G16, sent by .*, is waiting for approval.\nApprove or reject it first/);
     expect((await call("pi", "POST", `/lot-entries/${e.id}/reject`, { reason: " " })).json().error).toMatch(/Give a reason/);
     expect((await call("pi", "POST", `/lot-entries/${e.id}/approve`)).json()).toMatchObject({ status: "cooling", coolingCheck: "wait" });
     expect((await shelling()).statusCode).toBe(422);
     expect((await entry("qfs", "ANG26G16", { kind: "line_run", date: "2026-07-21", values: {} })).statusCode).toBe(403);
     expect((await entry("pi", "ANG26G16", { kind: "qty1", date: "2026-07-21", values: { line: "A1", kg: "1", repassed: "Yes" } })).json().error).toMatch(/shelling can't start/);
-    expect((await entry("pi", "ANG26G16", qc4Ok)).json()).toMatchObject({ status: "ready", coolingCheck: "ok", leftToShellKg: 40_250 });
-    expect((await call("pi", "POST", "/factory-lots/ANG26G16/cooling", { silo: "B2", date: "2026-07-20", time: "09:00" })).json().error).toMatch(/when its cooking finished can't change now/);
+    expect((await entry("pi", "ANG26G16", qc4Ok)).json()).toMatchObject({ status: "ready", coolingCheck: "ok", leftToShellKg: 40_000 });
+    // Every QFS production check is on the Quality checks page, with its own form: they open no production page (10 Dec 2026).
+    const items = (await qualityChecks(SITE, qfsId)).items;
+    expect(items.find((i) => i.key === "qc4-ANG26G16")).toBeUndefined();
+    expect(items.find((i) => i.key === "shelling-ANG26G16")).toMatchObject({ state: "to_do", link: { kind: "run", stage: "shelling", check: { kind: "entry", lotCode: "ANG26G16", entryKinds: ["qc5_frequency", "qc5_capacity", "qty1", "qc6"] } } });
+    expect(items.find((i) => i.key === "silos-PR-FLT-2026-001")).toMatchObject({ state: "to_do", link: { kind: "run", runCode: "PR-FLT-2026-001", stage: "intake", check: { kind: "silo", size: "" } } });
+    expect(items.filter((i) => i.section === "production" && i.link.kind === "run")).toEqual([]);
+    // Passed: no second QC-4 (10 Dec 2026), from the Incharge or QFS.
+    expect((await entry("pi", "ANG26G16", qc4Ok)).json().error).toMatch(/has passed its QC-4 already: it is ready for shelling/);
+    expect((await entry("qfs", "ANG26G16", qc4Ok)).json().error).toMatch(/has passed its QC-4 already/);
+    expect((await call("pi", "POST", "/factory-lots/ANG26G16/cooling")).json().error).toMatch(/when its cooking finished can't change now/);
+    expect((await call("pi", "DELETE", "/factory-lots/ANG26G16/cooling")).json().error).toMatch(/can't be reopened/);
   });
 
   // 7 Dec 2026: no client file says how much waste water cooking makes, only the tankers taking it (file 15). The Lot's
@@ -273,12 +309,12 @@ describe("Shelling (Phase 4)", () => {
   it("the day record works out kernels, dust and shell; the Lot is Shelled", async () => {
     const res = await call("pi", "POST", "/factory-lots/ANG26G16/shelling-days", dayRow);
     expect(res.statusCode).toBe(201);
-    expect(res.json()).toMatchObject({ status: "shelled", shelledKg: 20_000, leftToShellKg: 20_250 });
+    expect(res.json()).toMatchObject({ status: "shelled", shelledKg: 20_000, leftToShellKg: 20_000 });
     // The cooling silos: the Lot went in on its cooking day (with its adjusted quantity) and its shelling day takes it out.
     const cooling = (await call("pi", "GET", `/batches/${BATCH}/lots`)).json().coolingLines.filter((l: { lotCode: string }) => l.lotCode === "ANG26G16");
-    expect(cooling.map((l: { kind: string; inKg: number; outKg: number }) => [l.kind, l.inKg, l.outKg])).toEqual([["in", 40_250, 0], ["out", 0, 20_000]]);
+    expect(cooling.map((l: { kind: string; inKg: number; outKg: number }) => [l.kind, l.inKg, l.outKg])).toEqual([["in", 40_000, 0], ["out", 0, 20_000]]);
     const factory = (await call("pi", "GET", "/cooling-stock")).json();
-    expect(factory.beingShelled).toContainEqual({ lotCode: "ANG26G16", leftKg: 20_250 });
+    expect(factory.beingShelled).toContainEqual({ lotCode: "ANG26G16", leftKg: 20_000 });
     expect(res.json().shellingDays[0].figures).toMatchObject({ goodKg: 5200, finalKg: 5780, shellDustKg: 300, shellKg: 13_920 });
     // No store is kept any more (9 Dec 2026): what the run doesn't pass on lives only in the day record.
     expect((await lots()).stores).toBeUndefined();
@@ -300,7 +336,7 @@ describe("Shelling (Phase 4)", () => {
   });
 
   it("the checks on the line: figures, alerts, and one button to approve a shift's samples", async () => {
-    const sample = { kind: "qc5_capacity", date: "2026-07-21", values: { shift: "A", line: "A1", machine: "1", sampleG: "1000", wholesG: "189", piecesG: "1", knifeMarkG: "20", uncutG: "130", unscoopWholesG: "129", unscoopPiecesG: "13", shellG: "538" } };
+    const sample = { kind: "qc5_capacity", date: "2026-07-21", values: { shift: "A", line: "A1", machine: "1", sampleG: "1000", wholesG: "189", piecesG: "1", buttsG: "0", knifeMarkG: "20", uncutG: "130", unscoopWholesG: "129", unscoopPiecesG: "13", shellG: "538" } };
     await submit("ANG26G16", sample);
     const second = await submit("ANG26G16", { ...sample, values: { ...sample.values, machine: "2" } });
     const made = second.entries.filter((e: { kind: string }) => e.kind === "qc5_capacity");
@@ -309,8 +345,8 @@ describe("Shelling (Phase 4)", () => {
     expect((await call("qfs", "POST", "/factory-lots/ANG26G16/entries/approve-all", { kind: "qc5_capacity" })).statusCode).toBe(403);
     const all = await call("pi", "POST", "/factory-lots/ANG26G16/entries/approve-all", { kind: "qc5_capacity" });
     expect(all.json().entries.filter((e: { kind: string; status: string }) => e.kind === "qc5_capacity" && e.status === "approved")).toHaveLength(2);
-    expect((await entry("pi", "ANG26G16", { kind: "qc6", date: "2026-07-21", values: { point: "Line 2", sampleG: "1000", brokensG: "7.8", shellG: "992.2" } })).json().entries.at(-1).notes).toEqual([expect.stringMatching(/0.78 % kernel left in the shell/)]);
-    expect((await entry("pi", "ANG26G16", { kind: "line_run", date: "2026-07-21", values: { line: "A++", size: "App", inputKg: "8010", start: "06:25", end: "12:00", uncutKg: "700" } })).statusCode).toBe(201);
+    expect((await entry("pi", "ANG26G16", { kind: "qc6", date: "2026-07-21", values: { point: "Line 2", sampleG: "1000", wholeG: "0", brokensG: "7.8", rejectionG: "0", unscoopG: "0", uncutG: "0", shellG: "992.2" } })).json().entries.at(-1).notes).toEqual([expect.stringMatching(/0.78 % kernel left in the shell/)]);
+    expect((await entry("pi", "ANG26G16", { kind: "line_run", date: "2026-07-21", values: { line: "A++", size: "App", inputKg: "8010", start: "06:25", end: "12:00", uncutKg: "700", uncutStart: "12:00", uncutEnd: "15:40" } })).statusCode).toBe(201);
     // A check stays on record; only the floor's own lines come off.
     const q = (await lot("ANG26G16")).entries.find((e: { kind: string }) => e.kind === "qc6");
     expect((await call("pi", "DELETE", `/lot-entries/${q.id}`)).json().error).toMatch(/stays on record/);
@@ -331,7 +367,7 @@ describe("Shelling (Phase 4)", () => {
 
 describe("Colour sort (Phase 5)", () => {
   // ANG26G16's day record: wholes 5,000, pieces 200, rejection + oil 460, black rejection 120.
-  const sample = (stream: string, decision?: string) => ({ kind: decision ? "qc7_after" : "qc7_before", date: "2026-07-22", values: { stream, sizes: "BC to E", sampleG: "1000", wholesG: "916", brokensG: "20", buttsG: "10", knifeMarkG: "36", rejectionG: "12", oilDirtG: "6" }, ...(decision ? { decision } : {}) });
+  const sample = (stream: string, decision?: string) => ({ kind: decision ? "qc7_after" : "qc7_before", date: "2026-07-22", values: { stream, sizes: "BC to E", shift: "A", nutCount: "234", moisture: "9.5", sampleG: "1000", wholesG: "916", brokensG: "20", buttsG: "10", knifeMarkG: "36", rejectionG: "12", oilDirtG: "6", edgeCutG: "0", uncutG: "0", unscoopG: "0", shellG: "0" }, ...(decision ? { decision } : {}) });
 
   it("only a shelled Lot can be sampled at the sorter", async () => {
     await readyLot("ANG26G19");
@@ -378,7 +414,7 @@ describe("Borma (Phase 6) and manual peeling (Phase 7), as the client's files 18
     const line = l.entries.find((e: { kind: string }) => e.kind === "borma_trolley");
     const weigh = (who: string, values: object) => call(who, "POST", `/lot-entries/${line.id}/finish`, { values });
     expect((await weigh("qfs", { afterGrossKg: "546.5", to: "Peeling" })).statusCode).toBe(403);
-    expect((await weigh("pi", { to: "Peeling" })).json().error).toMatch(/Enter gross after/);
+    expect((await weigh("pi", { to: "Peeling" })).json().error).toMatch(/Enter after gross weight/);
     // Only what finishing fills in changes: a trolley no sent with it is not taken.
     l = (await weigh("pi", { afterGrossKg: "546.5", to: "Peeling", trolleyNo: "999" })).json();
     expect(l.entries.find((e: { id: number }) => e.id === line.id).values).toMatchObject({ trolleyNo: "119", afterGrossKg: "546.5", to: "Peeling" });
@@ -398,7 +434,7 @@ describe("Borma (Phase 6) and manual peeling (Phase 7), as the client's files 18
   });
 
   it("a peeling day keeps its grades and workers, works out its total and kg a head, and notes more peeled than sent", async () => {
-    const day = { batchCode: BATCH, date: "2026-08-17", grades: { WW: "44", CW: "4", Rejection: "5.6", KTP: "9" }, workers: [{ name: "KONAN AHOU EDWIG", kg: "30" }, { name: "TEA AHOU ANNE", kg: "23.6" }] };
+    const day = { batchCode: BATCH, date: "2026-08-17", grades: { WW: "44", CW: "4", Rejection: "5.6", KTP: "9" }, workers: [{ name: "KONAN AHOU EDWIG", frNo: "12", kg: "30" }, { name: "TEA AHOU ANNE", kg: "23.6" }] };
     expect((await call("qfs", "POST", "/peeling-days", day)).statusCode).toBe(403);
     expect((await call("pi", "POST", "/peeling-days", { ...day, grades: {} })).json().error).toMatch(/at least one grade/);
     expect((await call("pi", "POST", "/peeling-days", day)).statusCode).toBe(201);
@@ -406,11 +442,37 @@ describe("Borma (Phase 6) and manual peeling (Phase 7), as the client's files 18
     // A grade the sheet never fills (KTP) isn't kept.
     expect(saved.grades).toEqual({ WW: "44", CW: "4", Rejection: "5.6" });
     expect(saved.figures).toEqual({ totalKg: 53.6, rejectionKg: 5.6, manpower: 2, avgPerHead: 26.8, workersKg: 53.6 });
-    expect(saved.notes).toEqual([]);
+    expect(saved.workers[0]).toEqual({ name: "KONAN AHOU EDWIG", frNo: "12", kg: "30" });
+    // 30 and 23.6 kg are more than a worker peels in a day on the client's sheet: said, and still saved.
+    expect(saved.notes).toEqual([expect.stringMatching(/26.8 kg per head/), expect.stringMatching(/KONAN AHOU EDWIG's kg is above the usual range/), expect.stringMatching(/TEA AHOU ANNE's kg is above/)]);
+    // A typed day can't be ahead of today, as for a load: by hand, by machine, or in the Borma.
+    expect((await call("pi", "POST", "/peeling-days", { ...day, date: "2099-01-01" })).json().error).toMatch(/can't be in the future/);
+    expect((await call("pi", "POST", "/machine-peeling-days", { batchCode: BATCH, date: "2099-01-01", inputKg: "4000" })).json().error).toMatch(/can't be in the future/);
+    expect((await entry("pi", "ANG26G16", { kind: "borma_run", date: "2099-01-01", values: { bormaNo: "3", start: "07:44", pressureBar: "3" } })).json().error).toMatch(/can't be in the future/);
     const more = await call("pi", "POST", "/peeling-days", { ...day, date: "2026-08-18", grades: { WW: "300" } });
     expect(more.statusCode).toBe(201);
-    expect((await lots()).peelingDays[1].notes).toEqual(expect.arrayContaining([expect.stringMatching(/more than the 270.4 kg the Borma has sent to peeling/)]));
+    expect((await lots()).peelingDays[1].notes).toEqual(expect.arrayContaining([expect.stringMatching(/more than the 270.4 kg sent to manual peeling/)]));
     expect((await call("pi", "DELETE", `/peeling-days/${(await lots()).peelingDays[1].id}`)).statusCode).toBe(204);
+  });
+
+  it("a machine peeling day keeps the sheet's rows, carries its WIP on, and can be changed once graded", async () => {
+    // The High Care Process tab's 28 and 29 July.
+    const d28 = { batchCode: BATCH, date: "2026-07-28", inputKg: "17690.8", peeled: { WHOLES: "3913.18", "FS/LWP": "7996.74", SWP: "2956.25", BB: "294.09", HUSK: "2520.54", DUST: "1" } };
+    const d29 = { batchCode: BATCH, date: "2026-07-29", inputKg: "4004.2", peeled: { WHOLES: "1120.8", "FS/LWP": "1791.2", SWP: "485.4", BB: "40.1", HUSK: "566.7" } };
+    expect((await call("qfs", "POST", "/machine-peeling-days", d28)).statusCode).toBe(403);
+    expect((await call("pi", "POST", "/machine-peeling-days", { batchCode: BATCH, date: "2026-07-28" })).json().error).toMatch(/peeled or graded/);
+    expect((await call("pi", "POST", "/machine-peeling-days", d28)).statusCode).toBe(201);
+    expect((await call("pi", "POST", "/machine-peeling-days", d29)).statusCode).toBe(201);
+    expect((await call("pi", "POST", "/machine-peeling-days", d28)).json().error).toMatch(/28\/07\/2026 is already recorded/);
+    let [a, b] = (await lots()).machinePeelingDays;
+    expect(a.peeled).not.toHaveProperty("DUST");
+    expect(a.figures).toMatchObject({ peeledKg: 17680.8, wipKg: 15160.26 });
+    expect((await call("qfs", "PUT", `/machine-peeling-days/${b.id}`, d29)).statusCode).toBe(403);
+    expect((await call("pi", "PUT", `/machine-peeling-days/${b.id}`, { ...d29, graded: { SS: "757.7", LP: "1587.5" } })).statusCode).toBe(200);
+    [a, b] = (await lots()).machinePeelingDays;
+    expect(b.figures).toMatchObject({ gradingInputKg: 18597.76, gradedKg: 2345.2, wipKg: 16252.56 });
+    for (const d of [a, b]) expect((await call("pi", "DELETE", `/machine-peeling-days/${d.id}`)).statusCode).toBe(204);
+    expect((await lots()).machinePeelingDays).toEqual([]);
   });
 });
 
@@ -449,6 +511,29 @@ describe("Trucks and the boiler", () => {
     const res = await call("pi", "POST", "/trucks", { stream: "dust_voids", date: "2026-07-22", truckNo: "2085KA01", documentsChecked: true, tareKg: "10920", grossKg: "17610", buyer: "GI2E" });
     expect(res.json()).toMatchObject({ status: "closed", netKg: 6690 });
   });
+
+  it("the Auxiliary page shows what production made, read-only, from the day records and intake weighings (10 Dec 2026)", async () => {
+    const made = (await call("pi", "GET", "/by-products")).json().made;
+    const at = { batch: { warehouse: SITE } };
+    const days = await prisma.shellingDay.findMany({ where: { lot: at } });
+    const weighed = [
+      ...(await prisma.rcnReceipt.findMany({ where: { ...at, finalisedAt: { not: null } } })),
+      ...(await prisma.dayEndWeight.findMany({ where: at })),
+    ];
+    const sum = (xs: (string | null)[]) => Math.round(xs.reduce((n, x) => n + (Number(x) || 0), 0) * 1000) / 1000;
+    expect(days.length).toBeGreaterThan(0);
+    expect(made.blackRejectionKg).toBe(sum(days.map((d) => d.blackRejectionKg)));
+    // Shell dust as each day record shows it: typed, else 1.5 % of the input.
+    expect(made.shellDustKg).toBe(sum(days.map((d) => d.shellDustKg ?? String(Number(d.inputKg) * 0.015))));
+    // Shell as each day record shows it: the input less every final kernel output and the shell dust.
+    expect(made.shellKg).toBe(sum(days.map((d) => String(
+      Number(d.inputKg) - [d.wholesKg, d.piecesKg, d.rejectionKg, d.oilKg, d.blackRejectionKg].reduce((n, x) => n + (Number(x) || 0), 0)
+      - Number(d.shellDustKg ?? Number(d.inputKg) * 0.015)))));
+    expect(made.dustKg).toBe(sum(weighed.map((w) => w.dustKg)));
+    expect(made.voidsKg).toBe(sum(weighed.map((w) => w.voidsKg)));
+    // Trucks don't take anything off it: no "left" is kept (9 Dec 2026, user: no stores).
+    expect(Object.keys(made).sort()).toEqual(["blackRejectionKg", "dustKg", "shellDustKg", "shellKg", "voidsKg"]);
+  });
 });
 
 describe("the production workbook, Phases 3 and 4", () => {
@@ -463,7 +548,7 @@ describe("the production workbook, Phases 3 and 4", () => {
     }
     return Buffer.from(await wb.xlsx.writeBuffer());
   }
-  const preview = (buf: Buffer) => previewProductionWorkbook(pi(), SITE, buf, "t.xlsx");
+  const preview = (buf: Buffer) => previewProductionWorkbook(pi(), SITE, [{ name: "t.xlsx", buffer: buf }]);
   // A tab by its title, or by the older name this test's file still uses: those keep uploading.
   const tabOf = (p: Awaited<ReturnType<typeof preview>>, name: string) => p.sheets.find((s) => s.name === TABS.find((t) => t.title === name || t.aliases?.includes(name))!.title)!;
   const file = () => xlsx({
@@ -477,7 +562,7 @@ describe("the production workbook, Phases 3 and 4", () => {
     Cooling: [["Lot No", "Cooling Silo", "Date In", "Time In"], ["ANG26G20", "C3", "2026-07-25", "12:00"]],
     "Cooling Checks": [["Entry ID", "Lot No", "Date", "Time of the check", "Moisture (%)", "Temperature (°C)", "Result"], [null, "ANG26G20", "2026-07-26", "13:00", 9, 30, "OK"]],
     "Shelling Days": [["Day ID", "Lot No", "Date", "Input Quantity (Kg's)", "Wholes (kg's)", "Pieces (kg's)"], [null, "ANG26G20", "2026-07-26", 1500, 400, 10]],
-    "Shell Samples": [["Entry ID", "Lot No", "Date", "Sampling point", "Sample (g)", "Brokens (g)", "Shell (g)"], [null, "ANG26G20", "2026-07-26", "Line 1", 1000, 5, 995]],
+    "Shell Samples": [["Entry ID", "Lot No", "Date", "Sampling point", "Sample (g)", "Whole (g)", "Brokens (g)", "Rejection (g)", "Unscoop (g)", "Uncut (g)", "Shell (g)"], [null, "ANG26G20", "2026-07-26", "Line 1", 1000, 0, 5, 0, 0, 0, 995]],
     Boiler: [["Reading ID", "DATE", "QTY Consumed (Kg's)", "Running Hours"], [null, "2026-07-26", 10, 8]],
     "19. Shell Dispatch Tracker": [["DATE", "TRUCK NO", "TARE WEIGHT", "GROSS WEIGHT", "Vendor", "Truck ID", "Documents Checked"], ["2026-07-26", "WB-1", 1000, 1010, "MTL", null, "Yes"]],
   });
@@ -524,7 +609,9 @@ describe("the production workbook, Phases 3 and 4", () => {
       Trucks: [["Truck ID", "Stream"], [null, "Shell"]],
     }));
     expect(tabOf(p, "Cooking").errors[0]!.message).toMatch(/can't be cooked from it/);
-    expect(tabOf(p, "Shelling Days").errors[0]!.message).toMatch(/Lot NOPE doesn't exist/);
+    // A Lot the app doesn't have yet waits for it (10 Dec 2026): the floor's files hold every Lot since April.
+    expect(tabOf(p, "Shelling Days")).toMatchObject({ errorCount: 0, waiting: 1 });
+    expect(tabOf(p, "Shelling Days").waitingFor).toEqual([{ kind: "lot", rows: 1, items: ["NOPE"], more: 0 }]);
     expect(tabOf(p, "19. Shell Dispatch Tracker").errors[0]!.message).toMatch(/documents are checked" before weighing/);
     expect(tabOf(p, "18. Waste Management Dispatch").errors[0]!.message).toMatch(/"Factory Waste" isn't a waste the app follows. Category must be Calibration Dust, Cooking Waste Water, Shell Dust, Black Rejection/);
     expect(p.notices).toContainEqual(expect.stringMatching(/Sheet "Trucks" — ignored: trucks are now on two tabs/));
@@ -562,12 +649,22 @@ describe("the client's cooker log (file 17) uploaded on the Cooking page, and it
   it("applies: the Lot's kg are its loads added up, and the same file again adds nothing", async () => {
     const before = await silos();
     const p = await previewCookerLog(pi(), SITE, BATCH, await file17(rows), "17.xlsx");
-    expect(await commitCookerLog(pi(), p.token)).toEqual({ newLots: 1, newLoads: 3 });
-    expect(await lot("ANG26G30")).toMatchObject({ factoryBin: "ANA-01", date: "2026-07-26", totalKg: 2403, sizes: { A: 1603, B: 800 }, sizesFrom: "cooker_log", status: "cooking" });
+    expect(await commitCookerLog(pi(), p.token)).toEqual({ newLots: 1, newLoads: 3, finishedLots: 1 });
+    // A past day's Lot with every load stopped has finished cooking (10 Dec 2026): at its last load's Stop.
+    expect(await lot("ANG26G30")).toMatchObject({ factoryBin: "ANA-01", date: "2026-07-26", totalKg: 2403, sizes: { A: 1603, B: 800 }, sizesFrom: "cooker_log", status: "cooling", coolingAt: "2026-07-26T06:30" });
     expect(await silos()).toBe(before - 2403);
-    // The next day's file holds yesterday's lines too: only the new one goes in.
+    // The same file again adds nothing; a line added to a finished Lot waits for its cooking to be undone.
+    const again = await previewCookerLog(pi(), SITE, BATCH, await file17(rows), "17.xlsx");
+    expect(again).toMatchObject({ newLots: 0, newLoads: 0, finishedLots: 0, unchangedLoads: 3, errorCount: 0 });
     const next = await previewCookerLog(pi(), SITE, BATCH, await file17([...rows, line(5, "ANG26G30", "ANA-01", "B", 805)]), "17.xlsx");
-    expect(next).toMatchObject({ newLots: 0, newLoads: 1, unchangedLoads: 3 });
+    expect(next.errors[0]!.message).toMatch(/Lot ANG26G30: it has finished cooking, so its 1 new cooker load can't be added. If they belong to it, press Undo cooking finished/);
+  });
+
+  it("today's Lot waits for Cooking finished on the screen: it may still be cooking", async () => {
+    const today = new Date(`${todayIso()}T00:00:00Z`);
+    const p = await previewCookerLog(pi(), SITE, BATCH, await file17([[1, today, 30, "Jul-26", 1, "A", 24, "06:00", "06:30", null, 108, 3, "ANG26G33", "ANA-01", "A1", 1, 800]]), "17.xlsx");
+    expect(p).toMatchObject({ newLots: 1, newLoads: 1, finishedLots: 0 });
+    expect(p.lots[0]!.finishedAt).toBeUndefined();
   });
 
   it("refuses loads the silos can't cover, Lot by Lot, with the kg it would take", async () => {

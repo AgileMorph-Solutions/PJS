@@ -12,7 +12,7 @@ import { prisma } from "../db.js";
 import { ForbiddenError } from "../domain/validation.js";
 import { cachePut, cacheTake } from "../domain/workbook/cache.js";
 import { exportFilename, filterByDate, type DateRange } from "../domain/workbook/dateFilter.js";
-import { readWorkbook } from "../domain/workbook/read.js";
+import { REPORTS, readProductionFiles } from "../domain/productionWorkbook/recognise.js";
 import type { ParsedWorkbook } from "../domain/workbook/types.js";
 import { addTableSheet, BLANK_ID_NOTE } from "../domain/workbook/write.js";
 import { exportRows, monthWord, weekNum, type TabRow } from "../domain/productionWorkbook/exportRows.js";
@@ -32,8 +32,46 @@ const ERRORS_SHOWN_PER_SHEET = 25;
  */
 export const tabsFor = (role?: Role): Tab[] => (role === undefined || canSeeFactory(role) ? TABS : TABS.filter((t) => INTAKE_TABS.includes(t.id)));
 
+/** One of the client's production files, as the upload dialog lists it: upload it, or the app makes it from others. */
+export interface ProductionFile {
+  no: string;
+  name: string;
+  stage: string;
+  /** Set when the app works the file out itself, so it isn't uploaded: the files it is made from ("19", "19 and 17"). */
+  madeFrom?: string;
+}
+
+/** "19.RCN Receipts Tally Sheet.xlsx" → 19 and its name. */
+function splitFile(file: string): { no: string; name: string } {
+  const m = /^(\d+)\.\s*(.*?)(\.xlsx)?$/i.exec(file.trim());
+  return m ? { no: m[1]!, name: m[2]! } : { no: "", name: file };
+}
+
+/**
+ * The client's production files, stage by stage in the floor's order, for the upload dialog (10 Dec 2026: the floor
+ * uploads its own files, not our layout): the ones to upload, then the reports the app works out from them (1, 3, 4, 5
+ * from recognise.ts, and 6 from the cooker log), so nobody uploads those.
+ */
+export function productionFiles(): ProductionFile[] {
+  const seen = new Set<string>();
+  const uploads = TABS.flatMap((t): ProductionFile[] => {
+    if (!t.file || seen.has(t.file)) return [];
+    seen.add(t.file);
+    const madeFrom = t.id === "receipts" ? "19" : t.id === "cooking" ? "17" : undefined;
+    return [{ ...splitFile(t.file), stage: t.stage ?? "", madeFrom }];
+  });
+  const reports = REPORTS.filter((r) => !uploads.some((u) => u.no === splitFile(r.file).no))
+    .map((r) => ({ ...splitFile(r.file), stage: r.stage, madeFrom: r.madeFrom }));
+  const stages = [...new Set(TABS.map((t) => t.stage ?? ""))];
+  return [...uploads, ...reports].sort((a, b) =>
+    stages.indexOf(a.stage) - stages.indexOf(b.stage) || Number(Boolean(a.madeFrom)) - Number(Boolean(b.madeFrom)));
+}
+
 export function productionWorkbookInfo(site: string, role?: Role) {
-  return { warehouse: site, type: "CENTRAL" as const, sheets: tabsFor(role).map((t) => ({ name: t.title, master: false, dateLabel: t.dateLabel })) };
+  return {
+    warehouse: site, type: "CENTRAL" as const, sheets: tabsFor(role).map((t) => ({ name: t.title, master: false, dateLabel: t.dateLabel })),
+    files: productionFiles(),
+  };
 }
 
 const iso = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);
@@ -87,11 +125,11 @@ export async function downloadProductionWorkbook(site: string, range: DateRange,
 
 /** Preview and Apply run the file the same way; a preview is undone by throwing this out of the transaction. */
 class RolledBack extends Error {
-  constructor(public result: { tabs: TabResult[]; notices: string[] }) { super("rolled back"); }
+  constructor(public result: { tabs: TabResult[]; notices: string[]; details: string[] }) { super("rolled back"); }
 }
 
 /** What an applied upload added and changed, per tab: the commit's answer and its log row. */
-const appliedOf = (tabs: TabResult[]) =>
+export const appliedOf = (tabs: TabResult[]) =>
   tabs.filter((t) => t.created || t.changed).map((t) => ({ name: t.name, created: t.created, updated: t.changed }));
 
 /** commit: the file name to log the upload under; omitted, the run is a preview and is rolled back. */
@@ -122,14 +160,21 @@ async function run(site: string, user: Uploader, parsed: ParsedWorkbook, commit?
 }
 
 /** The answer Reception's workbook preview gives, so the same dialog shows it. */
-function summarize({ tabs, notices }: { tabs: TabResult[]; notices: string[] }) {
+/** How many of a reason's bins, loads or Lots the preview names; the rest are counted. */
+const WAITING_NAMED = 12;
+
+export function summarize({ tabs, notices, details }: { tabs: TabResult[]; notices: string[]; details: string[] }) {
   const sheets = tabs.map((t) => ({
-    name: t.name, rows: t.rows, created: t.created, changed: t.changed, unchanged: t.unchanged,
+    name: t.name, rows: t.rows, created: t.created, changed: t.changed, unchanged: t.unchanged, waiting: t.waiting,
+    waitingFor: [...t.waitingFor].map(([kind, g]) => {
+      const items = [...g.items].sort();
+      return { kind, rows: g.rows, items: items.slice(0, WAITING_NAMED), more: Math.max(0, items.length - WAITING_NAMED) };
+    }),
     errorCount: t.errors.length, errors: t.errors.slice(0, ERRORS_SHOWN_PER_SHEET), samples: t.samples,
     warningCount: t.warnings.length, warnings: t.warnings.slice(0, ERRORS_SHOWN_PER_SHEET),
   }));
   return {
-    sheets, notices,
+    sheets, notices, details,
     errorCount: sheets.reduce((n, s) => n + s.errorCount, 0),
     warningCount: sheets.reduce((n, s) => n + s.warningCount, 0),
     totalCreated: sheets.reduce((n, s) => n + s.created, 0),
@@ -137,8 +182,13 @@ function summarize({ tabs, notices }: { tabs: TabResult[]; notices: string[] }) 
   };
 }
 
-export async function previewProductionWorkbook(user: Uploader, site: string, buffer: Buffer, filename: string) {
-  const parsed = await readWorkbook(buffer);
+/**
+ * One or more files: our own download, or the floor's own Excel files as they are, several at once (10 Dec 2026). Each
+ * sheet is taken for the file it is by its headings (domain/productionWorkbook/recognise.ts).
+ */
+export async function previewProductionWorkbook(user: Uploader, site: string, files: { name: string; buffer: Buffer }[]) {
+  const parsed = await readProductionFiles(files);
+  const filename = files.map((f) => f.name).join(", ");
   const result = await run(site, user, parsed);
   const token = cachePut({ userId: user.id, warehouse: site, filename, parsed, kind: "production" });
   return { token, filename, warehouse: site, type: "CENTRAL" as const, ...summarize(result) };

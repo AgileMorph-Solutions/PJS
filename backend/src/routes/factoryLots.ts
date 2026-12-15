@@ -4,21 +4,23 @@
  * The warehouse team never reaches it (18 Nov 2026).
  */
 import type { FastifyInstance } from "fastify";
-import type { BatchLots, BoilerInput, ByProductsView, CoolingInput, CookRunInput, CookRunPatch, LotEntryInput, LotPatch, ShellingDayInput, TruckInput } from "@anagroci/contract/types/lots";
+import type { BatchLots, BoilerInput, ByProductsView, CookRunInput, CookRunPatch, LotEntryInput, LotPatch, ShellingDayInput, TruckInput } from "@anagroci/contract/types/lots";
 import { currentUser, requireRole } from "../auth/plugin.js";
 import { prisma } from "../db.js";
 import {
-  addBoilerReading, addTruck, deleteBoilerReading, deleteTruck, listBoilerReadings, listTrucks, updateTruck,
+  addBoilerReading, addTruck, deleteBoilerReading, deleteTruck, listBoilerReadings, listTrucks, madeKg, updateTruck,
 } from "../services/production/byProducts.js";
 import {
-  addLotEntry, addShellingDay, approveAllOfKind, deleteCookRun, deleteLotEntry, deleteShellingDay, finishLotEntry, listLots, moveToCooling, reviewLotEntry, startLot, updateCookRun, updateLot,
+  addLotEntry, addShellingDay, approveAllOfKind, deleteCookRun, deleteLotEntry, deleteShellingDay, finishLotEntry, finishCooking, listLots, reopenCooking, reviewLotEntry, startLot, updateCookRun, updateLot,
 } from "../services/production/factoryLots.js";
 import { runFactoryBins } from "../services/production/productionBins.js";
 import { coolingLines, coolingStockReport } from "../services/production/coolingStock.js";
 import { siteFor } from "./productionBatches.js";
 import { runWhere } from "../services/production/batches.js";
 import { addPeelingDay, deletePeelingDay, listPeelingDays } from "../services/production/peeling.js";
+import { addMachinePeelingDay, deleteMachinePeelingDay, listMachinePeelingDays, updateMachinePeelingDay } from "../services/production/machinePeeling.js";
 import type { PeelingDayInput } from "@anagroci/contract/domain/peeling";
+import { sentToManualPeelingKg, type MachinePeelingInput } from "@anagroci/contract/domain/machinePeeling";
 
 export async function factoryLotRoutes(app: FastifyInstance) {
   const reviewers = { preHandler: requireRole("admin", "production_incharge") };
@@ -42,12 +44,12 @@ export async function factoryLotRoutes(app: FastifyInstance) {
       runFactoryBins(prisma, batch.code), coolingLines(site, [batch.code]),
     ]);
     const lastLotBin = [...lots].reverse().find((l) => l.factoryBin)?.factoryBin ?? null;
-    // What the run's peeling days peel: the Borma trolleys sent To Peeling, weighed after.
-    const peelingDays = await listPeelingDays(prisma, batch.code, lots.reduce((n, l) => n + l.borma.toPeeling, 0));
+    const machinePeelingDays = await listMachinePeelingDays(batch.code);
+    const peelingDays = await listPeelingDays(prisma, batch.code, sentToManualPeelingKg(machinePeelingDays, lots.reduce((n, l) => n + l.borma.toPeeling, 0)));
     return {
       lots, trucks, boiler, allLotCodes: all.map((l) => l.code),
       factoryBins: bins.bins, suggestedBin: lastLotBin && bins.bins.includes(lastLotBin) ? lastLotBin : bins.lastSent, coolingLines: cooling,
-      peelingDays,
+      machinePeelingDays, peelingDays,
     };
   });
 
@@ -55,8 +57,8 @@ export async function factoryLotRoutes(app: FastifyInstance) {
   // without a run.
   app.get("/api/production/by-products", watchers, async (req): Promise<ByProductsView> => {
     const site = await siteFor(req);
-    const [trucks, boiler] = await Promise.all([listTrucks(site), listBoilerReadings(site)]);
-    return { trucks, boiler };
+    const [trucks, boiler, made] = await Promise.all([listTrucks(site), listBoilerReadings(site), madeKg(site)]);
+    return { trucks, boiler, made };
   });
 
   // The cooling silos for the whole factory: the Daily production report's "Cooling Silos Stock Report", and each silo now.
@@ -78,9 +80,15 @@ export async function factoryLotRoutes(app: FastifyInstance) {
     return reply.code(204).send();
   });
 
+  // Cooking finished: the time is the Lot's last cooker load's Stop, so the request carries nothing.
   app.post("/api/production/factory-lots/:code/cooling", reviewers, async (req) => {
     const { code } = req.params as { code: string };
-    return moveToCooling(await siteFor(req), code, (req.body ?? {}) as CoolingInput);
+    return finishCooking(await siteFor(req), code);
+  });
+
+  app.delete("/api/production/factory-lots/:code/cooling", reviewers, async (req) => {
+    const { code } = req.params as { code: string };
+    return reopenCooking(await siteFor(req), code);
   });
 
   app.post("/api/production/factory-lots/:code/entries", checkers, async (req, reply) => {
@@ -106,6 +114,21 @@ export async function factoryLotRoutes(app: FastifyInstance) {
 
   app.post("/api/production/lot-entries/:id/finish", reviewers, async (req) =>
     finishLotEntry(await siteFor(req), Number((req.params as { id: string }).id), (req.body ?? {}) as { values?: Record<string, string> }));
+
+  app.post("/api/production/machine-peeling-days", reviewers, async (req, reply) => {
+    await addMachinePeelingDay(await siteFor(req), currentUser(req), (req.body ?? {}) as MachinePeelingInput);
+    return reply.code(201).send({ ok: true });
+  });
+
+  app.put("/api/production/machine-peeling-days/:id", reviewers, async (req) => {
+    await updateMachinePeelingDay(await siteFor(req), Number((req.params as { id: string }).id), (req.body ?? {}) as MachinePeelingInput);
+    return { ok: true };
+  });
+
+  app.delete("/api/production/machine-peeling-days/:id", reviewers, async (req, reply) => {
+    await deleteMachinePeelingDay(await siteFor(req), Number((req.params as { id: string }).id));
+    return reply.code(204).send();
+  });
 
   app.post("/api/production/peeling-days", reviewers, async (req, reply) => {
     await addPeelingDay(await siteFor(req), currentUser(req), (req.body ?? {}) as PeelingDayInput);
