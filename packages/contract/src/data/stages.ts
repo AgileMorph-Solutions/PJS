@@ -205,7 +205,7 @@ export const stages: Stage[] = [
     title: "Add this truck to warehouse stock",
     phase: "Phase 2 · Truck arrival & reception",
     kind: "system",
-    note: "Stock ledger increments from the completed GRN row. Nov 2026 team decision: Added to stock = net weight − jute bags weight, filled in by itself when the GRN completes (23 Nov 2026; before that, only offered) and changeable by the warehouse (20 Nov 2026), and Closing stock is the warehouse's closing stock for the truck's arrival day: the net weight of every truck offloaded at that warehouse that day, from a supplier or from the Unit warehouse, worked out by itself and changeable by the warehouse (3 Dec 2026 team decision; domain/dayClosingStock.ts). It was typed by hand before. Total = Closing stock + Added to stock, calculated (domain/receiptMath.ts). A new field with no workbook behind it.",
+    note: "Stock ledger increments from the completed GRN row. Nov 2026 team decision: Added to stock = net weight − jute bags weight, filled in by itself when the GRN completes (23 Nov 2026; before that, only offered) and changeable by the warehouse (20 Nov 2026), and Closing stock is the net weight of every other truck put into that warehouse up to this truck's arrival day, from a supplier or from the Unit warehouse, worked out by itself and changeable by the warehouse (14 Dec 2026; domain/dayClosingStock.ts; from 3 Dec 2026 it was that one day's trucks). It was typed by hand before. Total = Closing stock + Added to stock, calculated (domain/receiptMath.ts). A new field with no workbook behind it.",
     fields: [
       { n: "Added to stock from this truck (kg)", v: "" , col: "stockLedgerEntry"},
       { n: "Warehouse type (Village/Regional/Factory)", v: "" , col: "warehouseType"},

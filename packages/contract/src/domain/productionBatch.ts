@@ -78,6 +78,9 @@ export interface ArrivedLot {
   /** Its quality as received here: the BKT's arrival readings, else what the Unit warehouse sent it with. */
   moisture?: number;
   kor?: number;
+  /** The supplier truck's vehicle, and the bags of this Lot on the BKT. */
+  vehicleNo?: string;
+  bags?: number;
 }
 
 /**
@@ -106,6 +109,8 @@ export function arrivedLots(transfers: TransferRequest[]): ArrivedLot[] {
           fromWarehouse: t.fromWarehouse,
           toWarehouse: t.toWarehouse,
           ...reading(t.moistureReceived ?? l.moisture, t.korReceived ?? l.kor),
+          ...(l.vehicleNo ? { vehicleNo: l.vehicleNo } : {}),
+          ...(l.bags !== null ? { bags: l.bags } : {}),
         }));
     });
 }
@@ -145,6 +150,19 @@ export interface BinHistoryEntry {
   /** Put in after sun drying straight off the truck: the dried quantity. */
   dried?: boolean;
   kgShared?: boolean;
+  /** On a Lot put in or arrived: the truck it came on, for the Bin summary (14 Dec 2026, client: suppliers and truck details). */
+  truck?: BinTruckFacts;
+}
+
+/** What a Bin's history knows of the truck a Lot came on. Absent figures weren't recorded. */
+export interface BinTruckFacts {
+  supplierName: string;
+  vehicleNo?: string;
+  bags?: number;
+  moisture?: number;
+  kor?: number;
+  /** A Lot that came on a BKT: the warehouse that sent it. */
+  fromWarehouse?: string;
 }
 
 /**
@@ -152,7 +170,7 @@ export interface BinHistoryEntry {
  * 18 Nov 2026: "once the bin is created, lot is gone"), so drying from a Bin and a truck loaded from a Bin move kg of the
  * Bin. `kg` is signed: negative leaves the Bin, positive comes into it.
  */
-export type BinMovementKind = "drying_out" | "drying_back" | "transfer_out" | "transfer_in" | "lot_out" | "lot_back";
+export type BinMovementKind = "drying_out" | "drying_back" | "transfer_out" | "transfer_in" | "lot_out" | "lot_back" | "bin_out" | "bin_in";
 
 export interface BinMovement {
   binCode: string;
@@ -173,6 +191,8 @@ export const BIN_MOVEMENT_LABELS: Record<BinMovementKind, string> = {
   transfer_in: "Arrived on a transfer",
   lot_out: "Made into a lot to send",
   lot_back: "Put back from a lot to send",
+  bin_out: "Moved to another Bin",
+  bin_in: "Moved from another Bin",
 };
 
 export const BIN_HISTORY_LABELS: Record<BinHistoryKind, string> = {
@@ -546,7 +566,10 @@ export function warehouseBinStock(
     // The history keeps every Lot ever put in, with all it brought, before anything that left is taken off below. Its day is
     // the day the truck was unloaded (the bags go into the Bin then), else its arrival. Not the Bin allocation date: that is
     // when the allocation was finalised in the app — 24 Nov 2026 on trucks unloaded months before.
-    const putIn = { kind: "lot_in" as const, date: (r.stageData["n-unload"]?.["DATE OF OFFLOADING"] ?? "").trim() || r.arrivalDate, lotNo: base.lotNo, receiptId: r.id, ...(dried ? { dried } : {}) };
+    const quality = lotReading(r, roundsByLot.get(base.lotNo), dried);
+    const bags = parseQty(r.stageData["n-unload"]?.["SACS (bags)"]);
+    const truck: BinTruckFacts = { supplierName: r.supplierName, ...(r.vehicleNo ? { vehicleNo: r.vehicleNo } : {}), ...(bags !== undefined ? { bags } : {}), ...quality };
+    const putIn = { kind: "lot_in" as const, date: (r.stageData["n-unload"]?.["DATE OF OFFLOADING"] ?? "").trim() || r.arrivalDate, lotNo: base.lotNo, receiptId: r.id, ...(dried ? { dried } : {}), truck };
     if (binCodes.length > 1) for (const code of binCodes) record(code, { ...putIn, state: "split_across_bins" });
     else {
       record(binCodes[0]!, kg === undefined ? { ...putIn, state: "weight_not_recorded" } : { ...putIn, kg });
@@ -564,7 +587,7 @@ export function warehouseBinStock(
       sentKg = left.kg;
     }
 
-    const lot = { ...base, ...lotReading(r, roundsByLot.get(base.lotNo), dried) };
+    const lot = { ...base, ...quality };
     if (binCodes.length > 1) {
       for (const code of binCodes) add(code, { ...lot, state: "split_across_bins", dried });
     } else if (kg === undefined) {
@@ -577,7 +600,8 @@ export function warehouseBinStock(
   // arrived. On the road it is in neither site's Bins, and never in both.
   for (const a of arrivals) {
     const lot = { receiptId: a.receiptId, lotNo: a.lotNo, supplierName: a.supplierName, arrivalDate: a.arrivalDate, dried: false, transferId: a.transferId, warehouse: a.toWarehouse, fromWarehouse: a.fromWarehouse, ...reading(a.moisture, a.kor) };
-    record(a.binCode, { kind: "lot_arrived", date: a.arrivalDate, lotNo: a.lotNo, receiptId: a.receiptId, ref: a.transferId, ...(a.kg === undefined ? { state: "weighed_with_other_lots" as const } : { kg: a.kg }), ...(a.kgShared ? { kgShared: true } : {}) });
+    const truck: BinTruckFacts = { supplierName: a.supplierName, fromWarehouse: a.fromWarehouse, ...(a.vehicleNo ? { vehicleNo: a.vehicleNo } : {}), ...(a.bags !== undefined ? { bags: a.bags } : {}), ...reading(a.moisture, a.kor) };
+    record(a.binCode, { kind: "lot_arrived", date: a.arrivalDate, lotNo: a.lotNo, receiptId: a.receiptId, ref: a.transferId, truck, ...(a.kg === undefined ? { state: "weighed_with_other_lots" as const } : { kg: a.kg }), ...(a.kgShared ? { kgShared: true } : {}) });
     add(a.binCode, a.kg === undefined ? { ...lot, state: "weighed_with_other_lots" } : { ...lot, kg: a.kg, state: "in_bin", ...(a.kgShared ? { kgShared: true } : {}) });
   }
   for (const load of issued) {

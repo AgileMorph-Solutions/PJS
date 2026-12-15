@@ -59,19 +59,26 @@ describe("a QFS Officer's check, as typed", () => {
 
   it("refuses a value that isn't a number, or one that isn't part of the check", () => {
     expect(qualitySubmissionProblem("drying_before", { inputMoisture: "wet" })).toMatch(/Must be a number/);
-    expect(qualitySubmissionProblem("transfer_lot", { moisture: "9", kor: "47", nutCount: "190", price: "400" })).toMatch(/Not part of this check: price/);
+    expect(qualitySubmissionProblem("transfer_lot", { moisture: "9", nutCount: "190", goodKernelG: "243", price: "400" })).toMatch(/Not part of this check: price/);
+    // KOR is worked out from the cut test now (14 Dec 2026): a typed one isn't taken.
+    expect(qualitySubmissionProblem("transfer_lot", { moisture: "9", kor: "47", nutCount: "190" })).toMatch(/Not part of this check: kor/);
   });
 
-  it("asks a transfer lot for all three readings", () => {
-    expect(qualitySubmissionProblem("transfer_lot", { moisture: "9" })).toMatch(/KOR: Required. Nut count: Required/);
-    expect(qualitySubmissionProblem("transfer_lot", { moisture: "9", kor: "48", nutCount: "190" })).toBeUndefined();
+  it("asks a transfer lot for moisture, nut count and the grams KOR is worked out from", () => {
+    expect(qualitySubmissionProblem("transfer_lot", { moisture: "9" })).toMatch(/Nut count: Required. Good kernel \(g\): Required. Immature \(g\): Required. Spotted \(g\): Required/);
+    expect(qualitySubmissionProblem("transfer_lot", { moisture: "9", nutCount: "190", goodKernelG: "243", immatureG: "4", spottedG: "22" })).toBeUndefined();
   });
 });
 
 describe("the Incharge's forms leave the quality to the QFS Officer", () => {
-  it("weighs a transfer lot without its quality, but takes all three or none", () => {
-    expect(lotWeighingProblems({ grossWeightKg: "40400", moisture: "", kor: "", nutCount: "" }, 500)).toEqual({});
-    expect(Object.keys(lotWeighingProblems({ grossWeightKg: "40400", moisture: "9", kor: "", nutCount: "" }, 500)).sort()).toEqual(["kor", "nutCount"]);
+  it("weighs a transfer lot without its quality, but takes all of it or none", () => {
+    expect(lotWeighingProblems({ grossWeightKg: "40400", moisture: "", nutCount: "" }, 500)).toEqual({});
+    expect(Object.keys(lotWeighingProblems({ grossWeightKg: "40400", moisture: "9", nutCount: "" }, 500)).sort()).toEqual(["goodKernelG", "immatureG", "nutCount", "spottedG"]);
+  });
+
+  it("lets a lot from before the cut test keep its typed KOR, until grams are given", () => {
+    expect(lotWeighingProblems({ grossWeightKg: "40400", moisture: "9", nutCount: "180" }, 500, true)).toEqual({});
+    expect(Object.keys(lotWeighingProblems({ grossWeightKg: "40400", moisture: "9", nutCount: "180", goodKernelG: "243" }, 500, true)).sort()).toEqual(["immatureG", "spottedG"]);
   });
 
   it("holds a weighed lot with no quality until it has one", () => {

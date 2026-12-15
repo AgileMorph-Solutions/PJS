@@ -8,7 +8,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import { buildApp } from "../src/app.js";
 import { hashPassword } from "../src/auth/password.js";
-import { createTransferLot, deleteTransferLot, getTransferLot, updateTransferLot, weighTransferLot } from "../src/services/transferLots.js";
+import { createTransferLot, deleteTransferLot, getTransferLot, sendTransferLotToQfs, updateTransferLot, weighTransferLot } from "../src/services/transferLots.js";
 import { createTransfer, dispatchTransfer, getTransfer, receiveTransfer } from "../src/services/transfers.js";
 import { startTransferReceptions } from "../src/services/transferReceptions.js";
 import { createReceipt, finaliseBin, getReceipt, setBranch, setStageFields, type WriteOpts } from "../src/services/receipts.js";
@@ -54,7 +54,7 @@ const CREW = { whReceiptNo: "9001", transporter: "KONE & FILS", driver: "Kone", 
 /** A lot of 300 bags from BIN_A and 200 from BIN_B, weighed at 41,500 kg on the scale: 41,000 kg net. */
 async function weighedLot() {
   const lot = await createTransferLot({ warehouse: U, lotDate: D, bins: [{ binCode: BIN_A, bags: 300 }, { binCode: BIN_B, bags: 200 }] });
-  return weighTransferLot(lot.id, { grossWeightKg: "41500", moisture: "9,5", kor: "46", nutCount: "180" });
+  return weighTransferLot(lot.id, { grossWeightKg: "41500", moisture: "9,5", goodKernelG: "243", immatureG: "4", spottedG: "22", nutCount: "180" });
 }
 
 /** A BKT carrying `bags` of `lotId`, dispatched with the loaded weight its pieces add up to (net + 1 kg a bag). */
@@ -126,18 +126,33 @@ describe("making a lot out of Bins", () => {
 describe("weighing a lot", () => {
   it("records the scale's weight and quality; the net and each Bin's share by bags are worked out", async () => {
     const lot = await weighedLot();
-    expect(lot).toMatchObject({ grossWeightKg: 41500, netKg: 41000, moisture: 9.5, kor: 46, nutCount: 180, status: "ready", leftKg: 41000 });
+    expect(lot).toMatchObject({ grossWeightKg: 41500, netKg: 41000, moisture: 9.5, kor: 45.15, nutCount: 180, status: "ready", leftKg: 41000 });
     expect(lot.bins.map((b) => b.netKg)).toEqual([24600, 16400]);
+  });
+
+  it("keeps the cut test's grams and works KOR out from them, never typed (14 Dec 2026)", async () => {
+    const lot = await weighedLot();
+    expect(lot.cutTest).toMatchObject({ goodKernelG: 243, immatureG: 4, spottedG: 22, oilG: null, shellG: null });
+    expect(lot.kor).toBe(45.15);
+  });
+
+  it("lets a lot from before the cut test keep its typed KOR when only its weight is corrected", async () => {
+    const lot = await createTransferLot({ warehouse: U, lotDate: D, bins: [{ binCode: BIN_A, bags: 50 }] });
+    await prisma.transferLot.update({ where: { id: lot.id }, data: { grossWeightKg: 4050, moisture: 9, kor: 47, nutCount: 180 } });
+    const after = await weighTransferLot(lot.id, { grossWeightKg: "4100", moisture: "9", nutCount: "180" });
+    expect(after).toMatchObject({ grossWeightKg: 4100, kor: 47, status: "ready" });
+    // Once grams are given, KOR is theirs.
+    expect((await weighTransferLot(lot.id, { grossWeightKg: "4100", moisture: "9", nutCount: "180", goodKernelG: "243", immatureG: "4", spottedG: "22" })).kor).toBe(45.15);
   });
 
   it("refuses a weight lighter than the bags, a negative reading, or a missing one; saves an unusual one", async () => {
     const lot = await createTransferLot({ warehouse: U, lotDate: D, bins: [{ binCode: BIN_A, bags: 500 }] });
-    const ok = { grossWeightKg: "41500", moisture: "9.5", kor: "46", nutCount: "180" };
+    const ok = { grossWeightKg: "41500", moisture: "9.5", goodKernelG: "243", immatureG: "4", spottedG: "22", nutCount: "180" };
     await expect(weighTransferLot(lot.id, { ...ok, grossWeightKg: "400" })).rejects.toThrow(/Weight on the scale: Must be more than 500 kg: the empty bags alone weigh that/);
     await expect(weighTransferLot(lot.id, { ...ok, grossWeightKg: "-41500" })).rejects.toThrow(/Can't be negative/);
     await expect(weighTransferLot(lot.id, { ...ok, moisture: "-1" })).rejects.toThrow(/Moisture: Can't be negative/);
     await expect(weighTransferLot(lot.id, { ...ok, nutCount: "" })).rejects.toThrow(/Nut count: Required/);
-    await expect(weighTransferLot(lot.id, { ...ok, kor: "forty" })).rejects.toThrow(/KOR: "forty" isn't a number/);
+    await expect(weighTransferLot(lot.id, { ...ok, goodKernelG: "forty" })).rejects.toThrow(/Good kernel \(g\): "forty" isn't a number/);
     expect((await getTransferLot(lot.id))!.status).toBe("waiting_weight");
     // 50 kg a bag is far from 80, but any weight that leaves some RCN saves (the form suggests one instead of warning).
     expect((await weighTransferLot(lot.id, { ...ok, grossWeightKg: "25500" })).netKg).toBe(25000);
@@ -149,7 +164,7 @@ describe("weighing a lot", () => {
     const [a0, b0] = [await kgOf(BIN_A), await kgOf(BIN_B)];
     const lot = await createTransferLot({ warehouse: U, lotDate: D, bins: [{ binCode: BIN_A, bags: 30 }, { binCode: BIN_B, bags: 20 }] });
     expect([await kgOf(BIN_A), await kgOf(BIN_B)]).toEqual([a0, b0]);
-    await weighTransferLot(lot.id, { grossWeightKg: "4050", moisture: "9", kor: "46", nutCount: "180" });
+    await weighTransferLot(lot.id, { grossWeightKg: "4050", moisture: "9", goodKernelG: "243", immatureG: "4", spottedG: "22", nutCount: "180" });
     expect([await kgOf(BIN_A), await kgOf(BIN_B)]).toEqual([a0 - 2400, b0 - 1600]);
     const out = (await siteBinStock(names)).get(BIN_A)!.movements.find((m) => m.ref === lot.lotNo)!;
     expect(out).toMatchObject({ kind: "lot_out", kg: -2400, lotNo: lot.lotNo });
@@ -163,12 +178,25 @@ describe("loading lots on trucks", () => {
   it("puts a piece of a lot on a truck, its weight shared by bags and its quality from the weighing", async () => {
     const lot = await weighedLot();
     const t = await sendOnTruck([{ lotId: lot.id, bags: 430 }], "TL-RIG-1");
-    expect(t.lines[0]).toMatchObject({ transferLotId: lot.id, transferLotNo: lot.lotNo, bags: 430, netWeightKg: 35260, moisture: 9.5, kor: 46, nutCount: 180, receiptId: null });
+    expect(t.lines[0]).toMatchObject({ transferLotId: lot.id, transferLotNo: lot.lotNo, bags: 430, netWeightKg: 35260, moisture: 9.5, kor: 45.15, nutCount: 180, receiptId: null });
     // Every BKT comes out of a Bin (25 Nov 2026: the list's From Bin showed none for a lot line). The line names its lot's
     // Bins, while its own binCode stays empty: a set binCode would be read as a whole-Bin load and leave the Bin twice.
     expect(t.lines[0]).toMatchObject({ transferLotBins: [BIN_A, BIN_B], binCode: null });
     expect(t.variance).toMatchObject({ bagsDispatched: 430, netDispatchedKg: 35260 });
     expect(await getTransferLot(lot.id)).toMatchObject({ status: "part_loaded", leftBags: 70, leftKg: 5740 });
+  });
+
+  it("leaves with the lot's own quality: a different one typed at dispatch is refused, the same one is fine (14 Dec 2026)", async () => {
+    const lot = await weighedLot();
+    const t = await createTransfer({ transferDate: D, fromWarehouse: U, toWarehouse: C, lines: [{ transferLotId: lot.id, bags: 100 }] });
+    const lineId = t.lines[0]!.id;
+    const gross = (t.lines[0]!.netWeightKg ?? 0) + 100;
+    await expect(dispatchTransfer(t.id, { ...CREW, truckNo: "TL-RIG-Q1", dispatchedGrossKg: gross, lines: [{ lineId, moisture: "8", kor: "45.15", nutCount: "180" }] }))
+      .rejects.toThrow(/leaves with the quality recorded on the lot/);
+    const sent = await dispatchTransfer(t.id, { ...CREW, truckNo: "TL-RIG-Q1", dispatchedGrossKg: gross, lines: [{ lineId, moisture: "9.5", kor: "45.15", nutCount: "180" }] });
+    expect(sent.lines[0]).toMatchObject({ moisture: 9.5, kor: 45.15, nutCount: 180 });
+    // On a truck, its quality left with it: sending it to the QFS team is refused, and the refusal says so (not "deleted").
+    await expect(sendTransferLotToQfs(lot.id, { actor: { id: "x", via: "direct" } })).rejects.toThrow(/already on a truck or put back, so its quality stays as it left/);
   });
 
   it("sends the rest on the next truck, and never more than is left", async () => {
@@ -219,7 +247,7 @@ describe("loading lots on trucks", () => {
     await sendOnTruck([{ lotId: lot.id, bags: 100 }], "TL-RIG-4");
     const bm: WriteOpts = { actor: { id: "x", via: "direct", role: "branch_manager" } };
     await expect(updateTransferLot(lot.id, { lotNo: "LOT-TLU1-2033-0900" }, bm)).rejects.toThrow(/already on BKT-.*only the Warehouse Incharge or an Admin can change it/);
-    await expect(weighTransferLot(lot.id, { grossWeightKg: "1", moisture: "1", kor: "1", nutCount: "1" }, bm)).rejects.toThrow(/only the Warehouse Incharge or an Admin can change it/);
+    await expect(weighTransferLot(lot.id, { grossWeightKg: "1", moisture: "1", goodKernelG: "1", immatureG: "1", spottedG: "1", nutCount: "1" }, bm)).rejects.toThrow(/only the Warehouse Incharge or an Admin can change it/);
     // The Incharge may (26 Nov 2026): the lot's number is theirs to correct.
     expect((await updateTransferLot(lot.id, { lotNo: "LOT-TLU1-2033-0900" }, await sender())).lotNo).toBe("LOT-TLU1-2033-0900");
     await expect(deleteTransferLot(lot.id)).rejects.toThrow(/can't be deleted/);
@@ -249,10 +277,12 @@ async function receive(id: string, { bags, loaded, empty }: { bags: number; load
   const f = String(++fiche);
   await setStageFields(id, "n-verify", { "FICHE CODE": f, FICHE: f, ORIGIN }, as);
   await setStageFields(id, "n-gross", { "Loaded truck weight (kg)": String(loaded), "Tare / empty truck weight (kg)": String(empty) }, as);
-  // One set of readings, KOR typed: no cut test and no second "final" readings on a truck from the Unit warehouse.
-  await setStageFields(id, "n-qfs", { "Sample moisture (%)": "9.6", "Sample nut count": "182", KOR: "46.2" }, as);
+  // The same quality step as a supplier truck (14 Dec 2026): KOR from the cut test, then the final readings after unloading.
+  const cutTest = (panel: "Sample" | "Final") => ({ [`${panel} moisture (%)`]: "9.6", [`${panel} nut count`]: "182", [`${panel} – Good Kernel (g)`]: "250", [`${panel} – Immature (g)`]: "12", [`${panel} – Spotted (g)`]: "12" });
+  await setStageFields(id, "n-qfs", cutTest("Sample"), as);
   await setBranch(id, "n-qfs", "pass", undefined, as);
   await setStageFields(id, "n-unload", { "BON SACS (good bags)": String(bags), "HUMID SACS (damp bags)": "0", "Sacs déchirés (torn bags)": "0", "Reconditioning of torn bags": "0", "New Jute Bag Used": "3" }, as);
+  await setStageFields(id, "n-qfs", cutTest("Final"), as);
   await setStageFields(id, "n-bin", { "Bin Number": BIN_C, "Basis for allocation (moisture / quality / KOR / space)": "KOR", "Finalised (same day / next day)": "Same day" }, as);
   const u = await prisma.user.findUniqueOrThrow({ where: { username: "tltest-receiver" }, select: { id: true, displayName: true } });
   await finaliseBin(id, u);
@@ -270,7 +300,7 @@ describe("Reception at the Central warehouse: a truck from the Unit warehouse, s
     expect(await startTransferReceptions(t.id, await receiver())).toEqual(ids);
     const r = (await getReceipt(ids[0]!))!;
     expect(r).toMatchObject({ supplierName: "", lbaCode: "", vehicleNo: "TLRIG5", warehouse: C });
-    expect(r.transfer).toMatchObject({ transferId: t.id, fromWarehouse: U, truckNo: "TLRIG5", transporter: CREW.transporter, sent: { bags: 300, netKg: 24600, moisture: 9.5, kor: 46, nutCount: 180 } });
+    expect(r.transfer).toMatchObject({ transferId: t.id, fromWarehouse: U, truckNo: "TLRIG5", transporter: CREW.transporter, sent: { bags: 300, netKg: 24600, moisture: 9.5, kor: 45.15, nutCount: 180 } });
     expect(r.stageData["n-gate"]).toMatchObject({ "DATE OF ARRIVAL": expect.any(String), "VEHICLE NO.": "TLRIG5", "WH LOCATION": C });
     expect((await getTransfer(t.id))!.state).toBe("receiving");
   });
@@ -292,13 +322,12 @@ describe("Reception at the Central warehouse: a truck from the Unit warehouse, s
     expect(lot).toMatchObject({ kg: 24600, state: "in_bin", lotNo: done.lotNo });
   });
 
-  it("refuses the supplier's, the payment's and the cut test's fields on it, and takes its own", async () => {
+  it("refuses the supplier's and the payment's fields on it, and takes its own and a supplier truck's quality readings", async () => {
     const t = await sendOnTruck([{ lotId: (await weighedLot()).id, bags: 100 }], "TL-RIG-7");
     const [id] = await startTransferReceptions(t.id, await receiver());
     await setStageFields(id!, "n-gate", { "Laisse-Passer Entree (Yakro)": "153" }, await receiver());
     expect((await getReceipt(id!))!.stageData["n-gate"]?.["Laisse-Passer Entree (Yakro)"]).toBe("153");
-    await expect(setStageFields(id!, "n-qfs", { "Sample – Good Kernel (g)": "250" }, await receiver())).rejects.toThrow(/one set of quality readings/);
-    await expect(setStageFields(id!, "n-qfs", { "Final moisture (%)": "9" }, await receiver())).rejects.toThrow(/not recorded for a truck from the Unit warehouse/);
+    await expect(setStageFields(id!, "n-qfs", { KOR: "46" }, await receiver())).rejects.toThrow(/KOR is calculated/);
     await expect(setStageFields(id!, "n-verify", { "SUPPLIERS NAME": "SOMEONE" }, await receiver())).rejects.toThrow(/not recorded for a truck from the Unit warehouse/);
     await expect(setStageFields(id!, "n-gate", { "CREDIT/CASH": "CASH" }, await receiver())).rejects.toThrow(/not recorded/);
   });
@@ -335,12 +364,12 @@ describe("over HTTP: each warehouse writes only its own half", () => {
     const made = await as("sender", "POST", "/api/transfer-lots", { lotDate: D, bins: [{ binCode: BIN_A, bags: 40 }] });
     expect(made.statusCode).toBe(201);
     const id = made.json().id;
-    expect((await as("other", "POST", `/api/transfer-lots/${id}/weighing`, { grossWeightKg: 3240, moisture: 9, kor: 46, nutCount: 180 })).statusCode).toBe(403);
+    expect((await as("other", "POST", `/api/transfer-lots/${id}/weighing`, { grossWeightKg: 3240, moisture: 9, goodKernelG: 243, immatureG: 4, spottedG: 22, nutCount: 180 })).statusCode).toBe(403);
     expect((await as("bm", "GET", `/api/transfer-lots?warehouse=${U}`)).statusCode).toBe(403);
-    const bad = await as("sender", "POST", `/api/transfer-lots/${id}/weighing`, { grossWeightKg: -3240, moisture: 9, kor: 46, nutCount: 180 });
+    const bad = await as("sender", "POST", `/api/transfer-lots/${id}/weighing`, { grossWeightKg: -3240, moisture: 9, goodKernelG: 243, immatureG: 4, spottedG: 22, nutCount: 180 });
     expect(bad.statusCode).toBe(422);
     expect(bad.json().error).toMatch(/Can't be negative/);
-    expect((await as("sender", "POST", `/api/transfer-lots/${id}/weighing`, { grossWeightKg: 3240, moisture: 9, kor: 46, nutCount: 180 })).json().status).toBe("ready");
+    expect((await as("sender", "POST", `/api/transfer-lots/${id}/weighing`, { grossWeightKg: 3240, moisture: 9, goodKernelG: 243, immatureG: 4, spottedG: 22, nutCount: 180 })).json().status).toBe("ready");
   });
 
   it("only the receiving warehouse starts a truck's reception", async () => {
@@ -438,12 +467,13 @@ describe("An Admin or the Incharge corrects a BKT and a lot on a truck", () => {
   });
 
   it("lets an Admin correct a lot on a truck: its weighing reaches the truck's lines, its total bags stay what was weighed", async () => {
-    const lot = await weighedLot(); // 300 + 200 bags, moisture 9.5, KOR 46, 180 nuts
+    const lot = await weighedLot(); // 300 + 200 bags, moisture 9.5, KOR 45.15 (GK 243, immature 4, spotted 22), 180 nuts
     const t = await sendOnTruck([{ lotId: lot.id, bags: 100 }], "TL-RIG-E7");
-    const res = await as("admin", "POST", `/api/transfer-lots/${lot.id}/weighing`, { grossWeightKg: "42000", moisture: "9", kor: "47", nutCount: "185" });
+    const res = await as("admin", "POST", `/api/transfer-lots/${lot.id}/weighing`, { grossWeightKg: "42000", moisture: "9", goodKernelG: "250", immatureG: "4", spottedG: "22", nutCount: "185" });
     expect(res.statusCode, res.body).toBe(200);
     const line = (await getTransfer(t.id))!.lines[0]!;
-    expect(line).toMatchObject({ netWeightKg: 8300, moisture: 9, kor: 47, nutCount: 185 }); // 41,500 net × 100/500
+    // KOR follows the corrected cut test: (250 + ½ × 26) × 0.17637 = 46.39.
+    expect(line).toMatchObject({ netWeightKg: 8300, moisture: 9, kor: 46.39, nutCount: 185 }); // 41,500 net × 100/500
     // The Bins may be corrected, the total can't change under the truck.
     expect((await as("admin", "PATCH", `/api/transfer-lots/${lot.id}`, { bins: [{ binCode: BIN_A, bags: 250 }, { binCode: BIN_B, bags: 250 }] })).statusCode).toBe(200);
     expect((await as("admin", "PATCH", `/api/transfer-lots/${lot.id}`, { bins: [{ binCode: BIN_A, bags: 300 }, { binCode: BIN_B, bags: 250 }] })).json().error).toMatch(/keep the total at 500/);

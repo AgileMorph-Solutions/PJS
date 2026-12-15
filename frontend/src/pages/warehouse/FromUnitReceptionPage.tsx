@@ -12,7 +12,8 @@ import { lineLabel, n } from "../../components/transfers/TransferPanel";
 import { formatKg } from "../../components/production/batchUi";
 import { useDownstreamStatus, useTracking } from "../../state/TrackingContext";
 import { useReceptionSources } from "../../state/useReceptionSources";
-import { useSite, useSwitchSite } from "../../state/SiteContext";
+import { useSite, useSiteNameOf, useSwitchSite } from "../../state/SiteContext";
+import { AllWarehousesNote } from "../../components/AllWarehousesNote";
 import { useCanEditDirectly } from "../../state/AuthContext";
 import { deriveStatus, computeDashboardCounts, ALL_STATUSES, STATUS_LABELS } from "../../domain/receiptStatus";
 import { api } from "../../repository/api";
@@ -29,7 +30,10 @@ const icon = (name: string) => <span className="material-symbols-outlined">{name
 export function FromUnitReceptionPage() {
   const site = useSite();
   const switchSite = useSwitchSite();
-  const canEdit = useCanEditDirectly();
+  const mayEdit = useCanEditDirectly();
+  // All warehouses: read only (14 Dec 2026), so no "Receive truck".
+  const canEdit = mayEdit && !site.all;
+  const siteNameOf = useSiteNameOf();
   const navigate = useNavigate();
   const { refresh } = useTracking();
   const { status: downstreamStatus } = useDownstreamStatus(site.warehouseName);
@@ -66,7 +70,7 @@ export function FromUnitReceptionPage() {
     }
   }
 
-  if (site.type !== "CENTRAL") {
+  if (site.type !== "CENTRAL" && !site.all) {
     return (
       <div className="space-y-3">
         <PageHeader kicker={`${site.label} · ${site.sublabel}`} title="Reception" />
@@ -80,6 +84,7 @@ export function FromUnitReceptionPage() {
     { label: "BKT", filter: { value: (t) => t.id, kind: "select" }, nowrap: true, render: (t) => <span className="font-mono text-[12px]">{t.id}</span> },
     { label: "Dispatched", filter: { value: (t) => t.dispatchedAt, kind: "date" }, nowrap: true, render: (t) => (t.dispatchedAt ? formatDate(t.dispatchedAt) : "-") },
     { label: "From", filter: { value: (t) => t.fromWarehouse, kind: "select" }, render: (t) => t.fromWarehouse },
+    ...(site.all ? [{ label: "To", filter: { value: (t: TransferRequest) => siteNameOf(t.toWarehouse), kind: "select" as const }, render: (t: TransferRequest) => siteNameOf(t.toWarehouse) }] : []),
     { label: "Truck", filter: { value: (t) => t.truckNo, kind: "select" }, nowrap: true, render: (t) => t.truckNo ?? "-" },
     { label: "Driver", filter: { value: (t) => t.driver, kind: "select" }, render: (t) => [t.driver, t.driverPhone].filter(Boolean).join(" · ") || "-" },
     { label: "Lots on it", filter: { value: (t) => t.lines.map(lineLabel).join(", "), kind: "select" }, render: (t) => `${t.lines.map(lineLabel).join(", ")} (${t.lines.length === 1 ? "1 reception" : `${t.lines.length} receptions`})` },
@@ -104,6 +109,8 @@ export function FromUnitReceptionPage() {
 
       {error && <p role="alert" className="px-1 mb-4 text-[13px] text-danger-700">{error}</p>}
 
+      {site.all && mayEdit && <div className="mb-5"><AllWarehousesNote toAdd="receive a truck" /></div>}
+
       <section className="space-y-3 mb-6">
         <h2 className="text-[17px] font-bold text-warmstone-900">Trucks on the road ({onTheRoad.length})</h2>
         <DataTable columns={roadColumns} rows={onTheRoad} keyFn={(t) => t.id} emptyTitle="No truck on its way" emptyHint="A truck shows here once the Unit warehouse dispatches it." />
@@ -127,7 +134,7 @@ export function FromUnitReceptionPage() {
       </FilterBar>
 
       <DataTable
-        columns={receiptColumns(site.stores.length > 1, downstreamStatus, undefined, true)}
+        columns={receiptColumns(site.stores.length > 1, downstreamStatus, undefined, true, site.all ? siteNameOf : undefined)}
         rows={rows}
         keyFn={(r) => r.id}
         rowHref={(r) => `/${site.slug}/receipts/${r.id}`}

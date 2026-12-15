@@ -258,7 +258,7 @@ describe("Cooking (Phase 3)", () => {
     expect((await call("pi", "POST", "/factory-lots/ANG26G16/cooling")).json().coolingAt).toBe("2026-07-20T07:00");
     // QC-4 is on the QFS Officer's Quality checks page at once, filled there: no link into the production run (10 Dec 2026).
     const qc4 = (await qualityChecks(SITE, qfsId)).items.find((i) => i.key === "qc4-ANG26G16");
-    expect(qc4).toMatchObject({ state: "to_do", link: { kind: "lot_check", runCode: "PR-FLT-2026-001", lotCode: "ANG26G16", entryKinds: ["qc4"] }, context: "Cooling silos: B1 · cooking finished 20/07/2026 07:00" });
+    expect(qc4).toMatchObject({ state: "to_do", link: { kind: "run", runCode: "PR-FLT-2026-001", stage: "cooking", check: { kind: "entry", lotCode: "ANG26G16", entryKinds: ["qc4"] } }, context: "Cooling silos: B1 · cooking finished 20/07/2026 07:00" });
   });
 
   it("Cooking finished needs a stopped load to take its time from", async () => {
@@ -285,8 +285,8 @@ describe("Cooking (Phase 3)", () => {
     // Every QFS production check is on the Quality checks page, with its own form: they open no production page (10 Dec 2026).
     const items = (await qualityChecks(SITE, qfsId)).items;
     expect(items.find((i) => i.key === "qc4-ANG26G16")).toBeUndefined();
-    expect(items.find((i) => i.key === "shelling-ANG26G16")).toMatchObject({ state: "to_do", link: { kind: "lot_check", lotCode: "ANG26G16", entryKinds: ["qc5_frequency", "qc5_capacity", "qty1", "qc6"] } });
-    expect(items.find((i) => i.key === "silos-PR-FLT-2026-001")).toMatchObject({ state: "to_do", link: { kind: "silo_check", runCode: "PR-FLT-2026-001" } });
+    expect(items.find((i) => i.key === "shelling-ANG26G16")).toMatchObject({ state: "to_do", link: { kind: "run", stage: "shelling", check: { kind: "entry", lotCode: "ANG26G16", entryKinds: ["qc5_frequency", "qc5_capacity", "qty1", "qc6"] } } });
+    expect(items.find((i) => i.key === "silos-PR-FLT-2026-001")).toMatchObject({ state: "to_do", link: { kind: "run", runCode: "PR-FLT-2026-001", stage: "intake", check: { kind: "silo", size: "" } } });
     expect(items.filter((i) => i.section === "production" && i.link.kind === "run")).toEqual([]);
     // Passed: no second QC-4 (10 Dec 2026), from the Incharge or QFS.
     expect((await entry("pi", "ANG26G16", qc4Ok)).json().error).toMatch(/has passed its QC-4 already: it is ready for shelling/);

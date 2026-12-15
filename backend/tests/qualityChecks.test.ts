@@ -60,6 +60,7 @@ const cookies: Record<string, string> = {};
 async function cleanup() {
   await prisma.qualitySubmission.deleteMany({ where: { warehouse: { in: [UNIT, UNIT_STORE, CENTRAL] } } });
   await prisma.dryingBatch.deleteMany({ where: { warehouseSite: { in: [UNIT, CENTRAL] } } });
+  await prisma.qualityRequest.deleteMany({ where: { warehouse: UNIT } });
   await prisma.transferLot.deleteMany({ where: { warehouse: UNIT } });
   await prisma.warehouseActivityLedgerEntry.deleteMany({ where: { warehouse: { in: [UNIT, UNIT_STORE] } } });
   await prisma.receipt.deleteMany({ where: { warehouse: { in: [UNIT, UNIT_STORE] } } });
@@ -70,7 +71,7 @@ async function cleanup() {
   await prisma.warehouse.deleteMany({ where: { name: { in: [UNIT, CENTRAL] } } });
 }
 
-const call = (who: string, method: "GET" | "POST", url: string, payload?: unknown) =>
+const call = (who: string, method: "GET" | "POST" | "DELETE", url: string, payload?: unknown) =>
   app.inject({ method, url, payload: payload as object | undefined, headers: { cookie: cookies[who]!, ...(payload ? { "content-type": "application/json" } : {}) } });
 const list = async (who = "qfs"): Promise<QualityChecksView> => (await call(who, "GET", "/api/quality-checks")).json();
 const find = async (pred: (i: QualityCheckItem) => boolean, who = "qfs") => (await list(who)).items.find(pred);
@@ -110,6 +111,16 @@ describe("the QFS Officer's list", () => {
   it("is open to the warehouse's Incharge to read (26 Nov 2026), who still can't send a check", async () => {
     expect((await list("wi"))).toMatchObject({ warehouse: UNIT, sections: ["reception", "drying", "transfer_lot"] });
     expect((await call("wi", "POST", "/api/quality-submissions", { kind: "transfer_lot", targetId: "1", values: { moisture: "9" } })).statusCode).toBe(403);
+  });
+});
+
+// 14 Dec 2026, user: the QFS Officer opens no truck page, so a truck's check says which readings it is, and its form opens on the list.
+describe("a truck's check, filled in on the Quality checks page", () => {
+  it("says it is the final readings, so the right half of the QFS form opens there", async () => {
+    const r = await createReceipt(UNIT, "2026-11-02");
+    await setBranch(r.id, "n-qfs", "pass");
+    const item = (await list()).items.find((i: { key: string }) => i.key === `rec-final-${r.id}`);
+    expect(item).toMatchObject({ section: "reception", state: "to_do", link: { kind: "receipt", receiptId: r.id, stageId: "n-qfs", check: "final" } });
   });
 });
 
@@ -159,12 +170,71 @@ describe("a transfer lot's quality, by the QFS Officer", () => {
     const lot = (await call("wi", "POST", "/api/transfer-lots", { warehouse: UNIT, lotDate: "2026-11-20", bins: [{ binCode: BIN, bags: 50 }] })).json();
     const weighed = (await call("wi", "POST", `/api/transfer-lots/${lot.id}/weighing`, { grossWeightKg: "4050" })).json();
     expect(weighed).toMatchObject({ status: "waiting_quality", moisture: null });
-    expect(await find((i) => i.key === `transfer_lot-${lot.id}`)).toMatchObject({ section: "transfer_lot", reference: `Transfer lot ${lot.lotNo}`, link: { place: { kind: "transfers" } } });
+    // Not the QFS Officer's until the Incharge sends it (14 Dec 2026): nothing on their list, and nothing they can send.
+    expect(await find((i) => i.key === `transfer_lot-${lot.id}`)).toBeUndefined();
+    expect((await call("qfs", "POST", "/api/quality-submissions", { kind: "transfer_lot", targetId: String(lot.id), values: { moisture: "9", goodKernelG: "243", immatureG: "4", spottedG: "22", nutCount: "190" } })).json().error).toMatch(/hasn't sent .* to the QFS team/);
+    expect((await call("qfs", "POST", "/api/quality-requests", { kind: "transfer_lot", scope: { kind: "lot", lotId: String(lot.id) } })).statusCode).toBe(403);
+    expect((await call("wi", "POST", "/api/quality-requests", { kind: "transfer_lot", scope: { kind: "lot", lotId: String(lot.id) } })).statusCode).toBe(200);
+    expect(await find((i) => i.key === `transfer_lot-${lot.id}`)).toMatchObject({ section: "transfer_lot", reference: `Transfer lot ${lot.lotNo}`, link: { place: { kind: "transfers" } }, live: { by: expect.any(String) } });
 
-    expect((await call("qfs", "POST", "/api/quality-submissions", { kind: "transfer_lot", targetId: String(lot.id), values: { moisture: "9" } })).json().error).toMatch(/KOR: Required/);
-    const sent = (await call("qfs", "POST", "/api/quality-submissions", { kind: "transfer_lot", targetId: String(lot.id), values: { moisture: "9", kor: "47", nutCount: "190" } })).json();
+    expect((await call("qfs", "POST", "/api/quality-submissions", { kind: "transfer_lot", targetId: String(lot.id), values: { moisture: "9" } })).json().error).toMatch(/Good kernel \(g\): Required/);
+    const sent = (await call("qfs", "POST", "/api/quality-submissions", { kind: "transfer_lot", targetId: String(lot.id), values: { moisture: "9", goodKernelG: "243", immatureG: "4", spottedG: "22", nutCount: "190" } })).json();
     expect((await call("wi", "POST", `/api/quality-submissions/${sent.id}/approve`)).statusCode).toBe(200);
-    expect((await call("wi", "GET", `/api/transfer-lots?warehouse=${UNIT}`)).json().find((l: { id: number }) => l.id === lot.id)).toMatchObject({ status: "ready", moisture: 9, kor: 47, nutCount: 190 });
+    // Approved: the lot has its quality and is no longer with the QFS team, and it can't be sent again.
+    expect((await call("wi", "GET", `/api/transfer-lots?warehouse=${UNIT}`)).json().find((l: { id: number }) => l.id === lot.id)).toMatchObject({ status: "ready", moisture: 9, kor: 45.15, nutCount: 190, qualityAsked: null });
+    expect((await call("wi", "POST", "/api/quality-requests", { kind: "transfer_lot", scope: { kind: "lot", lotId: String(lot.id) } })).json().error).toMatch(/already has its quality/);
+  });
+
+  it("handles each step of sending it: once, taken back, recorded by the Incharge, waiting, and deleted", async () => {
+    const ask = (id: number) => call("wi", "POST", "/api/quality-requests", { kind: "transfer_lot", scope: { kind: "lot", lotId: String(id) } });
+    const lotOf = async (id: number) => (await call("wi", "GET", `/api/transfer-lots?warehouse=${UNIT}`)).json().find((l: { id: number }) => l.id === id);
+    const lot = (await call("wi", "POST", "/api/transfer-lots", { warehouse: UNIT, lotDate: "2026-11-22", bins: [{ binCode: BIN, bags: 10 }] })).json();
+
+    // Sent twice (two clicks, two people) is one request; the lot carries who sent it.
+    const first = (await ask(lot.id)).json();
+    expect((await ask(lot.id)).json().id).toBe(first.id);
+    expect(await lotOf(lot.id)).toMatchObject({ qualityAsked: { id: first.id } });
+
+    // Taken back: off the QFS list, and the lot is no longer with them.
+    expect((await call("wi", "POST", `/api/quality-requests/${first.id}/cancel`)).statusCode).toBe(200);
+    expect(await lotOf(lot.id)).toMatchObject({ qualityAsked: null });
+    expect(await find((i) => i.key === `transfer_lot-${lot.id}`)).toBeUndefined();
+
+    // Sent again, then the Incharge records the quality: the QFS team's check is over.
+    const again = (await ask(lot.id)).json();
+    expect(again.id).not.toBe(first.id);
+    await call("wi", "POST", `/api/transfer-lots/${lot.id}/weighing`, { grossWeightKg: "810", moisture: "9", goodKernelG: "243", immatureG: "4", spottedG: "22", nutCount: "190" });
+    expect(await lotOf(lot.id)).toMatchObject({ qualityAsked: null, moisture: 9 });
+    expect(await find((i) => i.key === `transfer_lot-${lot.id}`)).toBeUndefined();
+
+    // A lot whose check waits for approval isn't sent again; a rejected one stays with the QFS team; deleting the lot ends it.
+    const other = (await call("wi", "POST", "/api/transfer-lots", { warehouse: UNIT, lotDate: "2026-11-22", bins: [{ binCode: BIN, bags: 10 }] })).json();
+    const asked = (await ask(other.id)).json();
+    const sent = (await call("qfs", "POST", "/api/quality-submissions", { kind: "transfer_lot", targetId: String(other.id), values: { moisture: "9", goodKernelG: "243", immatureG: "4", spottedG: "22", nutCount: "190" } })).json();
+    expect((await call("wi", "POST", `/api/quality-submissions/${sent.id}/reject`, { reason: "Wrong sample" })).statusCode).toBe(200);
+    expect(await lotOf(other.id)).toMatchObject({ qualityAsked: { id: asked.id } });
+    expect(await find((i) => i.key === `transfer_lot-${other.id}`)).toMatchObject({ state: "to_do" });
+    await call("qfs", "POST", "/api/quality-submissions", { kind: "transfer_lot", targetId: String(other.id), values: { moisture: "9", goodKernelG: "243", immatureG: "4", spottedG: "22", nutCount: "190" } });
+    expect((await prisma.qualityRequest.findUnique({ where: { id: asked.id } }))!.status).toBe("open");
+    expect((await call("wi", "DELETE", `/api/transfer-lots/${other.id}`)).statusCode).toBe(204);
+    expect((await prisma.qualityRequest.findUnique({ where: { id: asked.id } }))!.status).toBe("cancelled");
+  });
+
+  it("sends a lot with a wrong recorded quality to be measured again, never while a check waits, and withdraws a waiting check on delete", async () => {
+    const lot = (await call("wi", "POST", "/api/transfer-lots", { warehouse: UNIT, lotDate: "2026-11-23", bins: [{ binCode: BIN, bags: 10 }] })).json();
+    await call("wi", "POST", `/api/transfer-lots/${lot.id}/weighing`, { grossWeightKg: "810", moisture: "9", goodKernelG: "243", immatureG: "4", spottedG: "22", nutCount: "150" });
+    // Recorded, found wrong: sending empties it in the same step, so it never waits while carrying the old quality.
+    const sent = (await call("wi", "POST", `/api/transfer-lots/${lot.id}/send-to-qfs`)).json();
+    expect(sent).toMatchObject({ grossWeightKg: 810, moisture: null, kor: null, nutCount: null, status: "waiting_quality", qualityAsked: { id: expect.any(Number) } });
+    expect(Object.values(sent.cutTest).every((g) => g === null)).toBe(true);
+    expect((await call("wi", "POST", `/api/transfer-lots/${lot.id}/send-to-qfs`)).json().qualityAsked.id).toBe(sent.qualityAsked.id);
+    expect((await call("qfs", "POST", `/api/transfer-lots/${lot.id}/send-to-qfs`)).statusCode).toBe(403);
+
+    // The QFS Officer's check waits: not sent again until it is decided; deleting the lot withdraws it.
+    const check = (await call("qfs", "POST", "/api/quality-submissions", { kind: "transfer_lot", targetId: String(lot.id), values: { moisture: "9", goodKernelG: "243", immatureG: "4", spottedG: "22", nutCount: "190" } })).json();
+    expect((await call("wi", "POST", `/api/transfer-lots/${lot.id}/send-to-qfs`)).json().error).toMatch(/waiting for your approval/);
+    expect((await call("wi", "DELETE", `/api/transfer-lots/${lot.id}`)).statusCode).toBe(204);
+    expect(await prisma.qualitySubmission.findUnique({ where: { id: check.id } })).toMatchObject({ status: "cancelled", rejectReason: expect.stringMatching(/was deleted/) });
   });
 });
 
@@ -172,7 +242,8 @@ describe("a rejected quality check", () => {
   it("needs a reason, changes nothing, and comes back to its sender as rejected with the check to do again", async () => {
     const lot = (await call("wi", "POST", "/api/transfer-lots", { warehouse: UNIT, lotDate: "2026-11-21", bins: [{ binCode: BIN, bags: 20 }] })).json();
     await call("wi", "POST", `/api/transfer-lots/${lot.id}/weighing`, { grossWeightKg: "1620" });
-    const sent = (await call("qfs", "POST", "/api/quality-submissions", { kind: "transfer_lot", targetId: String(lot.id), values: { moisture: "9", kor: "46", nutCount: "185" } })).json();
+    await call("wi", "POST", "/api/quality-requests", { kind: "transfer_lot", scope: { kind: "lot", lotId: String(lot.id) } });
+    const sent = (await call("qfs", "POST", "/api/quality-submissions", { kind: "transfer_lot", targetId: String(lot.id), values: { moisture: "9", goodKernelG: "243", immatureG: "4", spottedG: "22", nutCount: "185" } })).json();
     expect((await call("wi", "POST", `/api/quality-submissions/${sent.id}/reject`, {})).json().error).toMatch(/reason is required/);
     expect((await call("wi", "POST", `/api/quality-submissions/${sent.id}/reject`, { reason: "Sample taken from the wrong bags" })).statusCode).toBe(200);
     expect((await prisma.transferLot.findUnique({ where: { id: lot.id } }))!.moisture).toBeNull();

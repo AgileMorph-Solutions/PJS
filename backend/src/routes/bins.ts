@@ -2,6 +2,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { getSiteBin, listSiteBins } from "../services/bins.js";
 import { startBinDrying, type StartBinDryingInput } from "../services/dryingBatches.js";
 import { addBinActivityEntry, setBinDryingDecision, updateBinActivityEntry } from "../services/binStages.js";
+import { moveBetweenBins } from "../services/binMoves.js";
+import type { BinMoveDraft } from "@anagroci/contract/domain/binMove";
 import { currentUser } from "../auth/plugin.js";
 import { scopedSite } from "../auth/scope.js";
 import { sendError } from "./receipts.js";
@@ -62,6 +64,17 @@ export async function binRoutes(app: FastifyInstance) {
     if (!/^\d+$/.test(id)) return reply.code(404).send({ error: "No such entry." });
     try {
       return await updateBinActivityEntry(names, code, Number(id), ((req.body ?? {}) as { fields?: Record<string, unknown> }).fields ?? {}, currentUser(req));
+    } catch (e) { return sendError(reply, e); }
+  });
+
+  // RCN moved from this Bin to another of the warehouse's: { toBin, kg, bags, date }. Answers the Bin as it now stands.
+  app.post("/api/bins/:code/moves", async (req, reply) => {
+    const names = await site(req, reply);
+    if (!names) return;
+    const { code } = req.params as { code: string };
+    try {
+      await moveBetweenBins(names, code, (req.body ?? {}) as BinMoveDraft, currentUser(req));
+      return reply.code(201).send(await getSiteBin(names, code));
     } catch (e) { return sendError(reply, e); }
   });
 

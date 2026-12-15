@@ -16,7 +16,7 @@
  *
  * The Central warehouse receives such a truck on its Truck Reception sheet (receiptSheet.ts: From BKT / Transfer Lot No).
  */
-import { normalizeLotNo, readNumber, TRANSFER_LOT_STATUS_LABELS } from "@anagroci/contract/domain/transferLot";
+import { normalizeLotNo, readNumber, TRANSFER_CUT_GRAMS, TRANSFER_LOT_STATUS_LABELS, type LotWeighingDraft, type TransferCutGram } from "@anagroci/contract/domain/transferLot";
 import { normalizeTransferId, yearOf } from "@anagroci/contract/domain/ids";
 import { normalizeTruckNo, TRANSFER_STATE_LABELS } from "@anagroci/contract/domain/transfers";
 import { listTransferLots, createTransferLotIn, updateTransferLotIn, weighTransferLotIn } from "../../services/transferLots.js";
@@ -79,7 +79,7 @@ export async function transferLotRows(site?: string[]): Promise<Record<string, u
   const lots = site ? await listTransferLots(site) : [];
   return lots.flatMap((l) => l.bins.map((b) => ({
     lotNo: l.lotNo, lotDate: l.lotDate, binCode: b.binCode, bags: b.bags, grossWeightKg: l.grossWeightKg,
-    moisture: l.moisture, kor: l.kor, nutCount: l.nutCount, remarks: l.remarks,
+    moisture: l.moisture, kor: l.kor, nutCount: l.nutCount, ...l.cutTest, remarks: l.remarks,
     netKg: l.netKg, onTrucks: [...new Set(l.pieces.map((p) => p.transferId))].join(" / ") || null, status: TRANSFER_LOT_STATUS_LABELS[l.status],
   })));
 }
@@ -93,7 +93,7 @@ interface LotOpData {
   /** Write the Bins / date / remarks (update only; a new lot always writes them). */
   lotChanged: boolean;
   /** Record the weight and quality, given as they will stand. */
-  weigh?: { grossWeightKg: string; moisture: string; kor: string; nutCount: string };
+  weigh?: LotWeighingDraft;
 }
 
 export async function planTransferLots(ctx: Ctx, sheet: ParsedSheet): Promise<SheetResult> {
@@ -113,7 +113,9 @@ export async function planTransferLots(ctx: Ctx, sheet: ParsedSheet): Promise<Sh
     const v = (k: string, what = "lot") => groupValue(group, k, what, errs);
     const lotDate = v("lotDate");
     const remarks = v("remarks");
-    const gross = v("grossWeightKg"), moisture = v("moisture"), kor = v("kor"), nutCount = v("nutCount");
+    // KOR is worked out from the grams (14 Dec 2026), so the file's KOR column is never read.
+    const gross = v("grossWeightKg"), moisture = v("moisture"), nutCount = v("nutCount");
+    const grams = Object.fromEntries(TRANSFER_CUT_GRAMS.map((k) => [k, v(k)])) as Record<TransferCutGram, string>;
     const bins = group.map((r) => ({ binCode: cell(r.cells, "binCode").toUpperCase(), bags: cell(r.cells, "bags"), row: r.rowNumber }));
     for (const b of bins) {
       if (!b.binCode) errs.push({ row: b.row, column: "binCode", message: "Enter the Bin the bags were taken from" });
@@ -141,17 +143,21 @@ export async function planTransferLots(ctx: Ctx, sheet: ParsedSheet): Promise<Sh
       const cmp = (k: string, file: string, now: { toString(): string } | number | null) => {
         if (file && !sameNumber(file, now === null ? null : Number(now))) weighChanges.push({ column: k, from: now === null ? "" : String(now), to: file });
       };
-      cmp("grossWeightKg", gross, existing.grossWeightKg); cmp("moisture", moisture, existing.moisture); cmp("kor", kor, existing.kor); cmp("nutCount", nutCount, existing.nutCount);
+      cmp("grossWeightKg", gross, existing.grossWeightKg); cmp("moisture", moisture, existing.moisture); cmp("nutCount", nutCount, existing.nutCount);
+      for (const k of TRANSFER_CUT_GRAMS) cmp(k, grams[k], existing[k]);
       if (weighChanges.length) {
         const keep = (file: string, now: { toString(): string } | number | null) => file || (now === null ? "" : String(now));
-        data.weigh = { grossWeightKg: keep(gross, existing.grossWeightKg), moisture: keep(moisture, existing.moisture), kor: keep(kor, existing.kor), nutCount: keep(nutCount, existing.nutCount) };
+        data.weigh = {
+          grossWeightKg: keep(gross, existing.grossWeightKg), moisture: keep(moisture, existing.moisture), nutCount: keep(nutCount, existing.nutCount),
+          ...Object.fromEntries(TRANSFER_CUT_GRAMS.map((k) => [k, keep(grams[k], existing[k])])),
+        };
         if (!data.weigh.grossWeightKg) noGross();
         changes.push(...weighChanges);
       }
     } else {
       if (!lotDate) errs.push({ row: first, column: "lotDate", message: "Enter the date the lot was made" });
-      if (gross) data.weigh = { grossWeightKg: gross, moisture, kor, nutCount };
-      else if (moisture || kor || nutCount) noGross();
+      if (gross) data.weigh = { grossWeightKg: gross, moisture, nutCount, ...grams };
+      else if (moisture || nutCount || Object.values(grams).some(Boolean)) noGross();
       changes.push({ column: "lotNo", from: "", to: lotNo || "(new)" });
     }
 

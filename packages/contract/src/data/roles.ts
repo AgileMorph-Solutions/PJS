@@ -189,6 +189,14 @@ export function canCorrectRecords(role: Role | null | undefined): boolean {
  * is also open to the Warehouse Incharge (26 Nov 2026, user), read-only: they see what is due and approve in Approvals.
  */
 export const QUALITY_CHECK_TAKERS: readonly Role[] = ["admin", "qfs_officer"];
+/**
+ * Roles whose whole app is the Quality checks page and their own submissions (14 Dec 2026, user: "the qfs just see the
+ * quality-checks, that's it … no production page, reception page"). Every check's form opens on that page, so they need
+ * no other screen. The API still lets them read the records a check is about: the form shows them.
+ */
+export const QUALITY_ONLY_ROLES: readonly Role[] = ["qfs_officer"];
+export const seesOnlyQualityChecks = (role: Role): boolean => QUALITY_ONLY_ROLES.includes(role);
+
 /** Who opens the Quality checks page. */
 export const QUALITY_CHECK_VIEWERS: readonly Role[] = ["admin", "qfs_officer", "warehouse_incharge"];
 

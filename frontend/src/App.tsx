@@ -16,6 +16,7 @@ import { PendingApprovalsProvider } from "./state/PendingApprovals";
 import { LiveUpdatesProvider } from "./state/LiveUpdates";
 import { APPROVERS } from "./config/nav";
 import { SiteLayout } from "./state/SiteContext";
+import { OneWarehouseOnly } from "./components/OneWarehouseOnly";
 import { ProductionFactoryLayout } from "./state/productionFactory";
 
 import { DashboardPage } from "./pages/DashboardPage";
@@ -44,6 +45,8 @@ import { DeliveryPlanDetailPage } from "./pages/warehouse/DeliveryPlanDetailPage
 import { WarehouseActivitiesPage } from "./pages/warehouse/WarehouseActivitiesPage";
 import { WarehouseActivityDetailPage } from "./pages/warehouse/WarehouseActivityDetailPage";
 import { TransfersPage } from "./pages/warehouse/TransfersPage";
+import { QualityOnlyGuard } from "./components/QualityOnlyGuard";
+import { TransferSummaryPage } from "./pages/warehouse/TransferSummaryPage";
 import { TransferDetailPage } from "./pages/warehouse/TransferDetailPage";
 import { FromUnitReceptionPage } from "./pages/warehouse/FromUnitReceptionPage";
 import { IssuedToProductionPage } from "./pages/warehouse/IssuedToProductionPage";
@@ -119,6 +122,7 @@ function LoadGate({ children }: { children: React.ReactNode }) {
 
 function AppRoutes() {
   return (
+        <QualityOnlyGuard>
           <Routes>
             <Route path="/" element={<HomeRoute />} />
 
@@ -132,30 +136,32 @@ function AppRoutes() {
                   legitimately show cross-site linked records by design (see ReceiptDetailPage's own
                   header comment and receiptLinks.ts, whose /links route deliberately never accepts
                   ?warehouse=). Only the breadcrumb reads useSite(). */}
-              <Route path="receipts/:id" element={<ReceiptDetailPage />} />
+              <Route path="receipts/:id" element={<OneWarehouseOnly><ReceiptDetailPage /></OneWarehouseOnly>} />
               {/* The QFS Officer's list of every quality check at their warehouse, by section (26 Nov 2026); the Incharge reads it too. */}
               <Route element={<RequireRole roles={[...QUALITY_CHECK_VIEWERS]} />}>
                 <Route path="quality-checks" element={<QualityChecksPage />} />
               </Route>
               <Route element={<RequireRole roles={REVIEWERS} />}>
                 {/* Static, so it wins over the open `receipts/:id` above - "batch" is never an id. */}
-                <Route path="receipts/batch" element={<BatchEntryPage />} />
-                <Route path="receipts/new/:id/:stageId" element={<IntakeWizardPage />} />
+                <Route path="receipts/batch" element={<OneWarehouseOnly><BatchEntryPage /></OneWarehouseOnly>} />
+                <Route path="receipts/new/:id/:stageId" element={<OneWarehouseOnly><IntakeWizardPage /></OneWarehouseOnly>} />
                 {/* Reception at a Central warehouse: trucks from the Unit warehouse (24 Nov 2026). Static, so it wins over receipts/:id. */}
                 <Route path="receipts/from-unit" element={<FromUnitReceptionPage />} />
-                <Route path="stock" element={<StockPage />} />
-                <Route path="drying" element={<DryingJobsPage />} />
+                <Route path="stock" element={<OneWarehouseOnly><StockPage /></OneWarehouseOnly>} />
+                <Route path="drying" element={<OneWarehouseOnly><DryingJobsPage /></OneWarehouseOnly>} />
                 <Route path="delivery-plans" element={<DeliveryPlansPage />} />
-                <Route path="delivery-plans/:id" element={<DeliveryPlanDetailPage />} />
+                <Route path="delivery-plans/:id" element={<OneWarehouseOnly><DeliveryPlanDetailPage /></OneWarehouseOnly>} />
                 <Route path="warehouse-activities" element={<WarehouseActivitiesPage />} />
-                <Route path="warehouse-activities/:binCode" element={<WarehouseActivityDetailPage />} />
+                <Route path="warehouse-activities/:binCode" element={<OneWarehouseOnly><WarehouseActivityDetailPage /></OneWarehouseOnly>} />
+                <Route path="warehouse-activities/:binCode/activities" element={<OneWarehouseOnly><WarehouseActivityDetailPage tab="activities" /></OneWarehouseOnly>} />
                 <Route path="transfers" element={<TransfersPage />} />
-                <Route path="transfers/:id" element={<TransferDetailPage />} />
+                <Route path="transfers/summary" element={<TransferSummaryPage />} />
+                <Route path="transfers/:id" element={<OneWarehouseOnly><TransferDetailPage /></OneWarehouseOnly>} />
                 <Route path="logs" element={<LogsPage />} />
               {/* Not in nav.ts (see its own comment) - reached from Reception's Downstream chips
                   and a receipt's "Linked records" card, same as the legacy /procurement/* URLs
                   below are reachable without a sidebar entry. */}
-                <Route path="dispatches" element={<DispatchesPage />} />
+                <Route path="dispatches" element={<OneWarehouseOnly><DispatchesPage /></OneWarehouseOnly>} />
               </Route>
             </Route>
 
@@ -257,6 +263,7 @@ function AppRoutes() {
 
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+        </QualityOnlyGuard>
   );
 }
 

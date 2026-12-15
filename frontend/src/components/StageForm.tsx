@@ -41,8 +41,6 @@ interface Props {
   issues?: Record<string, FieldIssue>;
   /** Set when the phase before this one isn't complete (contract domain/phaseGate.ts): shown above the fields, which are read-only. */
   lockedMessage?: string;
-  /** Field labels typed on this record though usually calculated (KOR on a truck from the Unit warehouse, which has no cut test). */
-  typed?: readonly string[];
 }
 
 /**
@@ -77,7 +75,7 @@ const isSystemField = (stageId: string, label: string): boolean =>
 /** Generic renderer driven entirely by a Stage's data — adding a stage later is a data change.
  * Presentational: `values` and `onFieldChange` let the same component back either a receipt record
  * field (ReceiptDetailPage) or a scratch draft (the intake wizard). */
-export function StageForm({ stage, values, derived, onFieldChange, onFieldBlur, readOnly: readOnlyProp, editable, notes, only, hidden, suggestions, warnings, choices, onChoicesOpen, issues, lockedMessage, typed }: Props) {
+export function StageForm({ stage, values, derived, onFieldChange, onFieldBlur, readOnly: readOnlyProp, editable, notes, only, hidden, suggestions, warnings, choices, onChoicesOpen, issues, lockedMessage }: Props) {
   const readOnly = readOnlyProp || Boolean(lockedMessage);
   const shown = stage.fields.filter((f) => (!only || only.includes(f.n)) && !hidden?.includes(f.n));
   const { single: spec, pairs } = pairSampleFinal(shown);
@@ -87,7 +85,7 @@ export function StageForm({ stage, values, derived, onFieldChange, onFieldBlur, 
   const render = (f: Stage["fields"][number]) => {
     // A calculation with a typed fallback locks the field only once it has a value to show (`derived` holds one
     // exactly when every input is recorded); one calculated only in the app (KOR) is never typed here at all.
-    const rule = typed?.includes(f.n) ? undefined : derivedRuleFor(stage.id, f.n);
+    const rule = derivedRuleFor(stage.id, f.n);
     const inForce = rule && !rule.editable && (!rule.fallbackToTyped || rule.calculatedOnlyInApp || derived?.[f.n] !== undefined);
     // Filled in by its formula but a person may change it (the bag totals): an ordinary box showing what is stored, so it
     // can be emptied while typing. The form saves the new total with each count (followingTotals); a cleared one refills on save.
@@ -112,7 +110,7 @@ export function StageForm({ stage, values, derived, onFieldChange, onFieldBlur, 
     const fieldReadOnly = readOnly && !(editable?.includes(f.n) && !lockedMessage);
     const note = notes?.[f.n] ?? (editableCalc
       ? editableCalc.formula
-      // Worked out by the server across the day's trucks while blank (contract dayClosingStock); a typed figure wins.
+      // Worked out by the server across the warehouse's trucks while blank (contract dayClosingStock); a typed figure wins.
       : isDayClosingStock(stage.id, f.n)
         ? DAY_CLOSING_STOCK_FORMULA
       : stage.id === "n-lot" && f.n === "Lot Number"

@@ -1,6 +1,8 @@
 import { WAREHOUSE_KINDS } from "./warehouseKinds.js";
 import { FINALISED_NEXT_DAY, FINALISED_SAME_DAY, FINALISED_WHEN_LABEL } from "../domain/binFinalise.js";
 
+export const STOCK_WAREHOUSE_TYPE = "Warehouse type (Village/Regional/Factory)";
+
 /**
  * Stage fields whose answer is one of a fixed list, picked from a dropdown instead of typed (client, Nov 2026: "if required
  * add a dropdown instead of a simple text field"). Only lists that are fixed in the spec, named by the field's own label.
@@ -16,14 +18,16 @@ export const STAGE_FIELD_CHOICES: Record<string, Record<string, readonly string[
     "Warehouse type (Village/Regional/Factory)": WAREHOUSE_KINDS.map((k) => k.label),
   },
   "n-bin": {
-    // The four bases the label itself names (Sept 2026 clarification: "moisture, quality, KOR, available space").
-    "Basis for allocation (moisture / quality / KOR / space)": ["Moisture", "Quality", "KOR", "Space"],
+    // The bases the label named (Sept 2026 clarification: "moisture, quality, KOR, available space"); on 15 Dec 2026 the user
+    // replaced Quality with Origin and added Certification. A truck that already holds "Quality" keeps it (see above).
+    "Basis for allocation (moisture / quality / KOR / space)": ["Moisture", "Origin", "KOR", "Space", "Certification"],
     // The two answers the label and the client's process notes name; picked by the person before finalising (Nov 2026).
     [FINALISED_WHEN_LABEL]: [FINALISED_SAME_DAY, FINALISED_NEXT_DAY],
   },
   "n-stock": {
     // Same label and same master vocabulary as the arrival step's (n-gate) — one list, not two that could drift.
-    "Warehouse type (Village/Regional/Factory)": WAREHOUSE_KINDS.map((k) => k.label),
+    // At a Factory warehouse the stock step names the store instead: stockWarehouseTypeChoices below.
+    [STOCK_WAREHOUSE_TYPE]: WAREHOUSE_KINDS.map((k) => k.label),
   },
   "n-xferdec": {
     // The label names space; production need and other cover a Central warehouse sending to the factory floor.
@@ -36,6 +40,13 @@ export const STAGE_FIELD_CHOICES: Record<string, Record<string, readonly string[
     ],
   },
 };
+
+/** The stores at the Yakro factory a truck's stock goes into (user, 14 Dec 2026), for the stock step's Warehouse type. */
+export const FACTORY_WAREHOUSES: readonly string[] = ["Factory WH 1", "Factory WH 2", "Factory WH 3", "Factory WH 4"];
+
+/** The stock step's Warehouse type, given its warehouse's kind in the master: the four stores at a Factory, the usual kinds elsewhere. */
+export const stockWarehouseTypeChoices = (kind: string | null | undefined): readonly string[] =>
+  kind === "FACTORY" ? FACTORY_WAREHOUSES : STAGE_FIELD_CHOICES["n-stock"]![STOCK_WAREHOUSE_TYPE]!;
 
 export const fieldChoices = (stageId: string, label: string): readonly string[] | undefined => STAGE_FIELD_CHOICES[stageId]?.[label];
 

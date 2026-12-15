@@ -7,6 +7,7 @@ import type { WarehouseBinStock } from "@anagroci/contract/domain/productionBatc
 import { prisma } from "../db.js";
 import { siteBinStock } from "./binStock.js";
 import { binActivityEntries, binDryingDecision } from "./binStages.js";
+import { movesOfBin } from "./binMoves.js";
 import { toLinkedDryingRow } from "./receiptLinks.js";
 
 export interface SiteBinSummary {
@@ -75,6 +76,8 @@ export async function getSiteBin(names: readonly string[], binCode: string) {
     entries: await binActivityEntries(code),
     // "Does this Bin need drying?" — null until answered (25 Nov 2026).
     dryingDecision: await binDryingDecision(code),
+    // RCN moved from or to another Bin of the warehouse, most recent first (services/binMoves.ts).
+    moves: await movesOfBin(names, code),
     kg: s?.kg ?? 0,
     issuedKg: s?.issuedKg ?? 0,
     lots: s?.lots ?? [],

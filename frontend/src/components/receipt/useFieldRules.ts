@@ -25,6 +25,11 @@ export function useFieldRules(receipt: ReceiptRecord | undefined, save: (stageId
   return {
     valuesOf: (stageId: string) => receipt?.stageData[stageId] ?? {},
     issuesOf: (stageId: string) => issuesByLabel(issues, stageId),
+    /**
+     * The same rules on values not saved yet: a Branch Manager's or QFS Officer's form, judged as they type it (14 Dec 2026,
+     * user: their forms showed no range warnings, because only the saved truck was judged).
+     */
+    issuesOfValues: (stageData: Record<string, Record<string, string>>, stageId: string) => issuesByLabel(recordIssues(stageData, ctx), stageId),
     change: save,
     /** Whether a stage is open yet, and the sentence to show when it isn't. */
     gateOf: (stageId: string): StageGate => (gated && receipt ? stageGate(receipt, stageId, facts) : OPEN),

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { FigureTiles } from "../ui/FigureTiles";
 import { Button } from "../ui/Button";
 import { Field, Input, ProblemText } from "../ui/Input";
 import { api, ApiError } from "../../repository/api";
@@ -34,16 +35,7 @@ export function FiguresRow({ values }: { values: Parameters<typeof qualityFigure
     ["KOR (lbs)", lbs(f.kor)], ["SHOT (lbs)", lbs(f.shot)], ["FOT (lbs)", lbs(f.fot)],
     ["Fruit Waste %", pct(f.fruitWastePct)], ["GK-Yield %", pct(f.gkYieldPct)], ["Total Yield %", pct(f.totalYieldPct)],
   ];
-  return (
-    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-      {items.map(([label, value]) => (
-        <div key={label} className="rounded-xl bg-warmstone-50 border border-warmstone-200 px-3 py-2">
-          <span className="block text-[11px] font-semibold text-warmstone-500">{label}</span>
-          <span className="block text-[13px] font-bold text-warmstone-900 tabular-nums">{value}</span>
-        </div>
-      ))}
-    </div>
-  );
+  return <FigureTiles items={items} />;
 }
 
 /**

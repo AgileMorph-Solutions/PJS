@@ -13,7 +13,7 @@ import { passBlocked } from "@anagroci/contract/domain/phaseGate";
 import { FINALISED_WHEN_LABEL } from "@anagroci/contract/domain/binFinalise";
 import { dryingPhase } from "@anagroci/contract/domain/sunDrying";
 import { canSeeField, canSetPrice, whoChangesRecorded } from "@anagroci/contract/data/roles";
-import { dispatchedNotes, hiddenOnRecord, stageDifferences, TRANSFER_FIELD_LABELS, TRANSFER_STAGE_TITLES, typedLabelsOnRecord } from "@anagroci/contract/domain/transferReception";
+import { dispatchedNotes, hiddenOnRecord, stageDifferences, TRANSFER_STAGE_TITLES } from "@anagroci/contract/domain/transferReception";
 import { TransferDifferences } from "./TransferDifferences";
 import { api } from "../../repository/api";
 import { StageForm } from "../StageForm";
@@ -27,7 +27,7 @@ import { StageAuthor } from "./StageAuthor";
 import { binFieldWarning } from "./binPicker";
 import { originFieldProps } from "./originPicker";
 import { arrivalFieldChoices } from "./arrivalPickers";
-import { otherActivityChoices, warehouseFieldChoices } from "./warehousePicker";
+import { otherActivityChoices, stockFieldChoices, warehouseFieldChoices } from "./warehousePicker";
 import type { StageCardsContext } from "./useStageCards";
 
 const SUBMISSION_STATUS: Record<string, string> = { submitted: "waiting for approval", approved: "approved", rejected: "rejected" };
@@ -58,15 +58,9 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
   const [finaliseError, setFinaliseError] = useState<string | null>(null);
 
   // A truck from the Unit warehouse: the same steps, the documents step named for what it checks there (no supplier).
-  // Its quality readings are the received ones, so they say so (TRANSFER_FIELD_LABELS).
   const forSite = stageForSite(rawStage, siteType);
-  const relabel = receipt.transfer ? TRANSFER_FIELD_LABELS[forSite.id] : undefined;
   const stage = receipt.transfer
-    ? {
-      ...forSite,
-      title: TRANSFER_STAGE_TITLES[forSite.id] ?? forSite.title,
-      fields: relabel ? forSite.fields.map((f) => (relabel[f.n] ? { ...f, label: relabel[f.n] } : f)) : forSite.fields,
-    }
+    ? { ...forSite, title: TRANSFER_STAGE_TITLES[forSite.id] ?? forSite.title }
     : forSite;
   // What the Unit warehouse dispatched, under the field it is compared with, and the step's differences below the form.
   const transferNotes = receipt.transfer ? dispatchedNotes(receipt.transfer, stage.id) : undefined;
@@ -251,7 +245,7 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
               values={values}
               derived={derived[stage.id]}
               suggestions={suggestions}
-              choices={{ ...(stage.id === "n-bin" ? { "Bin Number": binOptions } : {}), ...warehouseFieldChoices(stage.id, masters.warehouses), ...otherActivityChoices(stage.id, binOptions, masters.warehouses), ...arrivalFieldChoices(stage.id, values, masters), ...originFieldProps(stage.id, values, masters.origins).choices }}
+              choices={{ ...(stage.id === "n-bin" ? { "Bin Number": binOptions } : {}), ...warehouseFieldChoices(stage.id, masters.warehouses), ...stockFieldChoices(stage.id, receipt.warehouse, masters), ...otherActivityChoices(stage.id, binOptions, masters.warehouses), ...arrivalFieldChoices(stage.id, values, masters), ...originFieldProps(stage.id, values, masters.origins).choices }}
               onChoicesOpen={refreshMasters}
               issues={rules.issuesOf(stage.id)}
               lockedMessage={lockedMessage}
@@ -261,7 +255,6 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
               readOnly={!canEdit || (Boolean(receipt.lockedAt) && LOCKED_STAGES.has(stage.id)) || (stage.id === "n-bin" && (binFinalised || !receipt.lotNo))}
               editable={mine ? submission.editableIn(stage.id) : undefined}
               notes={transferNotes || sentNotes ? { ...transferNotes, ...sentNotes } : undefined}
-              typed={typedLabelsOnRecord(receipt, stage.id)}
               hidden={hiddenFields}
             />
             {receipt.transfer && <TransferDifferences rows={differences} from={receipt.transfer.fromWarehouse} />}

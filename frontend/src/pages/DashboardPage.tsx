@@ -6,6 +6,7 @@ import { ReceiptStatusPill } from "../components/ReceiptStatusPill";
 import { DateRangeFilter, type DateRange } from "../components/dashboard/DateRangeFilter";
 import { ReceiptsByStatusChart } from "../components/dashboard/ReceiptsByStatusChart";
 import { SupplierAnalyticsSection } from "../components/dashboard/SupplierAnalyticsSection";
+import { RcnClosingStockSection } from "../components/dashboard/RcnClosingStockSection";
 import { JuteBalanceTrendChart, parseLedgerDate } from "../components/dashboard/JuteBalanceTrendChart";
 import { useDeliveryPlans, useTracking } from "../state/TrackingContext";
 import { useActiveSite, useSites } from "../state/SiteContext";
@@ -136,6 +137,9 @@ export function DashboardPage() {
           />
         )}
       </div>
+
+      {/* The closing stock (client, 14 Dec 2026): inward is above; what is left after each transfer to production is here. */}
+      {canSeePlans && <RcnClosingStockSection range={range} />}
 
       <ChartCard
         icon="bar_chart"

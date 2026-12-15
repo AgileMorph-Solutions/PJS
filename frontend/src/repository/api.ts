@@ -356,6 +356,9 @@ export const api = {
   /** Changes the given fields of one entry of the Bin's ledgers. */
   updateBinEntry: (code: string, warehouse: string | undefined, id: number, fields: Record<string, string>) =>
     request<BinActivityEntryView>(withWarehouse(`/bins/${encodeURIComponent(code)}/entries/${id}`, warehouse), { method: "PATCH", body: JSON.stringify({ fields }) }),
+  /** RCN moved from this Bin to another of the warehouse's; answers the Bin as it now stands. */
+  moveBetweenBins: (code: string, warehouse: string | undefined, body: { toBin: string; kg: string; bags: string; date: string }) =>
+    request<SiteBinDetail>(withWarehouse(`/bins/${encodeURIComponent(code)}/moves`, warehouse), { method: "POST", body: JSON.stringify(body) }),
   /** Sun drying from this Bin: round 1. Its return and quality check are returnDrying / checkDrying. */
   startBinDrying: (code: string, warehouse: string | undefined, body: BinDryingStartPayload) =>
     request<unknown>(withWarehouse(`/bins/${encodeURIComponent(code)}/drying`, warehouse), { method: "POST", body: JSON.stringify(body) }),
@@ -420,8 +423,10 @@ export const api = {
     request<TransferLot>("/transfer-lots", { method: "POST", body: JSON.stringify(p) }),
   updateTransferLot: (id: number, p: Partial<TransferLotPayload>) =>
     request<TransferLot>(`/transfer-lots/${id}`, { method: "PATCH", body: JSON.stringify(p) }),
-  weighTransferLot: (id: number, p: { grossWeightKg: string; moisture: string; kor: string; nutCount: string }) =>
+  weighTransferLot: (id: number, p: import("@anagroci/contract/domain/transferLot").LotWeighingDraft) =>
     request<TransferLot>(`/transfer-lots/${id}/weighing`, { method: "POST", body: JSON.stringify(p) }),
+  /** Sends the lot's quality to the QFS team; any recorded on it is emptied. */
+  sendTransferLotToQfs: (id: number) => request<TransferLot>(`/transfer-lots/${id}/send-to-qfs`, { method: "POST" }),
   deleteTransferLot: (id: number) => request<void>(`/transfer-lots/${id}`, { method: "DELETE" }),
   /** Bags of a lot not on a truck put back in a Bin of its warehouse. */
   putBackTransferLot: (id: number, p: { binCode: string; bags: string; date: string; netWeightKg: string }) =>
@@ -467,6 +472,9 @@ export const api = {
     request<WarehouseDispatchLine[]>(withWarehouse("/warehouse-dispatches", warehouse)),
 
   /** Drying Batch (consolidated, both sites) — read-only, the Drying page's primary source. */
+  /** The Dashboard's closing balance of RCN (14 Dec 2026): one warehouse, or every one for an Admin when none is named. */
+  rcnClosingStock: (warehouse?: string) =>
+    request<import("@anagroci/contract/domain/rcnClosingStock").RcnClosingStockView>(withWarehouse("/rcn-closing-stock", warehouse)),
   listDryingBatches: (warehouse?: string) =>
     request<DryingBatch[]>(withWarehouse("/drying-batches", warehouse)),
   /** Drying & Sorting Report (Bouaké detail) — read-only, the Drying page's secondary source. */
@@ -828,6 +836,8 @@ export interface SiteBinDetail {
   issuedKg: number;
   lots: import("@anagroci/contract/domain/productionBatch").LotInBin[];
   movements: import("@anagroci/contract/domain/productionBatch").BinMovement[];
+  /** RCN moved from or to another Bin of the warehouse, most recent first. */
+  moves: import("@anagroci/contract/domain/binMove").BinMove[];
   /** "Does this Bin need drying?", null until someone answers (25 Nov 2026). */
   dryingDecision: import("@anagroci/contract/domain/warehouseActivityStages").BinDryingDecision | null;
   /** Everything ever put in or taken out, most recent first (contract warehouseBinStock). */

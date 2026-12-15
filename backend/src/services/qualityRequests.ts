@@ -38,8 +38,9 @@ export function readScope(kind: unknown, raw: unknown): { kind: QualityRequestKi
     : s?.kind === "bin" && typeof s.binCode === "string" && s.binCode.trim() ? { kind: "bin", binCode: s.binCode.trim().toUpperCase() }
     : s?.kind === "round" && typeof s.roundId === "string" && s.roundId.trim() ? { kind: "round", roundId: s.roundId.trim() }
     : s?.kind === "load" && typeof s.loadId === "string" && s.loadId.trim() ? { kind: "load", loadId: s.loadId.trim() }
+    : s?.kind === "lot" && typeof s.lotId === "string" && /^\d+$/.test(s.lotId.trim()) ? { kind: "lot", lotId: s.lotId.trim() }
     : null;
-  if (!scope || !scopeFitsKind(kind, scope)) throw new ValidationError("Say which truck, Bin, drying round or load the quality check is for.");
+  if (!scope || !scopeFitsKind(kind, scope)) throw new ValidationError("Say which truck, Bin, drying round, load or transfer lot the quality check is for.");
   return { kind, scope };
 }
 
@@ -70,6 +71,11 @@ export async function requestTarget(db: Db, scope: QualityRequestScope): Promise
       if (!r) throw notFound();
       return { warehouse: r.batch.warehouse, reference: `Load ${scope.loadId} · BTM ${r.btmNo} from ${r.binCode} · run ${r.batch.name ? `${r.batch.name} (${r.batch.code})` : r.batch.code}` };
     }
+    case "lot": {
+      const l = await db.transferLot.findUnique({ where: { id: Number(scope.lotId) }, select: { lotNo: true, warehouse: true } });
+      if (!l) throw notFound();
+      return { warehouse: l.warehouse, reference: `Transfer lot ${l.lotNo}` };
+    }
   }
 }
 
@@ -98,6 +104,12 @@ export async function openQualityRequest(user: Person, kind: QualityRequestKind,
       if (kind === "production_issue") throw new ValidationError("QFS doesn't check a load at issue. Ask for its quality check on the Quality check step.");
       const problem = askQualityProblem(await loadQuality(tx, scope.loadId, "intake"));
       // Asked already: the same request again (two clicks, two people), not a refusal.
+      if (problem && !(await tx.qualityRequest.findFirst({ where: { kind, scope: scopeKey(scope), status: { in: LIVE } }, select: { id: true } }))) {
+        throw new ValidationError(problem);
+      }
+    }
+    if (scope.kind === "lot") {
+      const problem = await lotAskProblem(tx, Number(scope.lotId), reference);
       if (problem && !(await tx.qualityRequest.findFirst({ where: { kind, scope: scopeKey(scope), status: { in: LIVE } }, select: { id: true } }))) {
         throw new ValidationError(problem);
       }
@@ -154,7 +166,7 @@ export async function answerQualityRequest(user: Person, id: number, raw: unknow
   if (!row) throw notFound();
   const scope = parseScope(row.scope)!;
   // A production load's check is the load's own moisture check, sent from the load's form (services/production/rcnReceipts.ts).
-  if (scope.kind === "load") throw new ValidationError(`Send the quality check of ${row.reference} from its own form.`);
+  if (scope.kind === "load" || scope.kind === "lot") throw new ValidationError(`Send the quality check of ${row.reference} from its own form.`);
   if (scope.kind === "round") return submitQualityCheck(user, "drying_after", scope.roundId, raw);
   if (row.status === "used") {
     if (!row.roundId) throw new ValidationError(`The Warehouse Incharge entered the quality going onto the yard for ${row.reference} when starting the round.`);
@@ -234,4 +246,20 @@ export async function liveLoadRequests(db: Db, loadIds: string[]): Promise<Map<s
 /** The load's quality at this point is in: its check approved, or an Admin's own saved. That point's ask is answered. */
 export async function settleLoadRequest(tx: Tx, loadId: string, point: RcnCheckPoint): Promise<void> {
   await tx.qualityRequest.updateMany({ where: { kind: LOAD_REQUEST_KIND[point], scope: loadKey(loadId), status: { in: LIVE } }, data: { status: "used", closedAt: new Date() } });
+}
+
+// ── Transfer lots (14 Dec 2026) ─────────────────────────────────────────────────────────────────────────────────────────
+
+/** Why a lot's quality can't be sent to the QFS team now; undefined when it can. */
+async function lotAskProblem(db: Db, lotId: number, reference: string): Promise<string | undefined> {
+  const lot = await db.transferLot.findUnique({
+    where: { id: lotId },
+    select: { moisture: true, kor: true, nutCount: true, _count: { select: { lines: true, returns: true } } },
+  });
+  if (!lot) throw notFound();
+  if (lot._count.lines || lot._count.returns) return `${reference} is already on a truck or put back, so its quality stays as it left.`;
+  if (lot.moisture !== null || lot.kor !== null || lot.nutCount !== null) return `${reference} already has its quality.`;
+  const waiting = await db.qualitySubmission.findFirst({ where: { kind: "transfer_lot", targetId: String(lotId), status: "submitted" }, select: { id: true } });
+  if (waiting) return `The QFS Officer already sent ${reference}'s quality: it is waiting for your approval.`;
+  return undefined;
 }

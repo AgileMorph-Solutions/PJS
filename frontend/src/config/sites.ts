@@ -25,7 +25,18 @@ export interface SiteConfig {
   /** Its stores (master rows whose `site` is this one). */
   stores: string[];
   type: WarehouseType | null;
+  /** The "All warehouses" view (client, 14 Dec 2026: "see all branches in one click"): every warehouse together, for
+   * reading only. Its `warehouseName` is "", so an admin's reads go out with no `?warehouse=` and the API answers for all. */
+  all?: boolean;
 }
+
+/** The URL segment of the "All warehouses" view: `/all/delivery-plans`. */
+export const ALL_SITES_SLUG = "all";
+
+/** The "All warehouses" section. Only offered to someone with two warehouses or more (an admin). */
+export const ALL_SITES: SiteConfig = {
+  slug: ALL_SITES_SLUG, label: "All warehouses", sublabel: "All warehouses", warehouseName: "", aliases: [], stores: [], type: null, all: true,
+};
 
 export { warehouseSlug };
 
