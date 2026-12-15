@@ -18,8 +18,9 @@ export const STAGE_FIELD_CHOICES: Record<string, Record<string, readonly string[
     "Warehouse type (Village/Regional/Factory)": WAREHOUSE_KINDS.map((k) => k.label),
   },
   "n-bin": {
-    // The four bases the label itself names (Sept 2026 clarification: "moisture, quality, KOR, available space").
-    "Basis for allocation (moisture / quality / KOR / space)": ["Moisture", "Quality", "KOR", "Space"],
+    // The bases the label named (Sept 2026 clarification: "moisture, quality, KOR, available space"); on 15 Dec 2026 the user
+    // replaced Quality with Origin and added Certification. A truck that already holds "Quality" keeps it (see above).
+    "Basis for allocation (moisture / quality / KOR / space)": ["Moisture", "Origin", "KOR", "Space", "Certification"],
     // The two answers the label and the client's process notes name; picked by the person before finalising (Nov 2026).
     [FINALISED_WHEN_LABEL]: [FINALISED_SAME_DAY, FINALISED_NEXT_DAY],
   },

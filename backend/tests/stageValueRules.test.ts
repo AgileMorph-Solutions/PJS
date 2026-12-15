@@ -7,6 +7,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import { createReceipt, setStageFields, getReceipt } from "../src/services/receipts.js";
 import { ValidationError } from "../src/domain/validation.js";
+import { withChoiceValues } from "../src/services/stageValueRules.js";
 
 const prisma = new PrismaClient();
 const SITE = "SVR-SITE";
@@ -49,6 +50,15 @@ describe("a field picked from a fixed list", () => {
     await setStageFields(id, "n-gate", { "CREDIT/CASH": "" }, person());
     await setStageFields(id, "n-gate", { "CREDIT/CASH": "cach" }, { actor: { id: userId, via: "import" } });
     expect((await getReceipt(id))!.stageData["n-gate"]["CREDIT/CASH"]).toBe("cach");
+  });
+
+  it("takes Origin and Certification as a Bin's basis, no longer Quality, and keeps a truck's stored Quality (15 Dec 2026)", () => {
+    const BASIS = "Basis for allocation (moisture / quality / KOR / space)";
+    expect(withChoiceValues("n-bin", { [BASIS]: "origin" }, undefined)[BASIS]).toBe("Origin");
+    expect(withChoiceValues("n-bin", { [BASIS]: " Certification " }, undefined)[BASIS]).toBe("Certification");
+    expect(() => withChoiceValues("n-bin", { [BASIS]: "Quality" }, undefined)).toThrow(/must be one of: Moisture, Origin, KOR, Space, Certification/);
+    // A truck allocated by Quality before the change still saves its other fields; its basis is kept as it was.
+    expect(withChoiceValues("n-bin", { [BASIS]: "Quality", "Bin Number": "B-1" }, { [BASIS]: "Quality" })[BASIS]).toBe("Quality");
   });
 
   it("does not refuse a record for a value it already holds: an older value stays as it is until someone changes it", async () => {
