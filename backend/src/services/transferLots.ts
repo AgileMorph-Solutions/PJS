@@ -14,10 +14,12 @@
  */
 import { Prisma } from "@prisma/client";
 import {
-  lotBinsProblems, lotLeft, lotNetKg, lotWeighingProblems, normalizeLotNo, pieceNetKg, putBackProblems, readNumber, shareByBags, transferLotStatus,
-  type FieldProblem,
+  TRANSFER_CUT_GRAMS, TRANSFER_CUT_LABELS, TRANSFER_KOR_GRAMS, anyLotQuality, lotBinsProblems, lotLeft, lotNetKg, lotWeighingProblems, normalizeLotNo,
+  pieceNetKg, putBackProblems, readNumber, shareByBags, transferLotKor, transferLotStatus,
+  type FieldProblem, type LotWeighingDraft, type TransferCutGram,
 } from "@anagroci/contract/domain/transferLot";
 import { yearOf } from "@anagroci/contract/domain/ids";
+import { scopeKey } from "@anagroci/contract/domain/qualityRequests";
 import type { TransferLot, TransferStatus } from "@anagroci/contract/types/receipt";
 import { prisma } from "../db.js";
 import { ValidationError } from "../domain/validation.js";
@@ -37,13 +39,12 @@ export interface TransferLotInput {
   bins?: { binCode?: string | null; bags?: number | string | null }[];
 }
 
-/** What the scale read once the lot's bags were weighed, and the lot's quality: all four together. */
-export interface TransferLotWeighingInput {
+/** What the scale read once the lot's bags were weighed, and the lot's quality: moisture, nut count and the cut test's grams. */
+export type TransferLotWeighingInput = {
   grossWeightKg?: number | string | null;
   moisture?: number | string | null;
-  kor?: number | string | null;
   nutCount?: number | string | null;
-}
+} & Partial<Record<TransferCutGram, number | string | null>>;
 
 const INCLUDE = {
   bins: { orderBy: { id: "asc" } },
@@ -81,6 +82,7 @@ export function toWire(r: Row): TransferLot {
     moisture: num(r.moisture),
     kor: num(r.kor),
     nutCount: r.nutCount,
+    cutTest: Object.fromEntries(TRANSFER_CUT_GRAMS.map((k) => [k, num(r[k])])) as TransferLot["cutTest"],
     pieces,
     returns,
     ...left,
@@ -93,17 +95,39 @@ export function toWire(r: Row): TransferLot {
 /** The lots made at these warehouse names (a resolved site, domain/site.ts), newest first. */
 export async function listTransferLots(names: readonly string[]): Promise<TransferLot[]> {
   const rows = await prisma.transferLot.findMany({ where: { warehouse: { in: [...names] } }, include: INCLUDE, orderBy: { id: "desc" } });
-  return rows.map(toWire);
+  const asked = await liveLotRequests(prisma, rows.map((r) => r.id));
+  return rows.map((r) => ({ ...toWire(r), qualityAsked: asked.get(r.id) ?? null }));
 }
 
 export async function getTransferLot(id: number): Promise<TransferLot | null> {
   const row = await prisma.transferLot.findUnique({ where: { id }, include: INCLUDE });
-  return row ? toWire(row) : null;
+  if (!row) return null;
+  return { ...toWire(row), qualityAsked: (await liveLotRequests(prisma, [id])).get(id) ?? null };
+}
+
+// ── Sent to the QFS team (14 Dec 2026, contract domain/qualityRequests.ts transfer_lot) ─────────────────────────────────
+
+const lotKey = (id: number) => scopeKey({ kind: "lot", lotId: String(id) });
+const LIVE_ASK = ["open", "answered"];
+
+/** The lots sent to the QFS team and not answered yet, by lot id: who sent each, when. */
+async function liveLotRequests(db: Tx | typeof prisma, ids: number[]): Promise<Map<number, NonNullable<TransferLot["qualityAsked"]>>> {
+  if (ids.length === 0) return new Map();
+  const rows = await db.qualityRequest.findMany({
+    where: { kind: "transfer_lot", scope: { in: ids.map(lotKey) }, status: { in: LIVE_ASK } },
+    include: { openedBy: { select: { displayName: true } } },
+  });
+  return new Map(rows.map((r) => [Number(r.scope.slice("lot:".length)), { id: r.id, by: r.openedBy.displayName, since: r.createdAt.toISOString() }] as const));
+}
+
+/** The lot's ask is over: "used" once it has its quality (approved, or recorded by the Incharge), "cancelled" when it is deleted. */
+async function closeLotRequest(tx: Tx, id: number, status: "used" | "cancelled"): Promise<void> {
+  await tx.qualityRequest.updateMany({ where: { kind: "transfer_lot", scope: lotKey(id), status: { in: LIVE_ASK } }, data: { status, closedAt: new Date() } });
 }
 
 /** Field names as the person reads them, for a refusal that says which box is wrong. */
 const LABELS: Record<string, string> = {
-  lotNo: "Lot number", lotDate: "Date", bins: "Bins", grossWeightKg: "Weight on the scale", moisture: "Moisture", kor: "KOR", nutCount: "Nut count",
+  lotNo: "Lot number", lotDate: "Date", bins: "Bins", grossWeightKg: "Weight on the scale", moisture: "Moisture", kor: "KOR", nutCount: "Nut count", ...TRANSFER_CUT_LABELS,
 };
 
 /** Refuses with every hard problem, each named by its box; soft ones never stop a save. */
@@ -234,23 +258,31 @@ export async function updateTransferLot(id: number, input: TransferLotInput, opt
 }
 
 /**
- * Record what the scale read for the lot's bags, and its moisture, KOR and nut count. The quality may be left blank for the QFS
- * Officer (setTransferLotQuality); a blank one keeps what was already recorded. Ready to load once both are there.
+ * Record what the scale read for the lot's bags, and its moisture, nut count and cut test, KOR worked out from the grams. The
+ * quality may be left blank for the QFS Officer (setTransferLotQuality); a blank one keeps what was already recorded. Ready to
+ * load once both are there. A lot from before the cut test keeps its typed KOR until grams are given.
  */
 export async function weighTransferLotIn(tx: Tx, id: number, input: TransferLotWeighingInput, opts: WriteOpts = {}): Promise<void> {
   const lot = await editableLot(tx, id, opts);
-  const draft = { grossWeightKg: str(input.grossWeightKg), moisture: str(input.moisture), kor: str(input.kor), nutCount: str(input.nutCount) };
-  refuseHard(lotWeighingProblems(draft, lot.bins.reduce((a, b) => a + b.bags, 0)), (k) => LABELS[k] ?? k);
+  const draft: LotWeighingDraft = {
+    grossWeightKg: str(input.grossWeightKg), moisture: str(input.moisture), nutCount: str(input.nutCount),
+    ...Object.fromEntries(TRANSFER_CUT_GRAMS.map((k) => [k, str(input[k])])),
+  };
+  const typedKor = lot.kor !== null && TRANSFER_KOR_GRAMS.every((k) => lot[k] === null);
+  refuseHard(lotWeighingProblems(draft, lot.bins.reduce((a, b) => a + b.bags, 0), typedKor), (k) => LABELS[k] ?? k);
   const dec = (v: string) => new Prisma.Decimal(readNumber(v)!);
-  const quality = draft.moisture.trim() !== "";
+  const quality = anyLotQuality(draft);
+  const kor = qualityData(draft, lot.kor);
   await tx.transferLot.update({
     where: { id },
     data: {
       grossWeightKg: dec(draft.grossWeightKg),
-      ...(quality ? { moisture: dec(draft.moisture), kor: dec(draft.kor), nutCount: readNumber(draft.nutCount) } : {}),
+      ...(quality ? kor.data : {}),
       weighedAt: new Date(), weighedBy: opts.actor?.id ?? null,
     },
   });
+  // The Incharge recorded the quality here: the QFS team's check, if the lot was sent to them, is no longer needed.
+  if (quality) await closeLotRequest(tx, id, "used");
   // On a truck (an Admin's correction): its lines' net follows the weighing by itself (worked out, never stored), and a
   // line that left with the lot's quality — still holding the old value — takes the new one. One re-measured at dispatch keeps its own.
   if (lot.loaded && quality) {
@@ -258,7 +290,7 @@ export async function weighTransferLotIn(tx: Tx, id: number, input: TransferLotW
     for (const l of lot.lines) {
       const follow = {
         ...(same(l.moisture, lot.moisture) ? { moisture: dec(draft.moisture) } : {}),
-        ...(same(l.kor, lot.kor) ? { kor: dec(draft.kor) } : {}),
+        ...(same(l.kor, lot.kor) && kor.kor !== null ? { kor: kor.kor } : {}),
         ...(same(l.nutCount, lot.nutCount) ? { nutCount: readNumber(draft.nutCount) } : {}),
       };
       if (Object.keys(follow).length) await tx.transferRequestLine.update({ where: { id: l.id }, data: follow });
@@ -275,10 +307,41 @@ export async function weighTransferLot(id: number, input: TransferLotWeighingInp
 }
 
 /** A lot made by mistake, not on any truck: its bags go back to their Bins (their stock is worked out, so nothing else changes). */
+/**
+ * "Send to QFS team" (14 Dec 2026, user): the lot's quality is the QFS Officer's to measure, from now on. Whatever quality is
+ * recorded on it (approved, or the Incharge's, found wrong) is emptied in the same step, after the window's confirm naming it,
+ * so the lot never waits for a check while still carrying the old one. Sent already: the same request. Refused for a lot on a
+ * truck or put back (its quality left with it) and while the QFS Officer's check waits for approval (decide that one first).
+ */
+export async function sendTransferLotToQfs(id: number, opts: WriteOpts = {}): Promise<TransferLot> {
+  if (!opts.actor?.id) throw new ValidationError("Sign in to send a lot to the QFS team.");
+  const actorId = opts.actor.id;
+  await prisma.$transaction(async (tx) => {
+    const lot = await editableLot(tx, id, opts, false);
+    if (lot.loaded) throw new ValidationError(`Lot ${lot.lotNo} is already on a truck or put back, so its quality stays as it left.`);
+    const waiting = await tx.qualitySubmission.findFirst({ where: { kind: "transfer_lot", targetId: String(id), status: "submitted" }, select: { id: true } });
+    if (waiting) throw new ValidationError(`The QFS Officer's quality for Lot ${lot.lotNo} is waiting for your approval. Approve or reject it first.`);
+    if (lot.moisture !== null || lot.kor !== null || lot.nutCount !== null || TRANSFER_CUT_GRAMS.some((k) => lot[k] !== null)) {
+      await tx.transferLot.update({ where: { id }, data: { moisture: null, nutCount: null, kor: null, ...Object.fromEntries(TRANSFER_CUT_GRAMS.map((k) => [k, null])) } });
+    }
+    const live = await tx.qualityRequest.findFirst({ where: { kind: "transfer_lot", scope: lotKey(id), status: { in: LIVE_ASK } }, select: { id: true } });
+    if (!live) {
+      await tx.qualityRequest.create({ data: { kind: "transfer_lot", scope: lotKey(id), warehouse: lot.warehouse, reference: `Transfer lot ${lot.lotNo}`, openedById: actorId } });
+    }
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  return (await getTransferLot(id))!;
+}
+
 export async function deleteTransferLot(id: number): Promise<void> {
   await prisma.$transaction(async (tx) => {
     const lot = await editableLot(tx, id, {}, false);
     if (lot.returns.length) throw new ValidationError(`Some bags of Lot ${lot.lotNo} were put back in a Bin, so it can't be deleted. The Warehouse Incharge or an Admin can undo the put-back first.`);
+    await closeLotRequest(tx, id, "cancelled");
+    // A QFS check still waiting for it would fail once approved: it is withdrawn with the lot, and its sender sees why.
+    await tx.qualitySubmission.updateMany({
+      where: { kind: "transfer_lot", targetId: String(id), status: "submitted" },
+      data: { status: "cancelled", reviewedAt: new Date(), rejectReason: `Lot ${lot.lotNo} was deleted, so this check is no longer needed.` },
+    });
     await tx.transferLot.delete({ where: { id } });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
@@ -347,16 +410,35 @@ export async function previewLotNumbers(warehouse: string, date: string, count: 
 }
 
 /**
- * A transfer lot's moisture, KOR and nut count, recorded after it was weighed (26 Nov 2026): the QFS Officer's reading, written
- * on the Incharge's approval. Only on a lot with no quality yet — one already recorded is the Incharge's to change (Record
- * weight), never overwritten by a form.
+ * A lot's quality as saved: moisture, nut count, the grams, and KOR worked out from them. With no grams, `keepKor` (a typed
+ * KOR from before the cut test) stays.
  */
-export async function setTransferLotQuality(tx: Tx, id: number, values: { moisture?: string; kor?: string; nutCount?: string }) {
+function qualityData(d: Record<string, string | undefined>, keepKor: Prisma.Decimal | null) {
+  const gram = (v: string | undefined) => (String(v ?? "").trim() === "" ? null : new Prisma.Decimal(readNumber(v)!)); // blank stays blank
+  const worked = transferLotKor(d);
+  const kor = worked !== null ? new Prisma.Decimal(worked) : keepKor;
+  return {
+    kor,
+    data: {
+      moisture: gram(d.moisture), nutCount: readNumber(d.nutCount) ?? null, kor,
+      ...Object.fromEntries(TRANSFER_CUT_GRAMS.map((k) => [k, gram(d[k])])),
+    },
+  };
+}
+
+/**
+ * A transfer lot's moisture, nut count and cut test (KOR worked out from it), recorded after it was weighed (26 Nov 2026):
+ * the QFS Officer's reading, written on the Incharge's approval. Only on a lot with no quality yet — one already recorded is
+ * the Incharge's to change (Record weight), never overwritten by a form.
+ */
+export async function setTransferLotQuality(tx: Tx, id: number, values: Record<string, string | undefined>) {
   const lot = await tx.transferLot.findUnique({ where: { id }, select: { lotNo: true, moisture: true, kor: true, nutCount: true } });
   if (!lot) throw Object.assign(new Error("Transfer lot not found"), { code: "P2025" });
   if (lot.moisture !== null || lot.kor !== null || lot.nutCount !== null) {
     throw new ValidationError(`Lot ${lot.lotNo}'s quality is already recorded. The Warehouse Incharge changes it with "Change weight".`);
   }
-  const dec = (v: string | undefined) => new Prisma.Decimal(readNumber(v)!);
-  await tx.transferLot.update({ where: { id }, data: { moisture: dec(values.moisture), kor: dec(values.kor), nutCount: readNumber(values.nutCount) } });
+  // A check sent before the cut test (14 Dec 2026) and approved after carries a typed KOR and no grams: it keeps that KOR.
+  const typed = String(values.kor ?? "").trim();
+  await tx.transferLot.update({ where: { id }, data: qualityData(values, typed ? new Prisma.Decimal(readNumber(typed)!) : null).data });
+  await closeLotRequest(tx, id, "used");
 }

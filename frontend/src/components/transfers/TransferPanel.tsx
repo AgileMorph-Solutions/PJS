@@ -181,7 +181,8 @@ export function TransferPanel({
 
       {sending && (
         <form
-          onSubmit={(e) => { e.preventDefault(); void onDispatch({ whReceiptNo: d.wr, lines: t.lines.map((l) => ({ lineId: l.id, ...quality[l.id] })), truckNo: d.truckNo, transporter: d.transporter, driver: d.driver, driverPhone: d.driverPhone, dispatchedGrossKg: d.gross || null }); }}
+          // A transfer lot's quality isn't sent: it leaves with the one recorded on the lot (the server's own rule).
+          onSubmit={(e) => { e.preventDefault(); void onDispatch({ whReceiptNo: d.wr, lines: t.lines.map((l) => (l.transferLotId ? { lineId: l.id } : { lineId: l.id, ...quality[l.id] })), truckNo: d.truckNo, transporter: d.transporter, driver: d.driver, driverPhone: d.driverPhone, dispatchedGrossKg: d.gross || null }); }}
           className="lg:col-span-2 bg-white border-2 border-brand-700 rounded-2xl p-5 grid sm:grid-cols-2 lg:grid-cols-5 gap-4 items-start"
         >
           <Field id="dp-wr" label="Warehouse receipt no. *" hint="The receipt this dispatch is recorded against." error={bad.wr}><input id="dp-wr" required inputMode="numeric" aria-invalid={Boolean(bad.wr)} value={d.wr} onChange={(e) => setD({ ...d, wr: e.target.value })} className={withError(bad.wr)} /></Field>
@@ -193,15 +194,20 @@ export function TransferPanel({
           <div className="sm:col-span-2 lg:col-span-5 space-y-2">
             <div>
               <h3 className="text-[13px] font-bold text-warmstone-900">Quality of what is on the truck</h3>
-              <p className="text-[12px] text-warmstone-500">Each lot starts from the quality it was weighed with. Measure again if it changed; a Bin on an older BKT is measured as it is loaded.</p>
+              <p className="text-[12px] text-warmstone-500">Each lot leaves with the quality recorded on it, and it can't be changed here. If it changed, take the lot off this truck and send it to the QFS team to measure again (Transfers › Weigh and check each lot). A Bin on an older BKT is measured as it is loaded.</p>
             </div>
             <div className="grid grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))] gap-3 text-[12px] font-semibold text-warmstone-700">
-              <span>On the truck</span><span>Moisture (%) *</span><span>KOR *</span><span>Nut count *</span>
+              <span>On the truck</span><span>Moisture (%)</span><span>KOR</span><span>Nut count</span>
             </div>
             {t.lines.map((l) => (
               <div key={l.id} className="grid grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))] gap-3 items-start">
-                <span className="py-2 text-[13px] font-mono text-warmstone-800 truncate">{lineLabel(l)}</span>
-                {QUALITY.map((q) => {
+                <span className="py-2 text-[13px] font-medium text-warmstone-800 truncate">{lineLabel(l)}</span>
+                {/* A transfer lot's quality, as recorded on the lot: read here, never typed (14 Dec 2026, user). */}
+                {l.transferLotId ? QUALITY.map(({ key, label }) => (
+                  <span key={key} aria-label={`${label}, ${lineLabel(l)}`} className="py-2 text-[13px] text-warmstone-900 tabular-nums">
+                    {(quality[l.id]?.[key] ?? "").trim() || "-"}
+                  </span>
+                )) : QUALITY.map((q) => {
                   const { key, label } = q;
                   const problem = badQuality(l.id, q);
                   return (

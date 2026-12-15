@@ -44,7 +44,7 @@ let phone = 707070700;
 /** A lot of `bags` from the Bin, weighed at net + 1 kg a bag on the scale, with its quality. */
 async function weighedLot(bags: number, netKg: number) {
   const lot = await ok("sender", "POST", "/api/transfer-lots", { warehouse: U, lotDate: TODAY, bins: [{ binCode: BIN, bags }] });
-  return ok("sender", "POST", `/api/transfer-lots/${lot.id}/weighing`, { grossWeightKg: String(netKg + bags), moisture: "9.5", kor: "46", nutCount: "180" });
+  return ok("sender", "POST", `/api/transfer-lots/${lot.id}/weighing`, { grossWeightKg: String(netKg + bags), moisture: "9.5", goodKernelG: "243", immatureG: "4", spottedG: "22", nutCount: "180" });
 }
 /** A truck to the Central warehouse with these pieces of lots, dispatched with the loaded weight they add up to. */
 async function truck(pieces: { lotId: number; bags: number }[], truckNo: string) {
@@ -105,7 +105,7 @@ describe("1. a lot from a Bin: half on a truck, the rest put back in the Bin", (
   it("sends half on a truck: 100 bags, their share of the weight by bags, with the lot's quality", async () => {
     const t = await truck([{ lotId, bags: 100 }], "TSCN-01");
     expect(t.lines).toHaveLength(1);
-    expect(t.lines[0]).toMatchObject({ transferLotId: lotId, bags: 100, netWeightKg: 8_200, moisture: 9.5, kor: 46, nutCount: 180 });
+    expect(t.lines[0]).toMatchObject({ transferLotId: lotId, bags: 100, netWeightKg: 8_200, moisture: 9.5, kor: 45.15, nutCount: 180 });
     expect(t.variance).toMatchObject({ bagsDispatched: 100, netDispatchedKg: 8_200 });
     expect(await lotNow(lotId)).toMatchObject({ status: "part_loaded", leftBags: 100, leftKg: 8_200 });
     // Still out of the Bin: the other half is on the warehouse floor, neither in the Bin nor on a truck.
@@ -127,7 +127,7 @@ describe("1. a lot from a Bin: half on a truck, the rest put back in the Bin", (
     const t = ((await ok("receiver", "GET", `/api/transfers?warehouse=${C}`)) as { id: string; truckNo: string }[]).find((x) => x.truckNo === "TSCN01")!;
     const { receiptIds } = await ok("receiver", "POST", `/api/transfers/${t.id}/receptions`);
     expect(receiptIds).toHaveLength(1);
-    expect((await getReceipt(receiptIds[0]))!.transfer).toMatchObject({ fromWarehouse: U, sent: { bags: 100, netKg: 8_200, moisture: 9.5, kor: 46, nutCount: 180 } });
+    expect((await getReceipt(receiptIds[0]))!.transfer).toMatchObject({ fromWarehouse: U, sent: { bags: 100, netKg: 8_200, moisture: 9.5, kor: 45.15, nutCount: 180 } });
   });
 });
 

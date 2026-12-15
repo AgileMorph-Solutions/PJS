@@ -436,8 +436,17 @@ model TransferLot {
   /// What the scale read once the bags were weighed: RCN plus bags. Null until weighed.
   grossWeightKg Decimal?
   moisture      Decimal?
+  /// Worked out from the cut test below (14 Dec 2026) when it is recorded; typed on a lot from before then.
   kor           Decimal?
   nutCount      Int?
+  /// The QFS Officer's cut test of a 1000 g sample, in grams, as the Bouaké dispatch sheet records it (14 Dec 2026).
+  goodKernelG   Decimal?
+  immatureG     Decimal?
+  spottedG      Decimal?
+  rejectionG    Decimal?
+  voidG         Decimal?
+  oilG          Decimal?
+  shellG        Decimal?
   weighedAt     DateTime?
   weighedBy     String?
   weigher       User?                 @relation("TransferLotWeigher", fields: [weighedBy], references: [id])

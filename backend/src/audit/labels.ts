@@ -5,6 +5,7 @@
  */
 import { stageById } from "@anagroci/contract/data/stages";
 import { CUT_TEST_GRAMS } from "@anagroci/contract/domain/rcnReceipt";
+import { TRANSFER_CUT_LABELS } from "@anagroci/contract/domain/transferLot";
 
 /** The area of the app a table belongs to, for the Logs page's filter. */
 export type LogArea =
@@ -126,6 +127,8 @@ const FIELDS: Record<string, Record<string, string>> = {
     decision: "Result", status: "Approval", submittedById: "Taken by", submittedAt: "Taken at", reviewedById: "Reviewed by",
     reviewedAt: "Reviewed at", rejectReason: "Reason rejected",
   },
+  // The cut test (14 Dec 2026) in the words its form uses, so Logs shows "Good kernel (g)", not "Good kernel g".
+  TransferLot: { grossWeightKg: "Weight on the scale (kg)", moisture: "Moisture (%)", kor: "KOR", nutCount: "Nut count", ...TRANSFER_CUT_LABELS },
   TransferRequestLine: {
     bags: "Bags", netWeightKg: "Net weight (kg)", moisture: "Moisture (%)", kor: "KOR", nutCount: "Nut count", binCode: "Loaded from bin",
     receivedBinCode: "Unloaded into bin", bagsReceived: "Bags received",

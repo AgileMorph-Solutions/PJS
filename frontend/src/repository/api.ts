@@ -421,8 +421,10 @@ export const api = {
     request<TransferLot>("/transfer-lots", { method: "POST", body: JSON.stringify(p) }),
   updateTransferLot: (id: number, p: Partial<TransferLotPayload>) =>
     request<TransferLot>(`/transfer-lots/${id}`, { method: "PATCH", body: JSON.stringify(p) }),
-  weighTransferLot: (id: number, p: { grossWeightKg: string; moisture: string; kor: string; nutCount: string }) =>
+  weighTransferLot: (id: number, p: import("@anagroci/contract/domain/transferLot").LotWeighingDraft) =>
     request<TransferLot>(`/transfer-lots/${id}/weighing`, { method: "POST", body: JSON.stringify(p) }),
+  /** Sends the lot's quality to the QFS team; any recorded on it is emptied. */
+  sendTransferLotToQfs: (id: number) => request<TransferLot>(`/transfer-lots/${id}/send-to-qfs`, { method: "POST" }),
   deleteTransferLot: (id: number) => request<void>(`/transfer-lots/${id}`, { method: "DELETE" }),
   /** Bags of a lot not on a truck put back in a Bin of its warehouse. */
   putBackTransferLot: (id: number, p: { binCode: string; bags: string; date: string; netWeightKg: string }) =>

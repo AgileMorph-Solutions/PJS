@@ -279,8 +279,11 @@ const same = (pairs: Pair[]) => () => defs(pairs);
  */
 export const TRANSFER_LOT_SHEET: Pair[] = [
   ["lotNo", "Lot No"], ["lotDate", "Date"], ["binCode", "Bin No"], ["bags", "Bags from Bin"],
-  ["grossWeightKg", "Lot Gross Weight (kg)"], ["moisture", "Moisture (%)"], ["kor", "KOR"], ["nutCount", "Nut Count"], ["remarks", "Remarks"],
-  ["netKg", "Lot Net Weight (kg)"], ["onTrucks", "On BKT"], ["status", "Lot Status"],
+  ["grossWeightKg", "Lot Gross Weight (kg)"], ["moisture", "Moisture (%)"], ["nutCount", "Nut Count"],
+  // The cut test of a 1000 g sample (14 Dec 2026), in the Bouaké dispatch sheet's words; KOR is worked out from it.
+  ["goodKernelG", "Good Kernel (g)"], ["immatureG", "Immature (g)"], ["spottedG", "Spotted (g)"], ["rejectionG", "Browns/Rejection (g)"],
+  ["voidG", "Voids (g)"], ["oilG", "Oil (g)"], ["shellG", "Shell (g)"], ["remarks", "Remarks"],
+  ["kor", "KOR"], ["netKg", "Lot Net Weight (kg)"], ["onTrucks", "On BKT"], ["status", "Lot Status"],
 ];
 export const BKT_LOADING_SHEET: Pair[] = [
   ["bkt", "BKT"], ["transferDate", "Date"], ["toWarehouse", "To Warehouse"], ["lotNo", "Lot No"], ["bags", "Bags on Truck"],
