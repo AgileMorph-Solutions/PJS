@@ -468,6 +468,9 @@ export const api = {
     request<WarehouseDispatchLine[]>(withWarehouse("/warehouse-dispatches", warehouse)),
 
   /** Drying Batch (consolidated, both sites) — read-only, the Drying page's primary source. */
+  /** The Dashboard's closing balance of RCN (14 Dec 2026): one warehouse, or every one for an Admin when none is named. */
+  rcnClosingStock: (warehouse?: string) =>
+    request<import("@anagroci/contract/domain/rcnClosingStock").RcnClosingStockView>(withWarehouse("/rcn-closing-stock", warehouse)),
   listDryingBatches: (warehouse?: string) =>
     request<DryingBatch[]>(withWarehouse("/drying-batches", warehouse)),
   /** Drying & Sorting Report (Bouaké detail) — read-only, the Drying page's secondary source. */

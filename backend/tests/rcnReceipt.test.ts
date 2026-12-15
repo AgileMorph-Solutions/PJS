@@ -230,6 +230,28 @@ describe("Quality check (Phase 1, step 2): the warehouse asks, the QFS Officer c
     expect((await call("qfs", "PUT", `/api/production/rcn-receipts/${r.id}/issue`, row)).statusCode).toBe(403);
   });
 
+  // 14 Dec 2026, client: "the stock will reduce once the RCN transfer to Production. It considered once the BTM issued."
+  it("takes the load out of its Bin at the issue's net the moment the BTM is issued, and the Dashboard lists the balance after it", async () => {
+    const binKg = async () => (await call("wi", "GET", "/api/production/batches/RRT-ANA-03B")).json().bins.find((b: { binCode: string }) => b.binCode === "RRT-10").currentKg as number;
+    const r = (await call("wi", "POST", "/api/production/rcn-receipts", { batchCode: "RRT-ANA-03B", date: "2026-07-23", btmNo: "115", binCode: "RRT-10" })).json();
+    const before = await binKg();
+    const row = { rcnType: "Dry RCN", binStatus: "Running", dryBin: "ANA-01", bagsInStock: "644", bags: "644", avgBagKg: "0.69", pallets: "25", avgPalletKg: "71.32", grossKg: "48375" };
+    expect((await call("wi", "PUT", `/api/production/rcn-receipts/${r.id}/issue`, row)).statusCode).toBe(200);
+    // No weighing by production yet: the issue alone takes its net (47,930.64 kg) out.
+    expect(await binKg()).toBeCloseTo(before - 47930.64, 2);
+
+    const view = (await call("wi", "GET", `/api/rcn-closing-stock?warehouse=${encodeURIComponent(SITE)}`)).json();
+    expect(view.warehouses).toEqual([SITE]);
+    const mine = view.issues.find((i: { loadId: string }) => i.loadId === r.id);
+    expect(mine).toMatchObject({ warehouse: SITE, binCode: "RRT-10", date: "2026-07-23", issuedKg: 47930.64, btmNo: "115" });
+    // Issued last of all, so what is left after it is what the warehouse holds now.
+    expect(view.issues[0].loadId).toBe(r.id);
+    expect(mine.balanceAfterKg).toBeCloseTo(view.totalKg, 2);
+    expect(view.bins.find((b: { binCode: string }) => b.binCode === "RRT-10").kg).toBeCloseTo(before - 47930.64, 2);
+    // Another warehouse's stock is not this Incharge's to read.
+    expect((await call("wi", "GET", "/api/rcn-closing-stock?warehouse=SOMEWHERE-ELSE")).statusCode).toBeGreaterThanOrEqual(403);
+  });
+
   // 8 Dec 2026, user: QFS no longer checks the load at issue. Its one quality check is at intake.
   it("asks QFS for no check at issue, and the QFS Officer can't send one", async () => {
     const r = (await call("wi", "POST", "/api/production/rcn-receipts", { batchCode: "RRT-ANA-03B", date: "2026-07-22", btmNo: "115", binCode: "RRT-10" })).json();

@@ -38,6 +38,7 @@ import { juteVendorReceiptRoutes } from "./routes/juteVendorReceipts.js";
 import { juteEmptyBagReceiptRoutes } from "./routes/juteEmptyBagReceipts.js";
 import { juteOpeningBalanceRoutes } from "./routes/juteOpeningBalances.js";
 import { issuedToProductionRoutes } from "./routes/issuedToProduction.js";
+import { rcnClosingStockRoutes } from "./routes/rcnClosingStock.js";
 import { warehouseDischargeRoutes } from "./routes/warehouseDischarges.js";
 import { deliveryPlanRoutes } from "./routes/deliveryPlans.js";
 import { transferRoutes } from "./routes/transfers.js";
@@ -142,6 +143,7 @@ export function buildApp() {
   app.register(binRoutes);
   app.register(dryingSortingReportRoutes);
   app.register(issuedToProductionRoutes);
+  app.register(rcnClosingStockRoutes);
   app.register(warehouseDischargeRoutes);
 
   return app;

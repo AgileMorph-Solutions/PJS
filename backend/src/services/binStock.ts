@@ -1,11 +1,13 @@
 /**
  * The stock of a warehouse's Bins, worked out (never stored) from everything that put RCN in or took it out: the Lots
  * reception put there, Lots that arrived on a BKT made per Lot, drying from a Bin, trucks loaded from a Bin, lots made out of
- * Bins to send (once weighed), RCN moved from one Bin to another, and the loads production weighed out of them. One function for the Warehouse activities pages and for production's choice of Bins, so the two
+ * Bins to send (once weighed), RCN moved from one Bin to another, and the loads issued to production from them. One function for the Warehouse activities pages and for production's choice of Bins, so the two
  * can never show different stock for the same Bin (contract's warehouseBinStock).
  */
 import { arrivedLots, binDryingMovements, binLotMovements, binTransferMovements, lotLinesSentOnBkts, lotsSentOnBkts, warehouseBinStock, type BinDryingRoundFacts, type WarehouseBinStock } from "@anagroci/contract/domain/productionBatch";
 import { binMoveMovements, type BinMove } from "@anagroci/contract/domain/binMove";
+import { rcnIssueFigures, type RcnIssueValues } from "@anagroci/contract/domain/rcnIssue";
+import type { IssuedLoad } from "@anagroci/contract/domain/productionBatch";
 import { listTransferLots } from "./transferLots.js";
 import { runFacts, weighingsOf } from "./production/productionBins.js";
 import { prisma } from "../db.js";
@@ -36,6 +38,34 @@ export async function binMovesAt(names: readonly string[]): Promise<BinMove[]> {
 }
 
 /**
+ * The loads that have left their warehouse Bin for production. A load leaves the day its BTM is issued, by the net the
+ * warehouse issued (client, 14 Dec 2026: "the stock will reduce once the RCN transfer to Production. It considered once the
+ * BTM issued"), so production's later weighing no longer moves the warehouse's stock: the two weights' difference is the
+ * issue's own (rcnIssue.ts issueDifference). A load with no issue saved — from before that step existed (4 Dec 2026) —
+ * still leaves once production weighed it, as it used to, so the stock of those days doesn't come back.
+ */
+export async function loadsOutOfBins(batchCodes: string[]): Promise<IssuedLoad[]> {
+  if (!batchCodes.length) return [];
+  const [facts, issues] = await Promise.all([
+    runFacts(prisma, batchCodes),
+    prisma.rcnIssue.findMany({ where: { rcnReceipt: { batchCode: { in: batchCodes } } } }),
+  ]);
+  const weighings = weighingsOf(facts);
+  const issuedNet = new Map(issues.map((i) => {
+    const values = Object.fromEntries(Object.entries(i).map(([k, v]) => [k, v === null ? "" : String(v)])) as Partial<RcnIssueValues>;
+    return [i.rcnReceiptId, rcnIssueFigures(values).netKg] as const;
+  }));
+  return facts.loads.flatMap((l): IssuedLoad[] => {
+    const net = issuedNet.get(l.id);
+    // Issued: gone on the BTM's day.
+    if (net !== undefined && net !== null) return [{ binCode: l.binCode, netKg: net, date: l.date, ref: l.id }];
+    const w = weighings.get(l.id);
+    // Not issued, but weighed by production: the day its final weight was saved, or its day-end's (the load's date).
+    return w?.closed ? [{ binCode: l.binCode, netKg: w.netKg, date: l.finalisedAt?.toISOString().slice(0, 10) ?? l.date, ref: l.id }] : [];
+  });
+}
+
+/**
  * Stock of every Bin at a site (`names`: the site, its stores and aliases — domain/site.ts), less the loads production runs
  * held there weighed out of them (final weight saved) (only a Central site has any). `productionSite` narrows those runs to one site name.
  * Without it the runs are found by the site's own names: the Warehouse activities pages and the drying check used to leave
@@ -51,14 +81,7 @@ export async function siteBinStock(names: readonly string[], productionSite?: st
     binMovesAt(names),
   ]);
   const lotRounds = await dryingRoundsByLot(prisma, receipts.filter((r) => r.stageData["n-drying"]).map((r) => r.lotNo ?? ""));
-  // A load leaves its bin once its net is known (its production bins' day-end weights, or its own final weight).
-  const facts = await runFacts(prisma, weighed.map((r) => r.code));
-  const weighings = weighingsOf(facts);
-  const issued = facts.loads.filter((l) => weighings.get(l.id)?.closed).map((l) => ({
-    binCode: l.binCode, netKg: weighings.get(l.id)!.netKg,
-    // The day it left: its own final weight's, or its day-end's (the load's date).
-    date: l.finalisedAt?.toISOString().slice(0, 10) ?? l.date, ref: l.id,
-  }));
+  const issued = await loadsOutOfBins(weighed.map((r) => r.code));
   const movements = [...binDryingMovements(binRounds), ...binTransferMovements(transfers, names), ...binLotMovements(transferLots), ...binMoveMovements(moves)];
   return warehouseBinStock(receipts, arrivedLots(transfers.filter((t) => names.includes(t.toWarehouse))), lotRounds, issued, movements, lotsSentOnBkts(transfers, names), lotLinesSentOnBkts(transfers, names));
 }
