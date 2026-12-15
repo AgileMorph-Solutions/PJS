@@ -8,7 +8,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import { buildApp } from "../src/app.js";
 import { hashPassword } from "../src/auth/password.js";
-import { createTransferLot, deleteTransferLot, getTransferLot, updateTransferLot, weighTransferLot } from "../src/services/transferLots.js";
+import { createTransferLot, deleteTransferLot, getTransferLot, sendTransferLotToQfs, updateTransferLot, weighTransferLot } from "../src/services/transferLots.js";
 import { createTransfer, dispatchTransfer, getTransfer, receiveTransfer } from "../src/services/transfers.js";
 import { startTransferReceptions } from "../src/services/transferReceptions.js";
 import { createReceipt, finaliseBin, getReceipt, setBranch, setStageFields, type WriteOpts } from "../src/services/receipts.js";
@@ -195,6 +195,8 @@ describe("loading lots on trucks", () => {
       .rejects.toThrow(/leaves with the quality recorded on the lot/);
     const sent = await dispatchTransfer(t.id, { ...CREW, truckNo: "TL-RIG-Q1", dispatchedGrossKg: gross, lines: [{ lineId, moisture: "9.5", kor: "45.15", nutCount: "180" }] });
     expect(sent.lines[0]).toMatchObject({ moisture: 9.5, kor: 45.15, nutCount: 180 });
+    // On a truck, its quality left with it: sending it to the QFS team is refused, and the refusal says so (not "deleted").
+    await expect(sendTransferLotToQfs(lot.id, { actor: { id: "x", via: "direct" } })).rejects.toThrow(/already on a truck or put back, so its quality stays as it left/);
   });
 
   it("sends the rest on the next truck, and never more than is left", async () => {

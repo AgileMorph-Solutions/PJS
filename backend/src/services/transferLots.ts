@@ -317,8 +317,10 @@ export async function sendTransferLotToQfs(id: number, opts: WriteOpts = {}): Pr
   if (!opts.actor?.id) throw new ValidationError("Sign in to send a lot to the QFS team.");
   const actorId = opts.actor.id;
   await prisma.$transaction(async (tx) => {
+    // Checked before editableLot, whose refusal speaks of changing or deleting the lot, not of its quality.
+    const on = await tx.transferLot.findUnique({ where: { id }, select: { lotNo: true, _count: { select: { lines: true, returns: true } } } });
+    if (on && (on._count.lines || on._count.returns)) throw new ValidationError(`Lot ${on.lotNo} is already on a truck or put back, so its quality stays as it left.`);
     const lot = await editableLot(tx, id, opts, false);
-    if (lot.loaded) throw new ValidationError(`Lot ${lot.lotNo} is already on a truck or put back, so its quality stays as it left.`);
     const waiting = await tx.qualitySubmission.findFirst({ where: { kind: "transfer_lot", targetId: String(id), status: "submitted" }, select: { id: true } });
     if (waiting) throw new ValidationError(`The QFS Officer's quality for Lot ${lot.lotNo} is waiting for your approval. Approve or reject it first.`);
     if (lot.moisture !== null || lot.kor !== null || lot.nutCount !== null || TRANSFER_CUT_GRAMS.some((k) => lot[k] !== null)) {
