@@ -19,7 +19,8 @@ import type { AvailableBin } from "@anagroci/contract/types/productionBatch";/**
 function unavailableReason(b: AvailableBin): string | undefined {
   if (b.inBatch) return `Already in production run ${b.inBatch}`;
   if (!b.inMaster) return "Not in Masters › Bins";
-  if (b.lotCount === 0) return "No stock";
+  // A Bin filled by a move from another Bin, or by sun drying, holds kg and no Lot of its own.
+  if (b.lotCount === 0 && b.kg <= 0) return "No stock";
   // The Truck column marks which truck has no weight; that's the one to open and fix.
   if (b.kg === 0) return "No net stock: record the weight on its truck first";
   return undefined;

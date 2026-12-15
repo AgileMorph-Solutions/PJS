@@ -9,7 +9,7 @@
  * half a bag, a required value missing — and is never saved; a SOFT one is unusual but possible (a bag far from 80 kg, a
  * reading far from what was sent) and only warns.
  */
-import { BAG_WEIGHT_KG, parseQty } from "./receiptMath.js";
+import { BAG_WEIGHT_KG, KOR_FACTOR, korFromGrams, parseQty } from "./receiptMath.js";
 import { BAG_KG_RANGE, numberProblem, type FieldProblem, type NumberRule } from "./fieldRules.js";
 import { USUAL_RANGES as U } from "../data/fieldRanges.js";
 import type { TransferLotStatus } from "../types/receipt.js";
@@ -45,7 +45,102 @@ export const TRANSFER_NUMBER_RULES = {
   moisture: { min: 0, max: 100, unit: "%", usual: U.moisture },
   kor: { min: 0, max: 80, unit: "lbs", usual: U.kor },
   nutCount: { integer: true, positive: true, unit: "nuts per kg", usual: U.nutCount },
+  // The cut test's grams, out of a 1000 g sample: never more than the sample, each with the usual range the 2026 sheets show.
+  goodKernelG: { min: 0, max: 1000, unit: "g", usual: U.goodKernelG },
+  immatureG: { min: 0, max: 1000, unit: "g", usual: U.immatureG },
+  spottedG: { min: 0, max: 1000, unit: "g", usual: U.spottedG },
+  rejectionG: { min: 0, max: 1000, unit: "g", usual: U.rejectionG },
+  voidG: { min: 0, max: 1000, unit: "g", usual: U.voidG },
+  oilG: { min: 0, max: 1000, unit: "g", usual: U.oilG },
+  shellG: { min: 0, max: 1000, unit: "g", usual: U.shellG },
 } satisfies Record<string, NumberRule>;
+
+/**
+ * A transfer lot's cut test (14 Dec 2026): the QFS Officer cuts a 1000 g sample and weighs out its parts, as the client's
+ * Bouaké dispatch sheet records for the trucks it sends (CHARGEMENT, 414 of 544 rows: BROWNS/Rejection, VOIDS, OIL,
+ * GoodKernel, Immature, Spotted, Shell, in grams). KOR, SHOT, FOT and the two yields are worked out from them, never typed.
+ * Fruit waste is not part of it: that sheet has no column for it (production's own quality check has).
+ */
+export const TRANSFER_CUT_GRAMS = ["goodKernelG", "immatureG", "spottedG", "rejectionG", "voidG", "oilG", "shellG"] as const;
+export type TransferCutGram = (typeof TRANSFER_CUT_GRAMS)[number];
+
+/** In the order and words of the dispatch sheet. */
+export const TRANSFER_CUT_LABELS: Record<TransferCutGram, string> = {
+  goodKernelG: "Good kernel (g)", immatureG: "Immature (g)", spottedG: "Spotted (g)", rejectionG: "Browns / rejection (g)",
+  voidG: "Voids (g)", oilG: "Oil (g)", shellG: "Shell (g)",
+};
+
+/** KOR needs these three; the other grams may be left blank. */
+export const TRANSFER_KOR_GRAMS = ["goodKernelG", "immatureG", "spottedG"] as const satisfies readonly TransferCutGram[];
+
+/** The sample the cut test weighs: 1000 g, which the dispatch sheet's yields are a share of. */
+export const TRANSFER_CUT_SAMPLE_G = 1000;
+
+export interface TransferCutFigures {
+  kor: number | null;
+  shot: number | null;
+  fot: number | null;
+  /** The sheet's UsefulKernelsYield%: good, immature and spotted kernel, as a % of the sample. */
+  usefulYieldPct: number | null;
+  /** The sheet's TotalYield%: those, oil and browns, as a % of the sample. */
+  totalYieldPct: number | null;
+}
+
+/**
+ * The dispatch sheet's own formulas, checked against all 414 of its rows (14 Dec 2026): KOR = (GK + ½ × (Immature + Spotted))
+ * × 0.17637; SHOT = (GK + Immature + Spotted) × 0.17637; FOT = (GK + Immature + Spotted + Oil + Browns) × 0.17637; the
+ * yields are the same sums over the 1000 g sample. Procurement's factor (0.17637), not production's (80 × 2.2046 / 1000):
+ * these are procurement's sheets. Real row: GK 243, immature 4, spotted 22, oil 4, browns 20 → KOR 45.15072, SHOT 47.44353,
+ * FOT 51.67641, yields 26.9 % and 29.3 %. A figure is null until every gram it needs is there.
+ */
+export function transferCutFigures(g: Partial<Record<TransferCutGram, string | number | null | undefined>>): TransferCutFigures {
+  const n = (k: TransferCutGram) => {
+    const x = parseQty(g[k] ?? undefined);
+    return x === undefined || Number.isNaN(x) ? null : x;
+  };
+  const [gk, imm, spot, oil, browns] = [n("goodKernelG"), n("immatureG"), n("spottedG"), n("oilG"), n("rejectionG")];
+  const kernels = gk === null || imm === null || spot === null ? null : gk + imm + spot;
+  const total = kernels === null || oil === null || browns === null ? null : kernels + oil + browns;
+  const pct = (x: number | null) => (x === null ? null : (x / TRANSFER_CUT_SAMPLE_G) * 100);
+  return {
+    kor: kernels === null ? null : korFromGrams(gk!, imm!, spot!),
+    shot: kernels === null ? null : kernels * KOR_FACTOR,
+    fot: total === null ? null : total * KOR_FACTOR,
+    usefulYieldPct: pct(kernels),
+    totalYieldPct: pct(total),
+  };
+}
+
+/** The KOR a lot is saved with: from its cut test, to 2 decimals as KOR is written everywhere else. Null without the three grams. */
+export function transferLotKor(g: Partial<Record<TransferCutGram, string | number | null | undefined>>): number | null {
+  const kor = transferCutFigures(g).kor;
+  return kor === null ? null : Math.round(kor * 100) / 100;
+}
+
+/** A lot's quality as typed: moisture, nut count and the cut test's grams. */
+export type TransferLotQualityDraft = { moisture: string; nutCount: string } & Partial<Record<TransferCutGram, string>>;
+
+/**
+ * Problems on a lot's quality, keyed by box. `required`: moisture, nut count and the three grams KOR needs must be there (the
+ * other grams may be blank, as Oil often is on the sheet). `gramsRequired` false: a lot from before the cut test, whose typed
+ * KOR stays while no grams are given, so its weight can still be corrected. Grams adding up to more than the sample only warn: the sheet's own
+ * add up to 966–1,136 g.
+ */
+export function lotQualityProblems(d: TransferLotQualityDraft, required: boolean, gramsRequired = required): Record<string, FieldProblem> {
+  const out: Record<string, FieldProblem> = {};
+  const set = (key: string, p: FieldProblem | undefined) => { if (p) out[key] = p; };
+  set("moisture", transferNumberProblem("moisture", d.moisture, required));
+  set("nutCount", transferNumberProblem("nutCount", d.nutCount, required));
+  for (const k of TRANSFER_CUT_GRAMS) set(k, transferNumberProblem(k, d[k], gramsRequired && (TRANSFER_KOR_GRAMS as readonly string[]).includes(k)));
+  const typed = TRANSFER_CUT_GRAMS.map((k) => parseQty(d[k] ?? "")).filter((x): x is number => x !== undefined && !Number.isNaN(x));
+  const sum = typed.reduce((a, b) => a + b, 0);
+  if (sum > TRANSFER_CUT_SAMPLE_G && !out.shellG) out.shellG = soft(`The grams add up to ${sum.toLocaleString("en-US")} g, more than the ${TRANSFER_CUT_SAMPLE_G} g sample. Check them.`);
+  return out;
+}
+
+/** True once any of the quality boxes has something in it. */
+export const anyLotQuality = (d: TransferLotQualityDraft): boolean =>
+  [d.moisture, d.nutCount, ...TRANSFER_CUT_GRAMS.map((k) => d[k])].some((v) => String(v ?? "").trim() !== "");
 
 export type TransferNumberKind = keyof typeof TRANSFER_NUMBER_RULES;
 
@@ -215,26 +310,24 @@ export function lotBinsProblems(d: LotBinsDraft): Record<string, FieldProblem> {
 
 /**
  * "Record weight": what the scale read once the bags were weighed, and the lot's quality. The weight is required; the quality
- * is the QFS Officer's to measure (26 Nov 2026), so it may be left for them — but all three together or none, and all three
- * before the lot goes on a truck.
+ * is the QFS Officer's to measure (26 Nov 2026), so it may be left for them — but if any of it is typed, moisture, nut count
+ * and the grams KOR needs all are (lotQualityProblems), and all of them before the lot goes on a truck. KOR itself is worked
+ * out from the cut test (14 Dec 2026), never typed.
  */
-export interface LotWeighingDraft {
-  grossWeightKg: string;
-  moisture: string;
-  kor: string;
-  nutCount: string;
-}
+export type LotWeighingDraft = { grossWeightKg: string } & TransferLotQualityDraft;
+
+/** True when a lot carries a KOR that was typed (from before 14 Dec 2026): a KOR but none of the grams it is worked out from. */
+export const hasTypedKor = (lot: { kor: number | null; cutTest?: Partial<Record<TransferCutGram, number | null>> }): boolean =>
+  lot.kor !== null && TRANSFER_KOR_GRAMS.every((k) => (lot.cutTest?.[k] ?? null) === null);
 
 /** Problems on the weighing form, keyed by field. `bags` is the lot's, to judge the weight with. */
-export function lotWeighingProblems(d: LotWeighingDraft, bags: number): Record<string, FieldProblem> {
+export function lotWeighingProblems(d: LotWeighingDraft, bags: number, typedKor = false): Record<string, FieldProblem> {
   const out: Record<string, FieldProblem> = {};
   const set = (key: string, p: FieldProblem | undefined) => { if (p) out[key] = p; };
   set("grossWeightKg", transferNumberProblem("lotWeightKg", d.grossWeightKg, true) ?? weightPerBagProblem(readNumber(d.grossWeightKg), bags));
-  const anyQuality = [d.moisture, d.kor, d.nutCount].some((v) => String(v ?? "").trim() !== "");
-  set("moisture", transferNumberProblem("moisture", d.moisture, anyQuality));
-  set("kor", transferNumberProblem("kor", d.kor, anyQuality));
-  set("nutCount", transferNumberProblem("nutCount", d.nutCount, anyQuality));
-  return out;
+  const any = anyLotQuality(d);
+  const anyGram = TRANSFER_CUT_GRAMS.some((k) => String(d[k] ?? "").trim() !== "");
+  return { ...out, ...lotQualityProblems(d, any, any && (!typedKor || anyGram)) };
 }
 
 /** What a full bag weighs on the scale: about 80 kg of RCN (BAG_KG_RANGE's middle) and its 1 kg jute bag. */

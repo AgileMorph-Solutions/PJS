@@ -11,12 +11,11 @@ import { READING_GAPS } from "./fieldRules.js";
 
 type Ref = readonly [stageId: string, label: string];
 
-const CUT_TEST = ["Good Kernel", "Immature", "Spotted", "Rejection", "Void", "Oil", "Shell"] as const;
-
 /**
- * Not asked for, not shown, and not written on a reception from the Unit warehouse: the supplier's and the payment's fields,
- * and the cut test and second ("final") readings — the client's sheet records ONE set of readings for such a truck: KOR,
- * moisture and nut count received (user, 24 Nov 2026).
+ * Not asked for, not shown, and not written on a reception from the Unit warehouse: the supplier's and the payment's fields.
+ * Quality is not among them: since 14 Dec 2026 (user) such a truck's quality step is a supplier truck's — sample and final
+ * readings, the cut test, KOR calculated from it. From 24 Nov until then it took one set of readings with KOR typed; a record
+ * from those days keeps the KOR it has.
  */
 export const TRANSFER_HIDDEN_FIELDS: readonly Ref[] = [
   ["n-gate", "CREDIT/CASH"],
@@ -29,10 +28,6 @@ export const TRANSFER_HIDDEN_FIELDS: readonly Ref[] = [
   ["n-netwt", "PAID WT"],
   ["n-grn", "PRICE"],
   ["n-grn", "AMOUNT"],
-  ["n-qfs", "Final moisture (%)"],
-  ["n-qfs", "Final nut count"],
-  ["n-qfs", "FINAL KOR"],
-  ...CUT_TEST.flatMap((g) => [["n-qfs", `Sample – ${g} (g)`], ["n-qfs", `Final – ${g} (g)`]] as Ref[]),
 ];
 
 /** Only a truck from the Unit warehouse has these (the same sheet's columns): a supplier truck's reception never shows them. */
@@ -40,14 +35,6 @@ export const TRANSFER_ONLY_FIELDS: readonly Ref[] = [
   ["n-gate", "Laisse-Passer Entree (Yakro)"],
   ["n-unload", "New Jute Bag Used"],
 ];
-
-/** Typed on a truck from the Unit warehouse, though a supplier truck's is calculated: its KOR, with no cut test behind it. */
-export const TRANSFER_TYPED_FIELDS: readonly Ref[] = [["n-qfs", "KOR"]];
-
-/** How a field reads on a reception from the Unit warehouse, where its usual label is about truck sampling. */
-export const TRANSFER_FIELD_LABELS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  "n-qfs": { "Sample moisture (%)": "Moisture received (%)", "Sample nut count": "Nut count received", KOR: "KOR received" },
-};
 
 export const isFromTransfer = (r: { transfer?: unknown }): boolean => Boolean(r.transfer);
 
@@ -60,14 +47,6 @@ export const fieldApplies = (r: { transfer?: unknown }, stageId: string, label: 
 /** The labels of a stage this record doesn't use, for a form to leave out. */
 export const hiddenOnRecord = (r: { transfer?: unknown }, stageId: string): string[] =>
   (isFromTransfer(r) ? TRANSFER_HIDDEN_FIELDS : TRANSFER_ONLY_FIELDS).filter(([s]) => s === stageId).map(([, l]) => l);
-
-/** Whether this record types a field a supplier truck calculates (KOR on a truck from the Unit warehouse). */
-export const typedOnRecord = (r: { transfer?: unknown }, stageId: string, label: string): boolean =>
-  isFromTransfer(r) && has(TRANSFER_TYPED_FIELDS, stageId, label);
-
-/** The labels this record types though they are usually calculated, for a form to leave open. */
-export const typedLabelsOnRecord = (r: { transfer?: unknown }, stageId: string): string[] =>
-  isFromTransfer(r) ? TRANSFER_TYPED_FIELDS.filter(([s]) => s === stageId).map(([, l]) => l) : [];
 
 /** How a step reads on a reception from the Unit warehouse, where its usual title is about a supplier. */
 export const TRANSFER_STAGE_TITLES: Readonly<Record<string, string>> = {

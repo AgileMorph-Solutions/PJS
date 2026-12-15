@@ -25,9 +25,12 @@ import { WeighLotModal } from "../../components/transfers/WeighLotModal";
 import { PutBackModal } from "../../components/transfers/PutBackModal";
 import { useTableSearch } from "../../components/ui/useTableSearch";
 import { SiteSwitcher } from "../../components/SiteSwitcher";
+import { AllWarehousesNote } from "../../components/AllWarehousesNote";
+import { Tabs } from "../../components/ui/Tabs";
 import { useTracking, useTransferLots, useTransfers } from "../../state/TrackingContext";
 import { useSite, useSwitchSite } from "../../state/SiteContext";
 import { useCanEditDirectly, useMe } from "../../state/AuthContext";
+import { usePendingApprovals } from "../../state/PendingApprovals";
 import { api, type SiteBinSummary } from "../../repository/api";
 import type { TransferLot, TransferRequest } from "../../types/receipt";
 
@@ -58,6 +61,14 @@ export function TransfersPage() {
   const { transfers, refetch } = useTransfers(site.warehouseName);
   const canSend = siteTypeOf(masters.warehouses, masters.aliases, site.warehouseName) === "UNIT";
   const { lots, refetch: refetchLots } = useTransferLots(canSend ? site.warehouseName : undefined);
+  // A lot's quality the QFS Officer sent, waiting for the Incharge: read from the approvals list, which follows the live
+  // updates, so it shows on the lot (and fills its open window) the moment it is sent (14 Dec 2026, user).
+  const approvals = usePendingApprovals();
+  const lotChecks = useMemo(() => new Map(
+    (approvals.reviews.procurement ? approvals.qualityChecks.rows : [])
+      .filter((q) => q.kind === "transfer_lot" && q.status === "submitted")
+      .map((q) => [Number(q.targetId), q] as const),
+  ), [approvals.reviews.procurement, approvals.qualityChecks.rows]);
   const search = useTableSearch(transfers, (t) => [t.id, t.truckNo, t.fromWarehouse, t.toWarehouse, t.toStore, ...t.lines.flatMap((l) => [l.transferLotNo, l.lotNumber, l.binCode, l.receivedLotNo])]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -188,13 +199,22 @@ export function TransfersPage() {
       <PageHeader
         kicker={`${site.label} · ${site.sublabel}`}
         title="Transfers"
-        lede={canSend
+        lede={site.all
+          ? "Every BKT between the warehouses: what each truck carried when it left, and what arrived."
+          : canSend
           ? "Sending RCN to the Central warehouse takes four steps: take bags out of Bins as a lot, weigh the lot, put lots on a truck, then dispatch the truck. The Central warehouse receives it on its Reception page."
           : "Trucks coming from the Unit warehouse, each one BKT. Receive them on the Reception page (From Unit warehouse), where each lot on the truck becomes a lot of this warehouse."}
         actions={<SiteSwitcher value={site.slug} onChange={(s) => s && switchSite(s)} />}
       />
+      <Tabs items={[
+        { to: `/${site.slug}/transfers`, label: "Transfers", icon: "local_shipping", end: true },
+        { to: `/${site.slug}/transfers/summary`, label: "Summary", icon: "summarize" },
+      ]} />
 
-      {!canSend && (
+      {/* All warehouses: read only (14 Dec 2026); a BKT is made, weighed and sent at the Unit warehouse it leaves from. */}
+      {site.all && canEdit && <AllWarehousesNote toAdd="make a lot, weigh it or put it on a truck" />}
+
+      {!canSend && !site.all && (
         <p className="text-[13px] text-warmstone-800">
           To record a truck that has arrived, open <Link to={`/${site.slug}/receipts/from-unit`} className="font-semibold text-brand-700 hover:text-brand-800">Reception › From Unit warehouse</Link>.
         </p>
@@ -225,13 +245,14 @@ export function TransfersPage() {
 
           <section className="space-y-3">
             <div>
-              <h2 className="text-[17px] font-bold text-warmstone-900">Step 2 · Weigh each lot</h2>
-              <p className="text-[12px] text-warmstone-500">A lot can go on a truck once its weight and quality are recorded ("Record weight").</p>
+              <h2 className="text-[17px] font-bold text-warmstone-900">Step 2 · Weigh and check each lot</h2>
+              <p className="text-[12px] text-warmstone-500">A lot can go on a truck once its weight and quality are recorded ("Record weight &amp; quality"). Details shows the rest of a lot: its Bins, quality, trucks and put-backs.</p>
             </div>
             <TransferLotsTable
               lots={lots}
               canEdit={canEdit}
               canCorrect={canCorrect}
+              waitingApproval={new Set(lotChecks.keys())}
               onWeigh={(l) => { setWeighing(l); void loadBins(); }}
               onDelete={(l) => { if (window.confirm(`Delete ${l.lotNo}? Its bags go back to their Bins.`)) void run(() => api.deleteTransferLot(l.id)); }}
               onPutBack={(l) => { setPuttingBack(l); void loadBins(); }}
@@ -330,11 +351,18 @@ export function TransfersPage() {
 
       {weighing && (
         <WeighLotModal
-          lot={weighing}
+          lot={lots.find((l) => l.id === weighing.id) ?? weighing}
           binKg={binKg}
           saving={saving}
           onClose={() => setWeighing(null)}
+          pending={lotChecks.get(weighing.id)}
+          onDecided={() => { setWeighing(null); return Promise.all([refetchLots(), loadBins()]); }}
           onSave={(d) => run(() => api.weighTransferLot(weighing.id, d))}
+          onSendToQfs={(grossWeightKg) => run(async () => {
+            if (grossWeightKg) await api.weighTransferLot(weighing.id, { grossWeightKg, moisture: "", nutCount: "" });
+            await api.sendTransferLotToQfs(weighing.id);
+          })}
+          onTakeBack={(requestId) => run(() => api.cancelQualityRequest(requestId))}
         />
       )}
     </div>

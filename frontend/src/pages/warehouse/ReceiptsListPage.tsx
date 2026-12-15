@@ -10,7 +10,8 @@ import { KpiTile } from "../../components/ui/KpiTile";
 import { ReceptionSourceTabs } from "../../components/receipt/ReceptionSourceTabs";
 import { useReceptionSources } from "../../state/useReceptionSources";
 import { useTracking, useDownstreamStatus, useReceiptPlanInfo } from "../../state/TrackingContext";
-import { useSite, useSwitchSite } from "../../state/SiteContext";
+import { useSite, useSiteNameOf, useSwitchSite } from "../../state/SiteContext";
+import { AllWarehousesNote } from "../../components/AllWarehousesNote";
 import { useCanEditDirectly } from "../../state/AuthContext";
 import { deriveStatus, computeDashboardCounts, ALL_STATUSES, STATUS_LABELS } from "../../domain/receiptStatus";
 import { receiptColumns, fiche, storeCode } from "./columns";
@@ -24,6 +25,7 @@ export function ReceiptsListPage() {
   const { refresh } = useTracking();
   const site = useSite();
   const canEdit = useCanEditDirectly();
+  const siteNameOf = useSiteNameOf();
   const switchSite = useSwitchSite();
   const { status: downstreamStatus, refetch: refetchDownstream } = useDownstreamStatus(site.warehouseName);
   const { info: planInfo } = useReceiptPlanInfo(site.warehouseName, canEdit);
@@ -79,7 +81,8 @@ export function ReceiptsListPage() {
             <SiteSwitcher value={site.slug} onChange={(s) => s && switchSite(s)} />
             {/* Direct writes and workbook imports are Warehouse Incharge/admin only; a Branch
                 Manager or QFS Officer submits a form from the receipt page instead. */}
-            {canEdit && (
+            {/* All warehouses: read only (14 Dec 2026). The note below the header says where these went. */}
+            {canEdit && !site.all && (
               <>
               <button
                 onClick={() => setDialogMode("upload")}
@@ -110,6 +113,8 @@ export function ReceiptsListPage() {
           </div>
         }
       />
+
+      {site.all && canEdit && <div className="mb-5"><AllWarehousesNote toAdd="add trucks, upload a workbook or export one" /></div>}
 
       <ReceptionSourceTabs site={site} counts={sources.counts} unitFrom={sources.unitFrom} />
 
@@ -161,7 +166,7 @@ export function ReceiptsListPage() {
       </FilterBar>
 
       <DataTable
-        columns={receiptColumns(site.stores.length > 1, downstreamStatus, canEdit ? planInfo : undefined)}
+        columns={receiptColumns(site.stores.length > 1, downstreamStatus, canEdit ? planInfo : undefined, false, site.all ? siteNameOf : undefined)}
         rows={rows}
         keyFn={(r) => r.id}
         rowHref={(r) => `/${site.slug}/receipts/${r.id}`}

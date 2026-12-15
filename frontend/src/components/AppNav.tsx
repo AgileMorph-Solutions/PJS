@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { NAV, type NavLeaf } from "../config/nav";
+import { seesOnlyQualityChecks } from "../data/roles";
 import { useActiveSite } from "../state/SiteContext";
 import { useMe } from "../state/AuthContext";
 import { usePendingApprovals } from "../state/PendingApprovals";
@@ -32,7 +33,8 @@ function isItemActive(pathname: string, item: NavLeaf, activeSite: string | unde
 /** NAV with each section's items filtered to what this user may see; sections left empty drop out. A site-scoped
  * leaf needs a warehouse to point at: with none in the master yet, it is left out rather than linking nowhere. */
 function navFor(me: UserView, hasSite: boolean) {
-  const visible = (i: NavLeaf) => (!i.roles || i.roles.includes(me.role)) && (!i.allow || i.allow(me)) && (!i.sitePath || hasSite);
+  const qualityOnly = seesOnlyQualityChecks(me.role);
+  const visible = (i: NavLeaf) => (!qualityOnly || i.qualityOnly) && (!i.roles || i.roles.includes(me.role)) && (!i.allow || i.allow(me)) && (!i.sitePath || hasSite);
   return NAV
     .map((section) => ({ ...section, items: section.items.filter(visible) }))
     .filter((section) => section.items.length > 0);

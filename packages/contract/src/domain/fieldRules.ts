@@ -342,8 +342,6 @@ const QFS_MISMATCH: readonly (readonly [sample: string, final: string, gap: numb
   ["KOR", "FINAL KOR", READING_GAPS.kor, "lbs"],
   ...CUT_TEST.map((g) => [`Sample – ${g} (g)`, `Final – ${g} (g)`, 50, "g"] as const),
 ];
-const ADDED_TO_STOCK: Ref = ["n-stock", "Added to stock from this truck (kg)"];
-const CLOSING_STOCK: Ref = ["n-stock", "Closing stock (kg)"];
 const MOIST_BEFORE: Ref = ["n-drying", "Moisture % — before drying"];
 const MOIST_AFTER: Ref = ["n-drying", "Moisture % — after drying"];
 
@@ -433,14 +431,6 @@ export const CROSS_CHECKS: readonly Check[] = [
     const grn = get(GRN), net = get(NET);
     return grn !== undefined && net !== undefined && grn > net
       ? issue(GRN, `The GRN quantity (${fmt(grn)} kg) is more than the net weight (${fmt(net)} kg).`)
-      : undefined;
-  },
-  // The warehouse's closing stock is the old stock plus what this truck brought in (team, 23 Nov 2026), so one truck can't
-  // add more than it: 1,000,000 kg added to a 5,000 kg closing stock is a slip in one of the two. A warning; both save.
-  (get) => {
-    const added = get(ADDED_TO_STOCK), closing = get(CLOSING_STOCK);
-    return added !== undefined && closing !== undefined && added > closing
-      ? issue(ADDED_TO_STOCK, `Added to stock (${fmt(added)} kg) is more than the closing stock (${fmt(closing)} kg), which already includes this truck. Please check both.`, CLOSING_STOCK)
       : undefined;
   },
   ...QFS_MISMATCH.map(qfsMismatch),

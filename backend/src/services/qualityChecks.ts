@@ -57,11 +57,11 @@ function receptionItems(receipts: ReceiptRecord[], waitingFor: Set<string>): Qua
     const decided = r.branches["n-qfs"];
     if (!decided && stageGate(r, "n-qfs").open) {
       const missing = missingFields(r.stageData, phaseFor(PHASES.QUALITY_SAMPLE, r));
-      if (missing.length) out.push({ ...base, key: `rec-sample-${r.id}`, section, title: r.transfer ? "Quality received (KOR, moisture, nut count)" : "Truck sample: moisture, nut count, cut test", missing, link: { kind: "receipt", receiptId: r.id, stageId: "n-qfs" } });
+      if (missing.length) out.push({ ...base, key: `rec-sample-${r.id}`, section, title: "Truck sample: moisture, nut count, cut test", missing, link: { kind: "receipt", receiptId: r.id, stageId: "n-qfs", check: "sample" } });
     }
     if (decided !== "pass") continue;
     const final = missingFields(r.stageData, phaseFor(PHASES.QUALITY_FINAL, r));
-    if (final.length) out.push({ ...base, key: `rec-final-${r.id}`, section, title: "Final quality readings (after unloading)", missing: final, link: { kind: "receipt", receiptId: r.id, stageId: "n-qfs" } });
+    if (final.length) out.push({ ...base, key: `rec-final-${r.id}`, section, title: "Final quality readings (after unloading)", missing: final, link: { kind: "receipt", receiptId: r.id, stageId: "n-qfs", check: "final" } });
   }
   return out;
 }
@@ -120,11 +120,13 @@ async function warehouseFormItems(
 
   if (siteType === "UNIT") {
     for (const lot of await listTransferLots(names)) {
-      if (lot.moisture !== null || lot.pieces.length || lot.returns.length || pending("transfer_lot", String(lot.id))) continue;
+      // Only what the Warehouse Incharge sent to the QFS team (14 Dec 2026), as for production loads: a lot nobody sent isn't theirs yet.
+      if (!lot.qualityAsked || lot.moisture !== null || lot.pieces.length || lot.returns.length || pending("transfer_lot", String(lot.id))) continue;
       out.push({
+        live: { by: lot.qualityAsked.by, since: lot.qualityAsked.since },
         key: `transfer_lot-${lot.id}`, section: "transfer_lot", title: QUALITY_SUBMISSION_INFO.transfer_lot.title, reference: `Transfer lot ${lot.lotNo}`, warehouse: lot.warehouse, state: "to_do",
         context: `${fmt(lot.bags)} bags from ${lot.bins.map((b) => b.binCode).join(", ")}${lot.netKg !== null ? ` · ${fmt(lot.netKg, " kg")} net` : " · not weighed yet"}`,
-        missing: ["Moisture", "KOR", "Nut count"], since: lot.createdAt, link: form("transfer_lot", String(lot.id), { kind: "transfers" }),
+        missing: ["Moisture", "Nut count", "Cut test (KOR is worked out from it)"], since: lot.qualityAsked.since, link: form("transfer_lot", String(lot.id), { kind: "transfers" }),
         facts: { bags: String(lot.bags), netKg: lot.netKg === null ? "" : String(lot.netKg) },
       });
     }
@@ -142,7 +144,7 @@ function requestItems(requests: QualityRequestView[], waiting: Set<string>): Qua
   for (const r of requests) {
     // A used one is its round's check now: warehouseFormItems lists it with the round. An answered one is approved.
     if (r.kind !== "drying_before" || r.scope.kind === "round" || r.status !== "open" || waiting.has(`drying_before:${requestTargetId(r.id)}`)) continue;
-    if (r.scope.kind === "load") continue;
+    if (r.scope.kind === "load" || r.scope.kind === "lot") continue;
     const place: QualityCheckPlace = r.scope.kind === "receipt" ? { kind: "receipt", receiptId: r.scope.receiptId } : { kind: "bin", binCode: r.scope.binCode };
     out.push({
       key: `request-${r.id}`, section: "drying", title: QUALITY_SUBMISSION_INFO.drying_before.title, reference: r.reference, warehouse: r.warehouse,
@@ -189,7 +191,7 @@ async function productionItems(site: string): Promise<QualityCheckItem[]> {
   for (const size of SILO_SIZE_KEYS.filter((s) => standing[s].state === "re_sized")) {
     const from = checks.find((c) => c.id === standing[size].checkId);
     if (!from) continue;
-    out.push({ key: `silo-${size}`, section: "production", title: `QC-2 silo check again: silo ${siloLabel(size)}`, reference: `Silo ${siloLabel(size)} · ${runName(from.batchCode)}`, warehouse: site, state: "to_do", context: "The nuts were moved by hand after a failed check.", missing: ["Silo sample"], since: from.reviewedAt, link: { kind: "run", runCode: from.batchCode, stage: "intake" } });
+    out.push({ key: `silo-${size}`, section: "production", title: `QC-2 silo check again: silo ${siloLabel(size)}`, reference: `Silo ${siloLabel(size)} · ${runName(from.batchCode)}`, warehouse: site, state: "to_do", context: "The nuts were moved by hand after a failed check.", missing: ["Silo sample"], since: from.reviewedAt, link: { kind: "run", runCode: from.batchCode, stage: "intake", check: { kind: "silo", size } } });
   }
   for (const c of checks.filter((x) => x.status === "submitted")) {
     out.push({ key: `sizing-${c.id}`, section: "production", title: `QC-2 · ${samplingPointLabel(c.point)}`, reference: runName(c.batchCode), warehouse: site, state: "waiting_approval", missing: [], since: c.submittedAt, link: { kind: "run", runCode: c.batchCode, stage: "intake" } });
@@ -198,11 +200,11 @@ async function productionItems(site: string): Promise<QualityCheckItem[]> {
   for (const lot of await listLots(site)) {
     const reference = `Lot ${lot.code} · ${runName(lot.batchCode)}`;
     if (lot.coolingAt && (lot.coolingCheck === "not_checked" || lot.coolingCheck === "wait")) {
-      out.push({ key: `qc4-${lot.code}`, section: "production", title: lot.coolingCheck === "wait" ? "QC-4 moisture and temperature, again" : "QC-4 moisture and temperature", reference, warehouse: site, state: "to_do", context: `In the cooling silos${lot.coolingSilos.length ? ` ${lot.coolingSilos.map((c) => c.silo).filter(Boolean).join(", ")}` : lot.coolingSilo ? ` ${lot.coolingSilo}` : ""} since ${lot.coolingAt.replace("T", " ")}`, missing: ["Moisture", "Temperature", "Result"], since: lot.coolingAt, link: { kind: "run", runCode: lot.batchCode, stage: "cooking" } });
+      out.push({ key: `qc4-${lot.code}`, section: "production", title: lot.coolingCheck === "wait" ? "QC-4 moisture and temperature, again" : "QC-4 moisture and temperature", reference, warehouse: site, state: "to_do", context: `In the cooling silos${lot.coolingSilos.length ? ` ${lot.coolingSilos.map((c) => c.silo).filter(Boolean).join(", ")}` : lot.coolingSilo ? ` ${lot.coolingSilo}` : ""} since ${lot.coolingAt.replace("T", " ")}`, missing: ["Moisture", "Temperature", "Result"], since: lot.coolingAt, link: { kind: "run", runCode: lot.batchCode, stage: "cooking", check: { kind: "entry", entryKind: "qc4", lotCode: lot.code } } });
     }
     for (const [stream, state] of Object.entries(lot.sortChecks)) {
       if (state === "not_checked" || state === "resort") {
-        out.push({ key: `qc7-${lot.code}-${stream}`, section: "production", title: `QC-7 sample after the sorter: ${stream}${state === "resort" ? ", again" : ""}`, reference, warehouse: site, state: "to_do", missing: ["Sample after the sorter"], since: null, link: { kind: "run", runCode: lot.batchCode, stage: "colour_sort" } });
+        out.push({ key: `qc7-${lot.code}-${stream}`, section: "production", title: `QC-7 sample after the sorter: ${stream}${state === "resort" ? ", again" : ""}`, reference, warehouse: site, state: "to_do", missing: ["Sample after the sorter"], since: null, link: { kind: "run", runCode: lot.batchCode, stage: "colour_sort", check: { kind: "entry", entryKind: "qc7_after", lotCode: lot.code } } });
       }
     }
     for (const e of lot.entries.filter((x) => x.status === "submitted" && ENTRY_DEFS[x.kind]?.who === "qfs")) {

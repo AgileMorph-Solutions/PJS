@@ -228,7 +228,7 @@ export function DryingPanel({ scope, batches, dryTypes, bins, canEdit, onBinsOpe
               <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-warmstone-500">info</span>
               <span className="flex-1 min-w-[16rem] text-[13px] text-warmstone-800">{blocked}</span>
               {truckBin && (
-                <Link to={`/${site.slug}/warehouse-activities/${encodeURIComponent(truckBin)}`} className="inline-flex items-center gap-1 text-[12px] font-semibold text-brand-700 hover:text-brand-800">
+                <Link to={`/${site.slug}/warehouse-activities/${encodeURIComponent(truckBin)}/activities`} className="inline-flex items-center gap-1 text-[12px] font-semibold text-brand-700 hover:text-brand-800">
                   Open Bin {truckBin}
                   <span aria-hidden="true" className="material-symbols-outlined text-[16px]">arrow_forward</span>
                 </Link>

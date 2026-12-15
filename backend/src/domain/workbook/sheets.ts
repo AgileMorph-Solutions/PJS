@@ -202,7 +202,7 @@ export const SHEETS: SheetSpec[] = [
     kind: "custom",
     key: "lotNo",
     sections: ["UNIT"],
-    readOnly: ["netKg", "onTrucks", "status"],
+    readOnly: ["kor", "netKg", "onTrucks", "status"],
     sharesKeys: true,
     firstColumnNote: "One row per Bin the lot is made from; rows with the same Lot No are one lot. Leave it blank for a new lot and the app numbers it (give it a number to load it on a truck in this same file).",
     dateField: { column: "lotDate", label: "Date" },

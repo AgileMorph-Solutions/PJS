@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo } from "react";
 import { Link, Navigate, Outlet, matchPath, useLocation, useNavigate, useParams } from "react-router-dom";
-import { sitesFrom, warehouseSlug, type SiteConfig, type SiteSlug } from "../config/sites";
+import { ALL_SITES, ALL_SITES_SLUG, siteForWarehouse, sitesFrom, warehouseSlug, type SiteConfig, type SiteSlug } from "../config/sites";
 import { homePathFor, useMe } from "./AuthContext";
 import { useTracking } from "./TrackingContext";
 import { isWarehouseType } from "../data/warehouseTypes";
@@ -24,6 +24,21 @@ export function useSites(): SiteConfig[] {
     const own = all.find((s) => s.warehouseName === (me.site ?? me.warehouse)) ?? ownFallback(me);
     return own ? [own] : [];
   }, [masters, me]);
+}
+
+/** "All warehouses" is offered only to someone who can open two warehouses or more: for anyone else it is their one. */
+export function useCanSeeAllSites(): boolean {
+  return useSites().length > 1;
+}
+
+/**
+ * The name of the warehouse a record belongs to, for a "Warehouse" column in the All warehouses view: a store (BKE-001)
+ * or an alias answers its warehouse (BOUAKE); a name the master doesn't place is shown as it is.
+ */
+export function useSiteNameOf(): (warehouse: string | null | undefined) => string {
+  const sites = useSites();
+  const { masters } = useTracking();
+  return useMemo(() => (warehouse) => (warehouse ? siteForWarehouse(sites, masters, warehouse)?.sublabel ?? warehouse : "-"), [sites, masters]);
 }
 
 /** A non-admin's own section before (or without) its master row — from what the session itself says. */
@@ -81,6 +96,8 @@ export function useActiveSite(): SiteConfig | null {
   const location = useLocation();
   const match = matchPath("/:site/*", location.pathname);
   const fromUrl = sites.find((s) => s.slug === match?.params.site);
+  // Not remembered as the last one: the jute and approvals pages take their warehouse from it, and need a real one.
+  const allFromUrl = match?.params.site === ALL_SITES_SLUG && sites.length > 1;
 
   useEffect(() => {
     if (!fromUrl) return;
@@ -92,6 +109,7 @@ export function useActiveSite(): SiteConfig | null {
   }, [fromUrl]);
 
   if (fromUrl) return fromUrl;
+  if (allFromUrl) return ALL_SITES;
   const last = readLastSite();
   return sites.find((s) => s.slug === last) ?? sites[0] ?? null;
 }
@@ -109,7 +127,7 @@ export function SiteLayout() {
   const sites = useSites();
   const location = useLocation();
   const { site } = useParams<{ site: string }>();
-  const current = sites.find((s) => s.slug === site);
+  const current = site === ALL_SITES_SLUG && sites.length > 1 ? ALL_SITES : sites.find((s) => s.slug === site);
 
   if (!current) {
     const legacy = site && LEGACY_TYPE[site] ? sites.find((s) => s.type === LEGACY_TYPE[site]) : undefined;

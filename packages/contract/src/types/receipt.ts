@@ -342,8 +342,11 @@ export interface TransferLot {
   /** grossWeightKg − 1 kg per bag (receiptMath's BAG_WEIGHT_KG). */
   netKg: number | null;
   moisture: number | null;
+  /** Worked out from the cut test below (14 Dec 2026); typed on a lot from before then, which has no grams. */
   kor: number | null;
   nutCount: number | null;
+  /** The QFS Officer's cut test of a 1000 g sample, in grams (domain/transferLot.ts TRANSFER_CUT_GRAMS); null until recorded. */
+  cutTest: Record<import("../domain/transferLot.js").TransferCutGram, number | null>;
   /** The pieces of it on BKTs, oldest first. */
   pieces: { transferId: string; bags: number; netKg: number | null; status: TransferStatus }[];
   /** Bags of it put back in a Bin instead of going on a truck (26 Nov 2026), oldest first, each with its share of the net. */
@@ -352,6 +355,8 @@ export interface TransferLot {
   leftBags: number;
   leftKg: number | null;
   status: TransferLotStatus;
+  /** Sent to the QFS team for its quality and not answered yet (contract domain/qualityRequests.ts transfer_lot): who sent it, when. */
+  qualityAsked?: { id: number; by: string | null; since: string } | null;
   createdAt: string;
   createdBy: string | null;
 }

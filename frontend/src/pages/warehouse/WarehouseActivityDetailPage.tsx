@@ -5,6 +5,7 @@ import { useSite } from "../../state/SiteContext";
 import { useMe } from "../../state/AuthContext";
 import { useBin } from "../../state/useBins";
 import { DryingPanel } from "../../components/receipt/DryingPanel";
+import { BinMoveCard } from "../../components/warehouse/BinMoveCard";
 import { StageEntryLedger } from "../../components/StageEntryLedger";
 import { binLedgerDefaults, BIN_LEDGER_NOTES } from "../../components/warehouse/binLedgers";
 import { otherActivityChoices } from "../../components/receipt/warehousePicker";
@@ -19,22 +20,17 @@ import { formatKg, formatTonnes } from "../../components/production/batchUi";
 import { binsAtSite } from "@anagroci/contract/domain/binNumber";
 import { siteTypeOf } from "@anagroci/contract/domain/siteType";
 import { formatDate } from "@anagroci/contract/domain/dateFormat";
-import { BIN_HISTORY_LABELS, type BinHistoryEntry, type LotInBin } from "@anagroci/contract/domain/productionBatch";
+import { BIN_HISTORY_LABELS, type BinHistoryEntry } from "@anagroci/contract/domain/productionBatch";
+import { BinSummaryPanel, LOT_STATE } from "../../components/warehouse/BinSummaryPanel";
+import { Tabs } from "../../components/ui/Tabs";
 
-/** Why a Lot in the Bin adds no kg: shown rather than guessed (contract warehouseBinStock). */
-const LOT_STATE: Record<LotInBin["state"], string> = {
-  in_bin: "",
-  weight_not_recorded: "no GRN weight recorded",
-  split_across_bins: "recorded across several Bins",
-  weighed_with_other_lots: "weighed with other Lots on its truck",
-};
 
 /**
  * One Bin's warehouse activities (22 Nov 2026). What is in it — its Lots and what moved in and out — then what is done to it:
  * sun drying from this Bin (into a new Bin, or straight to production), the labour activities, and the last step: a transfer
  * to the Central warehouse from a Unit one, production at a Central one. Its stock is worked out from all of these, never typed.
  */
-export function WarehouseActivityDetailPage() {
+export function WarehouseActivityDetailPage({ tab = "summary" }: { tab?: "summary" | "activities" }) {
   const { binCode = "" } = useParams();
   const site = useSite();
   const { masters, receipts, refreshMasters } = useTracking();
@@ -44,7 +40,9 @@ export function WarehouseActivityDetailPage() {
   const listHref = `/${site.slug}/warehouse-activities`;
   // This warehouse's Bins: where dried RCN can go, and where a move can go to.
   const siteBins = useMemo(() => binsAtSite(masters.binInfo ?? [], masters.warehouses, masters.aliases, site.warehouseName), [masters.binInfo, masters.warehouses, masters.aliases, site.warehouseName]);
-  const visible = useMemo(() => new Set(receipts.map((r) => r.id)), [receipts]);
+  const byId = useMemo(() => new Map(receipts.map((r) => [r.id, r])), [receipts]);
+  const visible = byId;
+  const binHref = `${listHref}/${encodeURIComponent(binCode)}`;
   const dryTypes = useMemo(() => [...new Set(["SUN DRYING", ...(bin?.dryings ?? []).map((d) => (d.dryType ?? "").trim()).filter(Boolean)])], [bin?.dryings]);
 
   // The Bin's history (25 Nov 2026): every Lot ever put in and everything that came in or went out, not only what is in it
@@ -132,6 +130,17 @@ export function WarehouseActivityDetailPage() {
             </div>
           </div>
 
+          <div>
+            <Tabs items={[
+              { to: binHref, label: "Summary", icon: "summarize", end: true },
+              { to: `${binHref}/activities`, label: "Activities", icon: "construction" },
+            ]} />
+            {tab === "summary" && (
+              <BinSummaryPanel history={bin.history} kgNow={bin.kg} receiptOf={(id) => byId.get(id)} receiptHref={(id) => `/${site.slug}/receipts/${id}`} />
+            )}
+          </div>
+
+          {tab === "activities" && <>
           <CollapsibleCard title="Sun drying" meta="From this Bin to the drying yard, then into a new Bin — or straight to production" defaultOpen>
             <div className="pt-3">
               <DryingPanel
@@ -150,6 +159,16 @@ export function WarehouseActivityDetailPage() {
             </div>
           </CollapsibleCard>
 
+          <BinMoveCard
+            key={bin.binCode}
+            binCode={bin.binCode}
+            binKg={bin.kg}
+            bins={siteBins}
+            onBinsOpen={refreshMasters}
+            moves={bin.moves}
+            canEdit={Boolean(bin.store)}
+            onMove={(draft) => api.moveBetweenBins(bin.binCode, site.warehouseName, draft).then(() => refetch())}
+          />
 
           {/* The Bin's own ledgers, each kept on its own and not tied to the other (team, 23 Nov 2026), many entries each (26 Nov 2026). */}
           {BIN_STAGE_IDS.map((id) => (
@@ -179,6 +198,7 @@ export function WarehouseActivityDetailPage() {
               />
             </div>
           </CollapsibleCard>
+          </>}
         </>
       )}
     </div>

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  binDrawProblem, suggestedScaleWeightKg, lotBinsProblems, lotLeft, lotNetKg, lotNoProblem, lotPieceProblem, lotWeighingProblems, normalizeLotNo, pieceNetKg, pieceWeightProblem,
+  binDrawProblem, suggestedScaleWeightKg, lotBinsProblems, lotLeft, lotNetKg, lotNoProblem, lotPieceProblem, lotQualityProblems, lotWeighingProblems, transferCutFigures, transferLotKor, normalizeLotNo, pieceNetKg, pieceWeightProblem,
   lotRemainingKg, putBackProblems, putBackShareKg, shareByBags, transferLotStatus, transferNumberProblem,
 } from "../src/domain/transferLot";
 import { dispatchWeightProblem, transferState } from "../src/domain/transfers";
-import { dispatchedNotes, fieldApplies, hiddenOnRecord, sentVsReceived, stageDifferences, typedOnRecord } from "../src/domain/transferReception";
-import { stageGate } from "../src/domain/phaseGate";
+import { dispatchedNotes, fieldApplies, hiddenOnRecord, sentVsReceived, stageDifferences } from "../src/domain/transferReception";
+import { passBlocked, stageGate } from "../src/domain/phaseGate";
 import { binLotMovements } from "../src/domain/productionBatch";
 import { isGrnComplete } from "../src/domain/recordLock";
 
@@ -114,20 +114,44 @@ describe("making a lot from Bins", () => {
 });
 
 describe("weighing a lot", () => {
-  const ok = { grossWeightKg: "41500", moisture: "9,5", kor: "46", nutCount: "180" };
+  const ok = { grossWeightKg: "41500", moisture: "9,5", nutCount: "180", goodKernelG: "243", immatureG: "4", spottedG: "22" };
   it("passes a normal weighing", () => {
     expect(lotWeighingProblems(ok, 500)).toEqual({});
   });
   it("needs every value, written as numbers", () => {
-    const p = lotWeighingProblems({ grossWeightKg: "", moisture: "wet", kor: "", nutCount: "-3" }, 500);
+    const p = lotWeighingProblems({ grossWeightKg: "", moisture: "wet", nutCount: "-3" }, 500);
     expect(Object.values(p).every((x) => !x.soft)).toBe(true);
-    expect(Object.keys(p).sort()).toEqual(["grossWeightKg", "kor", "moisture", "nutCount"]);
+    expect(Object.keys(p).sort()).toEqual(["goodKernelG", "grossWeightKg", "immatureG", "moisture", "nutCount", "spottedG"]);
   });
   it("refuses only a weight no more than the empty bags; any other saves with no warning, and a weight is suggested", () => {
     expect(lotWeighingProblems({ ...ok, grossWeightKg: "400" }, 500).grossWeightKg).toEqual({ message: "Must be more than 500 kg: the empty bags alone weigh that.", soft: false });
     expect(lotWeighingProblems({ ...ok, grossWeightKg: "25500" }, 500).grossWeightKg).toBeUndefined();
     expect(lotWeighingProblems({ ...ok, grossWeightKg: "200" }, 50).grossWeightKg).toBeUndefined();
     expect(suggestedScaleWeightKg(50)).toBe(4050);
+  });
+});
+
+describe("a transfer lot's cut test (14 Dec 2026)", () => {
+  // A real row of the Bouaké dispatch sheet (CHARGEMENT): the formulas match all 414 of its rows.
+  const row = { goodKernelG: 243, immatureG: 4, spottedG: 22, rejectionG: 20, voidG: 53, oilG: 4, shellG: 647 };
+  it("works out KOR, SHOT, FOT and the yields as the dispatch sheet does", () => {
+    const f = transferCutFigures(row);
+    expect(f.kor).toBeCloseTo(45.15072, 5);
+    expect(f.shot).toBeCloseTo(47.44353, 5);
+    expect(f.fot).toBeCloseTo(51.67641, 5);
+    expect(f.usefulYieldPct).toBeCloseTo(26.9, 5);
+    expect(f.totalYieldPct).toBeCloseTo(29.3, 5);
+    expect(transferLotKor(row)).toBe(45.15);
+  });
+  it("leaves a figure blank until every gram it needs is there", () => {
+    const f = transferCutFigures({ goodKernelG: "243", immatureG: "4", spottedG: "22" });
+    expect([f.kor !== null, f.shot !== null, f.fot, f.totalYieldPct]).toEqual([true, true, null, null]);
+    expect(transferCutFigures({ goodKernelG: "243" }).kor).toBeNull();
+  });
+  it("only warns when the grams add up to more than the sample (the sheet's own reach 1,136 g)", () => {
+    const p = lotQualityProblems({ moisture: "9", nutCount: "170", ...Object.fromEntries(Object.entries({ ...row, shellG: 800 }).map(([k, v]) => [k, String(v)])) }, true);
+    expect(p.shellG?.soft).toBe(true);
+    expect(Object.values(p).every((x) => x.soft)).toBe(true);
   });
 });
 
@@ -170,11 +194,12 @@ describe("a truck from the Unit warehouse goes through the same reception, witho
     const rows = sentVsReceived({ transfer, stageData: { "n-unload": { "SACS (bags)": "48" }, "n-netwt": { "NET WT KGS": "3880" }, "n-qfs": { "Final moisture (%)": "9.5", "FINAL KOR": "47.5", "Final nut count": "230" } } });
     expect(rows.map((r) => [r.label, r.diff, r.off])).toEqual([["Bags", -2, true], ["Net weight", -120, true], ["Moisture", -0.5, false], ["KOR", -0.3, false], ["Nut count", 30, true]]);
   });
-  it("asks one set of readings, KOR typed, and the transfer-only fields only of such a truck", () => {
-    expect(fieldApplies({ transfer }, "n-qfs", "Final moisture (%)")).toBe(false);
-    expect(fieldApplies({ transfer }, "n-qfs", "Sample – Good Kernel (g)")).toBe(false);
-    expect(typedOnRecord({ transfer }, "n-qfs", "KOR")).toBe(true);
-    expect(typedOnRecord({}, "n-qfs", "KOR")).toBe(false);
+  it("asks the same quality readings as a supplier truck, and the transfer-only fields only of such a truck", () => {
+    expect(hiddenOnRecord({ transfer }, "n-qfs")).toEqual([]);
+    // KOR comes from the cut test, so what is missing is named as its grams, exactly as on a supplier truck.
+    const noGrams = { "n-qfs": { "Sample moisture (%)": "9.5", "Sample nut count": "184" } };
+    expect(passBlocked(noGrams, { transfer })).toMatch(/Good Kernel/);
+    expect(passBlocked(noGrams, { transfer })).toBe(passBlocked(noGrams));
     expect(fieldApplies({ transfer }, "n-gate", "Laisse-Passer Entree (Yakro)")).toBe(true);
     expect(fieldApplies({}, "n-gate", "Laisse-Passer Entree (Yakro)")).toBe(false);
     const stageData = { "n-gate": { "DATE OF ARRIVAL": "2026-11-24", "WH LOCATION": "Y", "VEHICLE NO.": "1" }, "n-verify": { "FICHE CODE": "1", FICHE: "1", ORIGIN: "M" }, "n-gross": { "GROSS WT KGS": "4050" },

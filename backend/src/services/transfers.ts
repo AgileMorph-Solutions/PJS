@@ -555,9 +555,11 @@ export async function dispatchTransferIn(tx: Tx, id: string, input: DispatchInpu
   // A loaded weight far from what the lots add up to (contract dispatchWeightProblem) only warns, on the form: the scale is
   // what was sent (user, 24 Nov 2026), so it never stops the dispatch.
 
-  // Everything leaves with its quality on the record. A transfer lot's was measured when it was weighed; a Bin's is measured
-  // at dispatch (the Bin mixes Lots, so no one quality check speaks for it); a Lot line takes its own quality check's result.
-  // Each can be measured again here.
+  // Everything leaves with its quality on the record. A transfer lot leaves with the quality recorded on the lot, as it is: never
+  // changed here (14 Dec 2026, user), since that is the one the QFS Officer measured and the Incharge approved. Changed since?
+  // The lot is sent to the QFS team to measure again before it is loaded. A Bin on an older BKT is measured at dispatch (the
+  // Bin mixes Lots, so no one quality check speaks for it); a Lot line takes its own quality check's result, and can be
+  // measured again here.
   const quality = new Map<number, { moisture: Prisma.Decimal; kor: Prisma.Decimal; nutCount: number | null }>();
   for (const l of t.lines) {
     const given = input.lines?.find((x) => refersTo(x, l));
@@ -569,13 +571,22 @@ export async function dispatchTransferIn(tx: Tx, id: string, input: DispatchInpu
       : null;
     const lot = l.transferLot;
     const name = lot ? `Lot ${lot.lotNo}` : l.receiptId ? `Lot ${r?.lot?.lotNumber ?? l.receiptId}` : `Bin ${l.binCode}`;
-    const moisture = decimal(given?.moisture, "Moisture") ?? lot?.moisture ?? r?.qfs?.finalMoistureNum ?? null;
-    const kor = decimal(given?.kor, "KOR") ?? lot?.kor ?? r?.qfs?.finalKorNum ?? r?.qfs?.korNum ?? null;
-    const nutCount = whole(given?.nutCount, "Nut count") ?? lot?.nutCount
+    if (lot) {
+      const differs = ([["moisture", lot.moisture], ["kor", lot.kor], ["nutCount", lot.nutCount]] as const).some(([k, v]) => {
+        const typed = String(given?.[k] ?? "").trim();
+        return typed !== "" && (v === null || readNumber(typed) !== Number(v));
+      });
+      if (differs) throw new ValidationError(`${name} leaves with the quality recorded on the lot. If it changed, send the lot to the QFS team to measure it again before loading it.`);
+    }
+    const moisture = (lot ? lot.moisture : decimal(given?.moisture, "Moisture")) ?? r?.qfs?.finalMoistureNum ?? null;
+    const kor = (lot ? lot.kor : decimal(given?.kor, "KOR")) ?? r?.qfs?.finalKorNum ?? r?.qfs?.korNum ?? null;
+    const nutCount = (lot ? lot.nutCount : whole(given?.nutCount, "Nut count"))
       ?? (r?.qfs?.finalNutCountNum === null || r?.qfs?.finalNutCountNum === undefined ? null : Math.round(Number(r.qfs.finalNutCountNum)));
     const absent = moisture === null ? "moisture" : kor === null ? "KOR" : nutCount === null ? "nut count" : null;
     if (absent) {
-      throw new ValidationError(l.receiptId
+      throw new ValidationError(lot
+        ? `${name} has no ${absent} recorded. Record its quality, or have the QFS team measure it, before it leaves.`
+        : l.receiptId
         ? `${name} has no ${absent} on record from its quality check. Enter the ${absent} for the dispatch.`
         : `Enter the ${absent} of ${name} for the dispatch.`);
     }

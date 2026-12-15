@@ -10,10 +10,11 @@
  * The warehouse checks that had no approval step before (drying, a transfer lot's quality) are submitted as a
  * QualitySubmission: their readings only, applied to the record on approval through the same service an Incharge's entry uses.
  */
+import type { EntryKind } from "./lotEntries.js";
 import type { WarehouseType } from "../data/warehouseTypes.js";
 import type { DryingQuality } from "./sunDrying.js";
 import { dryingQualityProblem } from "./sunDrying.js";
-import { transferNumberProblem } from "./transferLot.js";
+import { TRANSFER_CUT_GRAMS, TRANSFER_CUT_LABELS, lotQualityProblems } from "./transferLot.js";
 import type { RcnCheckPoint } from "./rcnReceipt.js";
 
 /** The parts of the app a quality check is taken in, in the order RCN goes through them. */
@@ -58,7 +59,7 @@ export const sectionsAt = (siteType: WarehouseType | string | null | undefined):
 /**
  * drying_before: the quality of a round going onto the yard, when the Incharge started it without one.
  * drying_after: the check after a round came back, with its result (passed / dry again / straight to production).
- * transfer_lot: a transfer lot's moisture, KOR and nut count, weighed without them.
+ * transfer_lot: a transfer lot's moisture, nut count and cut test (KOR worked out from it), weighed without them.
  * (Triage / cleaning was one too, 26 Nov 2026, and taken off the same day (user): its moisture is the Incharge's again.)
  */
 export const QUALITY_SUBMISSION_KINDS = ["drying_before", "drying_after", "transfer_lot"] as const;
@@ -100,7 +101,8 @@ const DRYING_KEYS = ["Moisture", "NutCount", "Kor", ...GRAM_KEYS] as const;
 export const QUALITY_SUBMISSION_KEYS: Record<QualitySubmissionKind, readonly string[]> = {
   drying_before: DRYING_KEYS.map((k) => `input${k}`),
   drying_after: [...DRYING_KEYS.map((k) => `output${k}`), "decision", "destinationBin", "btmNo"],
-  transfer_lot: ["moisture", "kor", "nutCount"],
+  // 14 Dec 2026: the cut test's grams in place of a typed KOR (transferLot.ts TRANSFER_CUT_GRAMS).
+  transfer_lot: ["moisture", "nutCount", ...TRANSFER_CUT_GRAMS],
 };
 
 export const DRYING_DECISIONS = ["pass", "redry", "production"] as const;
@@ -144,10 +146,9 @@ export function qualitySubmissionProblem(kind: QualitySubmissionKind, values: Re
       return dryingQualityProblem(dryingQualityOf(values, "output"), "after") ?? undefined;
     }
     case "transfer_lot": {
-      const out = (["moisture", "kor", "nutCount"] as const)
-        .map((k) => [k, transferNumberProblem(k, values[k], true)] as const)
-        .filter(([, p]) => p && !p.soft);
-      return out.length ? out.map(([k, p]) => `${k === "nutCount" ? "Nut count" : k === "kor" ? "KOR" : "Moisture"}: ${p!.message}`).join(" ") : undefined;
+      const label = (k: string) => (k === "nutCount" ? "Nut count" : k === "moisture" ? "Moisture" : TRANSFER_CUT_LABELS[k as keyof typeof TRANSFER_CUT_LABELS] ?? k);
+      const out = Object.entries(lotQualityProblems({ moisture: values.moisture ?? "", nutCount: values.nutCount ?? "", ...values }, true)).filter(([, p]) => !p.soft);
+      return out.length ? out.map(([k, p]) => `${label(k)}: ${p.message}`).join(" ") : undefined;
     }
   }
 }
@@ -162,12 +163,19 @@ export function qualitySubmissionProblem(kind: QualitySubmissionKind, values: Re
 export type QualityCheckPlace = { kind: "receipt"; receiptId: string } | { kind: "bin"; binCode: string } | { kind: "transfers" };
 
 export type QualityCheckLink =
-  | { kind: "receipt"; receiptId: string; stageId: string }
-  | { kind: "run"; runCode: string; stage: string; loadId?: string }
+  // `check`: which readings, so the QFS Officer's form opens on the Quality checks page (14 Dec 2026).
+  | { kind: "receipt"; receiptId: string; stageId: string; check?: "sample" | "final" }
+  // `check`: which form, so the QFS Officer fills it on the Quality checks page (14 Dec 2026, user: no production pages for them).
+  | { kind: "run"; runCode: string; stage: string; loadId?: string; check?: RunCheck }
   // A production load's quality check, asked for by the Warehouse Incharge (30 Nov 2026): filled on the Quality checks page.
   | { kind: "load"; runCode: string; loadId: string; point: RcnCheckPoint }
   // requestId: a live request from the Incharge's open drying form (domain/qualityRequests.ts): the readings answer it.
   | { kind: "form"; submissionKind: QualitySubmissionKind; targetId: string; place?: QualityCheckPlace; requestId?: number };
+
+/** A production check the QFS Officer takes: a QC-2 silo sample ("" = the silo chosen on the form), or a Lot's check line. */
+export type RunCheck =
+  | { kind: "silo"; size: string }
+  | { kind: "entry"; entryKind: EntryKind; lotCode: string };
 
 /**
  * One line of the QFS Officer's list: a check still to take, or one of theirs waiting for approval or rejected. `missing`

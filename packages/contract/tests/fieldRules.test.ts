@@ -210,17 +210,6 @@ describe("other warehouse activities (20 Nov 2026)", () => {
 
 describe("values that must agree", () => {
   const ids = (sd: Record<string, Record<string, string>>) => recordIssues(sd, ctx).map((i) => i.label);
-  // Team, 23 Nov 2026: closing stock is the old stock plus this truck, so this truck can't add more than it.
-  it("warns when one truck adds more to stock than the closing stock, which includes it", () => {
-    const stock = (added: string, closing: string) => recordIssues({ "n-stock": { "Added to stock from this truck (kg)": added, "Closing stock (kg)": closing } }, ctx);
-    const [w] = stock("45000", "5000");
-    expect(w).toMatchObject({ stageId: "n-stock", label: "Added to stock from this truck (kg)" });
-    expect(w!.message).toMatch(/more than the closing stock \(5,000 kg\)/);
-    expect(stock("39580", "45000")).toEqual([]);
-    expect(stock("39580", "39580")).toEqual([]); // an empty warehouse before this truck
-    expect(recordIssues({ "n-stock": { "Added to stock from this truck (kg)": "39580" } }, ctx)).toEqual([]); // closing not typed yet
-  });
-
   it("the empty truck can't weigh as much as the loaded one", () => {
     expect(ids({ "n-gross": { "Loaded truck weight (kg)": "15000", "Tare / empty truck weight (kg)": "16000" } }))
       .toContain("Tare / empty truck weight (kg)");

@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import type { ReceiptRecord } from "../../types/receipt";
-import { formForRole, submitAgainBlocker, type Role } from "../../data/roles";
+import { formForRole, submitAgainBlocker, whoChangesRecorded, type Role } from "../../data/roles";
 import { computeDerivedFields, derivedRuleFor } from "../../domain/receiptMath";
 import { api } from "../../repository/api";
 import { useSubmissions } from "../../state/userManagement";
@@ -90,3 +90,18 @@ export function useSubmissionDraft(receipt: ReceiptRecord | undefined, role: Rol
 }
 
 export type SubmissionDraft = ReturnType<typeof useSubmissionDraft>;
+
+const SUBMISSION_STATUS: Record<string, string> = { submitted: "waiting for approval", approved: "approved", rejected: "rejected" };
+
+/**
+ * The notes under a person's own form fields: what each value they sent is waiting for, and on a value already recorded, who
+ * may change it. The same on the truck's page and on the Quality checks page (14 Dec 2026, user: the two forms must match).
+ */
+export function submissionNotes(draft: SubmissionDraft, stageId: string, labels: readonly string[]): Record<string, string> {
+  return Object.fromEntries(labels.flatMap((label) => {
+    const st = draft.sentStatus(stageId, label);
+    const sent = st ? `Sent by you · ${SUBMISSION_STATUS[st] ?? st}.` : "";
+    if (draft.lockedForMe(stageId, label)) return [[label, `${sent || "Recorded."} Only ${whoChangesRecorded(stageId, label)} can change it: ask them if it needs correcting.`]];
+    return sent ? [[label, sent]] : [];
+  }));
+}

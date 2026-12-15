@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  APPROVER_LABEL, QUALITY_SECTIONS, type QualityCheckItem, type QualityCheckLink, type QualitySection,
+  APPROVER_LABEL, QUALITY_SECTIONS, type QualityCheckItem, type QualityCheckLink, type QualityChecksView, type QualitySection,
 } from "@anagroci/contract/domain/qualityChecks";
 import { formatDate, formatDateTime } from "@anagroci/contract/domain/dateFormat";
 import { PageHeader } from "../../components/ui/PageHeader";
@@ -13,11 +13,16 @@ import { QualitySectionTag } from "../../components/quality/QualitySectionTag";
 import { QualityCheckForm } from "../../components/quality/QualityCheckForm";
 import { MoistureCheckForm } from "../../components/production/MoistureCheckForm";
 import { useLoaded } from "../../state/useLoaded";
-import { useSite } from "../../state/SiteContext";
+import { useSite, useSites } from "../../state/SiteContext";
+import { useTracking } from "../../state/TrackingContext";
+import { siteSlugFor, type SiteConfig } from "../../config/sites";
+import { AllWarehousesNote } from "../../components/AllWarehousesNote";
 import { api } from "../../repository/api";
 import { useMe } from "../../state/AuthContext";
 import { useLiveVersion } from "../../state/LiveUpdates";
-import { QUALITY_CHECK_TAKERS } from "@anagroci/contract/data/roles";
+import { QUALITY_CHECK_TAKERS, seesOnlyQualityChecks } from "@anagroci/contract/data/roles";
+import { TruckQualityForm } from "../../components/quality/TruckQualityForm";
+import { ProductionCheckForm } from "../../components/quality/ProductionCheckForm";
 
 const STATE_PILL = {
   to_do: { tone: "decision", label: "To do" },
@@ -25,6 +30,17 @@ const STATE_PILL = {
   rejected: { tone: "gap", label: "Rejected" },
   cancelled: { tone: "system", label: "Cancelled" },
 } as const;
+
+/** All warehouses (14 Dec 2026): the list is worked out per warehouse, so each one's is read and put together. */
+async function allSitesChecks(sites: SiteConfig[]): Promise<QualityChecksView> {
+  const views = await Promise.all(sites.map((s) => api.qualityChecks(s.warehouseName)));
+  const sections = new Set(views.flatMap((v) => v.sections));
+  return {
+    warehouse: "", siteType: null,
+    sections: (Object.keys(QUALITY_SECTIONS) as QualitySection[]).filter((s) => sections.has(s)),
+    items: views.flatMap((v) => v.items),
+  };
+}
 
 const GROUPS: { state: QualityCheckItem["state"]; title: string; empty: string }[] = [
   { state: "rejected", title: "Rejected", empty: "" },
@@ -41,31 +57,50 @@ const GROUPS: { state: QualityCheckItem["state"]; title: string; empty: string }
  *
  * It reads itself again on every live update (state/LiveUpdates.tsx): a drying form the Incharge opens shows here at once,
  * and goes away when they close it (27 Nov 2026, user).
+ *
+ * 14 Dec 2026, user: the QFS Officer works on this page only. Every check's form opens here, the truck's and production's
+ * included, with what it is about; they get no link to a truck or a run. The list is kept between visits (useLoaded's
+ * cacheKey) so coming back shows it at once, and a check sent moves to "Waiting for approval" before the list is read again.
  */
 export function QualityChecksPage() {
   const site = useSite();
+  const me = useMe();
   const [saved, setSaved] = useState(0);
   const live = useLiveVersion();
-  const loaded = useLoaded(async () => [await api.qualityChecks(site.warehouseName)], [site.warehouseName], { reloadOn: `${saved}:${live}` });
+  const sites = useSites();
+  const { masters } = useTracking();
+  const loaded = useLoaded(
+    async () => [site.all ? await allSitesChecks(sites) : await api.qualityChecks(site.warehouseName)],
+    [site.all, site.warehouseName, sites], { reloadOn: `${saved}:${live}`, cacheKey: `quality-checks:${me.id}:${site.slug}` },
+  );
+  /** Where a check's record opens: this warehouse, or in All warehouses the check's own. */
+  const slugOf = (item: QualityCheckItem) => (site.all ? siteSlugFor(sites, masters, item.warehouse) : site.slug);
   const view = loaded.rows[0];
   const [section, setSection] = useState<QualitySection | "all">("all");
   const [open, setOpen] = useState<string | null>(null);
   // The QFS Officer (and Admin) take the checks here; the Warehouse Incharge reads the list and approves in Approvals.
-  const role = useMe().role;
-  const canTake = QUALITY_CHECK_TAKERS.includes(role);
-  const canApprove = role === "warehouse_incharge" || role === "admin";
+  const role = me.role;
+  // Checks this person just sent: shown as waiting for approval at once, until the list read again says so itself.
+  const [sentNow, setSentNow] = useState<Set<string>>(new Set());
+  // A list read after the send says where each check stands (the send is saved before it is read): from then on it is followed.
+  useEffect(() => setSentNow(new Set()), [view]);
+  // All warehouses is for reading (14 Dec 2026): a check is filled in, or approved, at its own warehouse.
+  const mayTake = QUALITY_CHECK_TAKERS.includes(role);
+  const canTake = mayTake && !site.all;
+  const canApprove = (role === "warehouse_incharge" || role === "admin") && !site.all;
 
-  const items = view?.items ?? [];
+  const items = (view?.items ?? []).map((i) => (sentNow.has(i.key) && i.state !== "waiting_approval" ? { ...i, state: "waiting_approval" as const, missing: [] } : i));
   // The check being filled in went away under the person (the Incharge closed the drying form that asked): say so
   // rather than closing the form without a word.
   const [gone, setGone] = useState<string | null>(null);
   useEffect(() => {
-    if (!open || !view) return;
+    if (!open || !view || sentNow.has(open)) return;
     const still = view.items.find((i) => i.key === open);
     if (still && (still.state === "to_do" || (still.state === "rejected" && still.link.kind === "load"))) return;
     setGone(still?.state === "waiting_approval" ? "That check was sent already, and is waiting for approval."
       : open.startsWith("request-") ? "The Warehouse Incharge cancelled that drying form, so the check is no longer needed."
       : open.startsWith("load-") ? "The Warehouse Incharge took back that request, so the check is no longer needed."
+      : open.startsWith("transfer_lot-") ? "The Warehouse Incharge took that lot back from the QFS team, or recorded its quality, so the check is no longer needed."
       : "That check isn't needed any more: the Warehouse Incharge has entered it.");
     setOpen(null);
   }, [view, open]);
@@ -75,12 +110,14 @@ export function QualityChecksPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        kicker={`Quality · ${site.warehouseName}`}
+        kicker={`Quality · ${site.sublabel}`}
         title="Quality checks"
         lede={canTake
           ? "Every quality check at this warehouse, by the section it comes from. Each one you send waits for approval before it counts."
           : "Every quality check at this warehouse, by the section it comes from: what the QFS Officer still has to measure, and what is waiting for your approval."}
       />
+
+      {site.all && mayTake && <AllWarehousesNote toAdd="fill in or approve a check" />}
 
       {gone && (
         <div role="status" className="flex items-start gap-3 rounded-xl border border-warmstone-200 bg-warmstone-100 px-3 py-2">
@@ -119,9 +156,10 @@ export function QualityChecksPage() {
             {rows.length === 0 && <EmptyState title={g.empty} />}
             {rows.map((item) => (
               <CheckRow
-                key={item.key} item={item} siteSlug={site.slug} canTake={canTake} canApprove={canApprove}
+                key={item.key} item={item} siteSlug={slugOf(item)} showWarehouse={site.all} canTake={canTake} canApprove={canApprove}
+                linksOut={!seesOnlyQualityChecks(role)}
                 open={open === item.key} onOpen={() => setOpen(open === item.key ? null : item.key)}
-                onSent={() => { setOpen(null); setGone(null); setSaved((n) => n + 1); }}
+                onSent={() => { setSentNow((s) => new Set(s).add(item.key)); setOpen(null); setGone(null); setSaved((n) => n + 1); }}
               />
             ))}
           </section>
@@ -145,17 +183,24 @@ function openOf(link: QualityCheckLink, siteSlug: string, editsDirectly: boolean
   if (!editsDirectly || !link.place) return null;
   const place = link.place;
   if (place.kind === "receipt") return { href: `/${siteSlug}/receipts/${encodeURIComponent(place.receiptId)}`, label: "Open the truck" };
-  if (place.kind === "bin") return { href: `/${siteSlug}/warehouse-activities/${encodeURIComponent(place.binCode)}`, label: `Open Bin ${place.binCode}` };
+  if (place.kind === "bin") return { href: `/${siteSlug}/warehouse-activities/${encodeURIComponent(place.binCode)}/activities`, label: `Open Bin ${place.binCode}` };
   return { href: `/${siteSlug}/transfers`, label: "Open Transfers" };
 }
 
-function CheckRow({ item, siteSlug, canTake, canApprove, open, onOpen, onSent }: {
-  item: QualityCheckItem; siteSlug: string; canTake: boolean; canApprove: boolean; open: boolean; onOpen: () => void; onSent: () => void;
+function CheckRow({ item, siteSlug, showWarehouse = false, canTake, canApprove, linksOut, open, onOpen, onSent }: {
+  item: QualityCheckItem; siteSlug: string; showWarehouse?: boolean; canTake: boolean; canApprove: boolean;
+  /** Offer the page the record lives on: not to a quality-only role, whose forms all open here (14 Dec 2026). */
+  linksOut: boolean;
+  open: boolean; onOpen: () => void; onSent: () => void;
 }) {
-  const target = openOf(item.link, siteSlug, canApprove);
+  const target = linksOut ? openOf(item.link, siteSlug, canApprove) : null;
   const info = QUALITY_SECTIONS[item.section];
-  // A production load's check, asked for by the Warehouse Incharge, is filled here too, and again after a rejection.
-  const formHere = canTake && ((item.link.kind === "form" && item.state === "to_do") || (item.link.kind === "load" && (item.state === "to_do" || item.state === "rejected")));
+  // Every check still to take opens its form here: a truck's readings, a drying round, a transfer lot, a production load (again
+  // after a rejection), and production's silo, QC-4 and QC-7 checks.
+  const link = item.link;
+  const formHere = canTake && (
+    (item.state === "to_do" && (link.kind === "form" || (link.kind === "receipt" && Boolean(link.check)) || (link.kind === "run" && Boolean(link.check))))
+    || (link.kind === "load" && (item.state === "to_do" || item.state === "rejected")));
   // Waiting for this person's decision: the Warehouse Incharge decides the warehouse's checks (production's are the
   // Production Incharge's), in Approvals.
   const approveHere = canApprove && item.state === "waiting_approval" && info.approver === "warehouse_incharge";
@@ -180,7 +225,7 @@ function CheckRow({ item, siteSlug, canTake, canApprove, open, onOpen, onSent }:
             </p>
           )}
           <p className="text-[11px] text-warmstone-500">
-            From {info.where} · approved by the {APPROVER_LABEL[info.approver]}{item.since ? ` · ${item.state === "to_do" ? "due since" : "sent"} ${formatDate(item.since)}` : ""}
+            {showWarehouse ? `${item.warehouse} · ` : ""}From {info.where} · approved by the {APPROVER_LABEL[info.approver]}{item.since ? ` · ${item.state === "to_do" ? "due since" : "sent"} ${formatDate(item.since)}` : ""}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -207,6 +252,8 @@ function CheckRow({ item, siteSlug, canTake, canApprove, open, onOpen, onSent }:
           <MoistureCheckForm receiptId={item.link.loadId} point={item.link.point} direct={canTake && canApprove} onSaved={onSent} onCancel={onOpen} />
         </div>
       )}
+      {open && link.kind === "receipt" && link.check && <TruckQualityForm receiptId={link.receiptId} onSent={onSent} onCancel={onOpen} />}
+      {open && link.kind === "run" && link.check && <ProductionCheckForm runCode={link.runCode} check={link.check} direct={canTake && canApprove} onSent={onSent} onCancel={onOpen} />}
     </div>
   );
 }

@@ -234,7 +234,7 @@ describe("Lots that arrived on a BKT", () => {
 
   it("counts a Lot alone on its truck at the net weighed on arrival, dated the day it arrived here", () => {
     const arrivals = arrivedLots([bkt("BKT-2026-001", "received", [line("0001", "bin-03b")])]);
-    expect(arrivals).toEqual([{ transferId: "BKT-2026-001", receiptId: "0001", lotNo: "LOT-BKE-2026-0001", supplierName: "S", arrivalDate: "2026-07-03", binCode: "BIN-03B", kg: 9950, fromWarehouse: "BOUAKE", toWarehouse: "YAKRO FACTORY" }]);
+    expect(arrivals).toEqual([{ transferId: "BKT-2026-001", receiptId: "0001", lotNo: "LOT-BKE-2026-0001", supplierName: "S", arrivalDate: "2026-07-03", binCode: "BIN-03B", kg: 9950, fromWarehouse: "BOUAKE", toWarehouse: "YAKRO FACTORY", vehicleNo: "V", bags: 100 }]);
     const stock = warehouseBinStock([receipt("LOCAL", { "n-bin": { "Bin Number": "BIN-03B" }, ...grn("1000") })], arrivals);
     expect(stock.get("BIN-03B")).toMatchObject({ kg: 10950 });
     // Where each Lot is now: a local truck at its own warehouse; a BKT's Lot at the receiving one, remembering who sent it.

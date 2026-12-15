@@ -11,7 +11,8 @@ import { ProgressBar } from "../../components/ui/ProgressBar";
 import { useTableSearch } from "../../components/ui/useTableSearch";
 import { SiteSwitcher } from "../../components/SiteSwitcher";
 import { useDeliveryPlans, useTracking } from "../../state/TrackingContext";
-import { useSite, useSwitchSite } from "../../state/SiteContext";
+import { useSite, useSiteNameOf, useSwitchSite } from "../../state/SiteContext";
+import { AllWarehousesNote } from "../../components/AllWarehousesNote";
 import { useCanEditDirectly } from "../../state/AuthContext";
 import { api } from "../../repository/api";
 import { DeliveryPlanForm, emptyPlanForm } from "../../components/receipt/DeliveryPlanForm";
@@ -38,7 +39,10 @@ const statusFilterValue = (p: DeliveryPlan) => PLAN_STATUS_LABELS[p.status] + (p
 export function DeliveryPlansPage() {
   const site = useSite();
   const switchSite = useSwitchSite();
-  const canEdit = useCanEditDirectly();
+  // All warehouses is for reading (14 Dec 2026): no new plan, no cancelling, there.
+  const mayEdit = useCanEditDirectly();
+  const canEdit = mayEdit && !site.all;
+  const siteNameOf = useSiteNameOf();
   const { plans, loading, refetch } = useDeliveryPlans(site.warehouseName);
   // `?overdue` (the dashboard's "Overdue plans" tile, and the Overdue tile here) opens the table with the Status
   // filter ticked on every overdue value actually present — the checklist only offers values in the rows.
@@ -64,7 +68,7 @@ export function DeliveryPlansPage() {
       rejected: sum((p) => p.progress.rejectedTrucks), expectedKg: sum((p) => p.expectedQuantityKg ?? 0), receivedKg: sum((p) => p.progress.actualKg),
     };
   }, [plans]);
-  const search = useTableSearch(plans, (p) => [p.id, p.supplierName, p.supplierCode, p.expectedOrigin, p.fundingReference, p.truckNos.join(" "), p.remarks]);
+  const search = useTableSearch(plans, (p) => [p.id, p.supplierName, p.supplierCode, p.expectedOrigin, p.fundingReference, p.truckNos.join(" "), p.remarks, p.destinationWarehouse]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [cancelling, setCancelling] = useState<string | null>(null);
@@ -84,7 +88,8 @@ export function DeliveryPlansPage() {
   // Everything else (receipt ids, funding reference, per-truck steps) is one click away on the plan's own page.
   const columns: Column<DeliveryPlan>[] = [
     {
-      label: "Plan", nowrap: true,
+      // By supplier, the part of this cell several plans share; one plan's own number is found with the search box.
+      label: "Plan", nowrap: true, filter: { value: (p) => normalizeSupplierName(p.supplierName), kind: "select" },
       render: (p) => (
         <div>
           <div className="font-mono text-[12.5px] font-semibold text-brand-700">{p.id}</div>
@@ -92,6 +97,10 @@ export function DeliveryPlansPage() {
         </div>
       ),
     },
+    ...(site.all ? [{
+      label: "Warehouse", nowrap: true, filter: { value: (p: DeliveryPlan) => siteNameOf(p.destinationWarehouse), kind: "select" as const },
+      render: (p: DeliveryPlan) => siteNameOf(p.destinationWarehouse),
+    }] : []),
     {
       label: "Expected", filter: { value: (p) => p.expectedArrivalDate, kind: "date" },
       render: (p) => (
@@ -186,6 +195,7 @@ export function DeliveryPlansPage() {
         <KpiTile label="Received (kg)" value={kg(totals.receivedKg)} />
       </div>
 
+      {site.all && mayEdit && <AllWarehousesNote toAdd="add a delivery plan" />}
       {canEdit && (
         <CollapsibleCard title="New delivery plan" meta={`for ${site.warehouseName}`} defaultOpen={askedNew}>
           <DeliveryPlanForm

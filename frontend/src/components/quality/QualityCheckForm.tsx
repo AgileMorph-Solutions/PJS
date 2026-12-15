@@ -3,10 +3,10 @@ import {
   APPROVER_LABEL, DRYING_DECISION_LABELS, QUALITY_SECTIONS, QUALITY_SUBMISSION_INFO, qualitySubmissionProblem,
   type QualitySubmissionKind,
 } from "@anagroci/contract/domain/qualityChecks";
-import { transferNumberProblem } from "@anagroci/contract/domain/transferLot";
+import { lotQualityProblems, type TransferLotQualityDraft } from "@anagroci/contract/domain/transferLot";
+import { TransferCutTestInputs } from "../transfers/TransferCutTestInputs";
 import { api } from "../../repository/api";
 import { Button } from "../ui/Button";
-import { Field, Input } from "../ui/Input";
 import { DryingQualityInputs } from "./DryingQualityInputs";
 import { hasHardProblem, qualityKeys } from "./dryingQuality";
 
@@ -34,6 +34,9 @@ export function QualityCheckForm({ kind, targetId, facts = {}, requestId, onSent
   const info = QUALITY_SUBMISSION_INFO[kind];
   const approver = APPROVER_LABEL[QUALITY_SECTIONS[info.section].approver];
 
+  // A transfer lot's: moisture, nut count and the cut test (14 Dec 2026), the same rules the Incharge's Record weight has.
+  const lotDraft = { moisture: "", nutCount: "", ...values } as TransferLotQualityDraft;
+  const lotProblems = kind === "transfer_lot" ? lotQualityProblems(lotDraft, true) : {};
   const blocked = kind === "drying_before" ? hasHardProblem(values, qualityKeys("input"), "input")
     : kind === "drying_after" ? hasHardProblem(values, qualityKeys("output"), "output")
     : false;
@@ -49,12 +52,6 @@ export function QualityCheckForm({ kind, targetId, facts = {}, requestId, onSent
       onSent();
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); } finally { setBusy(false); }
   }
-
-  const transferBox = (key: "moisture" | "kor" | "nutCount", label: string, hint?: string) => (
-    <Field label={`${label} *`} hint={hint} problem={values[key]?.trim() ? transferNumberProblem(key, values[key]) : undefined}>
-      <Input numeric inputMode={key === "nutCount" ? "numeric" : "decimal"} value={values[key] ?? ""} onChange={(e) => set(key, e.target.value)} />
-    </Field>
-  );
 
   return (
     <form onSubmit={submit} className="rounded-xl border border-brand-200 bg-brand-50/40 p-4 space-y-4" noValidate>
@@ -85,11 +82,11 @@ export function QualityCheckForm({ kind, targetId, facts = {}, requestId, onSent
         </>
       )}
       {kind === "transfer_lot" && (
-        <div className="grid sm:grid-cols-3 gap-4">
-          {transferBox("moisture", "Moisture (%)")}
-          {transferBox("kor", "KOR")}
-          {transferBox("nutCount", "Nut count", "Nuts in 1 kg.")}
-        </div>
+        <TransferCutTestInputs
+          values={lotDraft} onChange={set} required
+          // A box shows its problem once something is typed in it; a missing one is said on Send.
+          problemOf={(k) => (values[k]?.trim() || k === "shellG" ? lotProblems[k] : undefined)}
+        />
       )}
       {error && <p role="alert" className="text-[12px] text-danger-700 bg-danger-100 rounded-lg px-3 py-2">{error}</p>}
       <div className="flex flex-wrap items-center gap-3">

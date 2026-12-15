@@ -20,6 +20,7 @@ import { prisma } from "../../db.js";
 import { ValidationError } from "../../domain/validation.js";
 import { procurementBinStock, runWhere } from "./batches.js";
 import { assertSilosCoverCooked } from "./calibration.js";
+import { loadsOutOfBins } from "../binStock.js";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 export type Actor = { id: string };
@@ -166,10 +167,13 @@ export async function assertStocksAfter(db: Prisma.TransactionClient, site: stri
     const now = out(after);
     const grew = [...now].filter(([bin, n]) => n.kg - (was.get(bin)?.kg ?? 0) > 0.001);
     if (grew.length) {
-      // The warehouse's stock as every page shows it, read outside the transaction: it already counts what these loads took before.
-      const stock = await procurementBinStock(site);
+      // The warehouse's stock as every page shows it, read outside the transaction: it already counts what this run's loads took
+      // before — at their BTM's issue net once issued (14 Dec 2026), else at their closed weighing — so exactly that is put back.
+      const [stock, taken] = await Promise.all([procurementBinStock(site), loadsOutOfBins([before.batchCode])]);
+      const tookBefore = new Map<string, number>();
+      for (const t of taken) tookBefore.set(t.binCode, (tookBefore.get(t.binCode) ?? 0) + t.netKg);
       for (const [bin, n] of grew) {
-        const held = (stock.get(bin)?.kg ?? 0) + (was.get(bin)?.kg ?? 0);
+        const held = (stock.get(bin)?.kg ?? 0) + (tookBefore.get(bin) ?? 0);
         const problem = productionLoadStockProblem(bin, held, Math.round(n.kg * 100) / 100);
         if (problem) throw new ValidationError(`${what}: ${problem}`);
       }

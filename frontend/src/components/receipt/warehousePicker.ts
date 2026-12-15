@@ -1,5 +1,6 @@
-import { listSites } from "@anagroci/contract/domain/siteType";
-import type { WarehouseMaster } from "@anagroci/contract/types/receipt";
+import { listSites, siteOf } from "@anagroci/contract/domain/siteType";
+import { STOCK_WAREHOUSE_TYPE, stockWarehouseTypeChoices } from "@anagroci/contract/data/fieldChoices";
+import type { Masters, WarehouseMaster } from "@anagroci/contract/types/receipt";
 
 /**
  * Arrival's WH LOCATION is picked from the Warehouses master, never typed (the server refuses a location the master
@@ -7,6 +8,12 @@ import type { WarehouseMaster } from "@anagroci/contract/types/receipt";
  */
 export function warehouseFieldChoices(stageId: string, warehouses: WarehouseMaster[]): Record<string, string[]> | undefined {
   return stageId === "n-gate" ? { "WH LOCATION": listSites(warehouses).map((w) => w.name) } : undefined;
+}
+
+/** The stock step's Warehouse type follows the truck's warehouse: Factory WH 1 to 4 at the Yakro factory. */
+export function stockFieldChoices(stageId: string, warehouse: string, masters: Pick<Masters, "warehouses" | "aliases">): Record<string, readonly string[]> | undefined {
+  if (stageId !== "n-stock") return undefined;
+  return { [STOCK_WAREHOUSE_TYPE]: stockWarehouseTypeChoices(siteOf(masters.warehouses, masters.aliases, warehouse)?.kind) };
 }
 
 /**

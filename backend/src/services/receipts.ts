@@ -20,7 +20,7 @@ import { AUTO_FIELDS, autoFill, nextSerial, type AutoFillContext } from "@anagro
 import { WAREHOUSE_KIND_LABEL, WAREHOUSE_KINDS, type WarehouseKind } from "@anagroci/contract/data/warehouseKinds";
 import { BIN_FINALISE_FIELDS, FINALISED_WHEN_LABEL } from "@anagroci/contract/domain/binFinalise";
 import { BIN_FINALISED_MESSAGE, LOCKED_DECISIONS, LOCKED_MESSAGE, LOCKED_STAGES, isGrnComplete } from "@anagroci/contract/domain/recordLock";
-import { fieldApplies, typedOnRecord } from "@anagroci/contract/domain/transferReception";
+import { fieldApplies } from "@anagroci/contract/domain/transferReception";
 import { decisionBranchesFor } from "@anagroci/contract/domain/decisions";
 import { productionReadinessGaps } from "@anagroci/contract/domain/productionBatch";
 import { dryingOnYard, dryingRoundsByLot, straightToProduction } from "./dryingRounds.js";
@@ -51,7 +51,7 @@ export interface WriteOpts {
   };
 }
 
-/** The receipt as it is sent to the screen: the stored record plus what is worked out across trucks (the day's closing stock). */
+/** The receipt as it is sent to the screen: the stored record plus what is worked out across trucks (the closing stock). */
 async function served(id: string) {
   return withDayStockOne(toReceiptRecord((await loadReceiptRow(id))!));
 }
@@ -102,7 +102,7 @@ export async function listReceipts(site?: string[]) {
     include: RECEIPT_INCLUDE,
     orderBy: { createdAt: "asc" },
   });
-  // A warehouse's whole list holds every truck of each of its days, so the day's closing stock needs no second query.
+  // A warehouse's whole list holds every truck up to each of its days, so the closing stock needs no second query.
   return withDayClosingStock(rows.map(toReceiptRecord));
 }
 
@@ -216,13 +216,13 @@ export async function applyStageFields(
   fields: Record<string, string>,
   opts: WriteOpts = {}
 ) {
-  // The day's closing stock is worked out on read while blank (contract dayClosingStock). The very figure worked out — a
+  // The closing stock is worked out on read while blank (contract dayClosingStock). The very figure worked out — a
   // sheet sending back what it was downloaded with, or a person retyping it — is kept blank, so it goes on following the
-  // day's trucks; any other figure is the warehouse's own and is stored.
+  // warehouse's trucks; any other figure is the warehouse's own and is stored.
   // Imports and the seeder (bypassValidation) store what their source holds, verbatim.
   if (!opts.bypassValidation && DAY_CLOSING_STOCK_LABEL in fields && isDayClosingStock(stageId, DAY_CLOSING_STOCK_LABEL)) {
-    const truck = await tx.receipt.findUnique({ where: { id }, select: { warehouse: true, arrivalDate: true } });
-    if (truck && parseQty(fields[DAY_CLOSING_STOCK_LABEL]) === parseQty(await dayClosingStockAt(truck.warehouse, truck.arrivalDate))) {
+    const worked = await dayClosingStockAt(id);
+    if (worked !== null && parseQty(fields[DAY_CLOSING_STOCK_LABEL]) === parseQty(worked)) {
       fields = { ...fields, [DAY_CLOSING_STOCK_LABEL]: "" };
     }
   }
@@ -454,7 +454,7 @@ async function assertCallerMayWrite(tx: Tx, id: string, stageId: string, fields:
   const notApplying = Object.keys(fields).filter((label) => !fieldApplies({ transfer: fromTransfer || undefined }, stageId, label));
   if (notApplying.length) {
     throw new ValidationError(fromTransfer
-      ? `${notApplying.join(", ")}: not recorded for a truck from the Unit warehouse (no supplier, no price, one set of quality readings).`
+      ? `${notApplying.join(", ")}: not recorded for a truck from the Unit warehouse (no supplier, no price).`
       : `${notApplying.join(", ")}: only recorded for a truck from the Unit warehouse.`);
   }
   // A field hidden from the writer's role is not theirs to write either (price and amount, for the Warehouse Incharge).
@@ -468,8 +468,6 @@ async function assertCallerMayWrite(tx: Tx, id: string, stageId: string, fields:
   const current = assembleStageData((await loadReceiptRow(id, tx)) as Record<string, unknown>);
   const after = { ...current, [stageId]: { ...current[stageId], ...fields } };
   for (const label of Object.keys(fields)) {
-    // A truck from the Unit warehouse types its KOR: it has no cut test to calculate it from (contract transferReception).
-    if (typedOnRecord({ transfer: fromTransfer || undefined }, stageId, label)) continue;
     const rule = derivedRuleInForce(after, stageId, label, from);
     if (rule) throw new ValidationError(`${label} is calculated (${rule.formula}) — change the values it is calculated from instead.`);
   }

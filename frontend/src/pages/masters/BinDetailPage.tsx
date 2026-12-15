@@ -14,10 +14,17 @@ import { normalizeSupplierName } from "@anagroci/contract/domain/supplierCode";
 import { api } from "../../repository/api";
 import { useCanAccessProduction } from "../../state/AuthContext";
 import { formatTonnes } from "../../components/production/batchUi";
+import { buttonClass } from "../../components/ui/Button";
+import { useSites } from "../../state/SiteContext";
+import { siteForWarehouse } from "../../config/sites";
 
 export function BinDetailPage() {
   const { binNo = "" } = useParams();
   const { receipts, masters } = useTracking();
+  const sites = useSites();
+  // The Bin's summary lives at its own warehouse's Warehouse activities (14 Dec 2026): quantity, suppliers, every truck.
+  const binStore = masters.binInfo?.find((b) => b.code === binNo)?.store;
+  const binSite = binStore ? siteForWarehouse(sites, masters, binStore) : undefined;
   const [status, setStatus] = useState<ReceiptStatus | "">("");
   const inBin = useMemo(() => receipts.filter((r) => r.binNo === binNo), [receipts, binNo]);
   // Called unconditionally, ahead of the not-a-real-bin early return below — React's hooks-order
@@ -41,7 +48,7 @@ export function BinDetailPage() {
   const rows = status ? search.filtered.filter((r) => deriveStatus(r) === status) : search.filtered;
 
   const columns: Column<ReceiptRecord>[] = [
-    { label: "Lot No", render: (r) => <span className="font-mono text-[12.5px]">{r.lotNo || r.id}</span> },
+    { label: "Lot No", render: (r) => <span className="font-mono text-[12px]">{r.lotNo || r.id}</span> },
     { label: "Supplier", filter: { value: (r) => normalizeSupplierName(r.supplierName) }, render: (r) => normalizeSupplierName(r.supplierName) || "-" },
     { label: "Vehicle", render: (r) => r.vehicleNo || "-" },
     { label: "Status", filter: { value: (r) => STATUS_LABELS[deriveStatus(r)], kind: "select" }, render: (r) => <ReceiptStatusPill status={deriveStatus(r)} /> },
@@ -53,7 +60,7 @@ export function BinDetailPage() {
         <Link to="/masters/bins" className="hover:text-warmstone-900 font-medium transition-colors">
           Bins
         </Link>
-        <span className="material-symbols-outlined text-[14px] text-warmstone-300">chevron_right</span>
+        <span className="material-symbols-outlined text-[16px] text-warmstone-300">chevron_right</span>
         <span className="font-bold text-warmstone-900 bg-warmstone-100 px-2.5 py-0.5 rounded-md border border-warmstone-200">
           {binNo}
         </span>
@@ -63,6 +70,12 @@ export function BinDetailPage() {
         kicker="Masters"
         title={`Bin ${binNo}`}
         lede="Every receipt currently stored in this Bin."
+        actions={binSite && (
+          <Link to={`/${binSite.slug}/warehouse-activities/${encodeURIComponent(binNo)}`} className={buttonClass("secondary")}>
+            <span aria-hidden="true" className="material-symbols-outlined text-[18px]">summarize</span>
+            Open the Bin summary
+          </Link>
+        )}
       />
 
       {batch && (

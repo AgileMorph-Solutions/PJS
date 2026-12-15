@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
-  createTransferLot, deleteTransferLot, getTransferLot, listTransferLots, previewLotNumbers, putBackTransferLot, undoPutBack, updateTransferLot,
+  createTransferLot, deleteTransferLot, getTransferLot, listTransferLots, previewLotNumbers, putBackTransferLot, sendTransferLotToQfs, undoPutBack, updateTransferLot,
   weighTransferLot, type PutBackInput, type TransferLotInput, type TransferLotWeighingInput,
 } from "../services/transferLots.js";
 import { assertWarehouseAccess, scopedSite, scopedWarehouse } from "../auth/scope.js";
@@ -46,6 +46,12 @@ export async function transferLotRoutes(app: FastifyInstance) {
   app.post("/api/transfer-lots/:id/weighing", async (req) => {
     const lot = await ownLot(req);
     return weighTransferLot(lot.id, (req.body ?? {}) as TransferLotWeighingInput, actorOf(req));
+  });
+
+  // The lot's quality goes to the QFS team: any recorded on it is emptied, and it is on their Quality checks list.
+  app.post("/api/transfer-lots/:id/send-to-qfs", async (req) => {
+    const lot = await ownLot(req);
+    return sendTransferLotToQfs(lot.id, actorOf(req));
   });
 
   // Bags of the lot not on a truck put back in a Bin of its warehouse: { binCode, bags, date? }.
