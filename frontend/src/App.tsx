@@ -45,6 +45,7 @@ import { DeliveryPlanDetailPage } from "./pages/warehouse/DeliveryPlanDetailPage
 import { WarehouseActivitiesPage } from "./pages/warehouse/WarehouseActivitiesPage";
 import { WarehouseActivityDetailPage } from "./pages/warehouse/WarehouseActivityDetailPage";
 import { TransfersPage } from "./pages/warehouse/TransfersPage";
+import { TransferSummaryPage } from "./pages/warehouse/TransferSummaryPage";
 import { TransferDetailPage } from "./pages/warehouse/TransferDetailPage";
 import { FromUnitReceptionPage } from "./pages/warehouse/FromUnitReceptionPage";
 import { IssuedToProductionPage } from "./pages/warehouse/IssuedToProductionPage";
@@ -152,6 +153,7 @@ function AppRoutes() {
                 <Route path="warehouse-activities/:binCode" element={<OneWarehouseOnly><WarehouseActivityDetailPage /></OneWarehouseOnly>} />
                 <Route path="warehouse-activities/:binCode/activities" element={<OneWarehouseOnly><WarehouseActivityDetailPage tab="activities" /></OneWarehouseOnly>} />
                 <Route path="transfers" element={<TransfersPage />} />
+                <Route path="transfers/summary" element={<TransferSummaryPage />} />
                 <Route path="transfers/:id" element={<OneWarehouseOnly><TransferDetailPage /></OneWarehouseOnly>} />
                 <Route path="logs" element={<LogsPage />} />
               {/* Not in nav.ts (see its own comment) - reached from Reception's Downstream chips
