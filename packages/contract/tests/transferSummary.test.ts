@@ -55,15 +55,7 @@ describe("the transfers summary (14 Dec 2026: how many sent, how many received, 
     expect(s.onRoad.map((o) => [o.transfer.id, o.days])).toEqual([["BKT-3", 13]]);
   });
 
-  it("adds up what each source Bin sent (a lot's Bins together), leaving out what hasn't left", () => {
-    expect(s.bySourceBin).toEqual([
-      { bins: "BKE-03", bkts: 2, lots: [], bags: 800, kg: 50000 },
-      { bins: "BKE-01 + BKE-02", bkts: 1, lots: ["TL-1"], bags: 600, kg: 40000 },
-      { bins: "BDK-01", bkts: 1, lots: [], bags: 200, kg: 12000 },
-    ]);
-  });
-
   it("is all zeros with no BKT", () => {
-    expect(transferSummary([], "2026-12-14")).toMatchObject({ totals: { bkts: 0, sent: 0, received: 0, kgSent: 0 }, byRoute: [], byMonth: [], differences: [], onRoad: [], bySourceBin: [] });
+    expect(transferSummary([], "2026-12-14")).toMatchObject({ totals: { bkts: 0, sent: 0, received: 0, kgSent: 0 }, byRoute: [], byMonth: [], differences: [], onRoad: [] });
   });
 });

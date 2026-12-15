@@ -391,7 +391,8 @@ describe("drop-downs, auto-fill and suggestions from the image", () => {
   it("Credit/Cash, RM/FG, basis for allocation and 'driven by' are picked from a list", () => {
     expect(fieldChoices("n-gate", "CREDIT/CASH")).toEqual(["CREDIT", "CASH"]);
     expect(fieldChoices("n-gate", "RM/FG")).toEqual(["RM", "FG"]);
-    expect(fieldChoices("n-bin", "Basis for allocation (moisture / quality / KOR / space)")).toContain("Space");
+    // 15 Dec 2026: Origin instead of Quality, and Certification.
+    expect(fieldChoices("n-bin", "Basis for allocation (moisture / quality / KOR / space)")).toEqual(["Moisture", "Origin", "KOR", "Space", "Certification"]);
     expect(fieldChoices("n-xferdec", "Driven by (space at warehouse)")).toContain("Space at warehouse");
   });
 
