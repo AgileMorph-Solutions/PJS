@@ -154,13 +154,13 @@ const DATA: Record<string, Row[]> = {
     "Uncut Start Time": "12:10", "Uncut End Time": "12:40", "Breakdown Time (mins)": "00:15",
   }],
   "12. Shelling Machine Frequency": [{ "Lot Number": LOT, Date: D(24), Line: "A1", Material: "A", "Machine No": 3, "Per minutes": 500 }],
-  "13. Shelling Machine Quality": [{ "Lot No": LOT, Date: D(24), Shift: "A", Line: "A1", "Machine No": 3, "Sample Qty (g)": 1000, "Wholes (g)": 900, "Pieces (g)": 50, Shell: 50 }],
-  "15. Shell Waste Sample": [{ "Lot No": LOT, Date: D(24), "Sampling Point": "Line 1", "Sample Qty (g)": 1000, "Brokens (g)": 5, "Shell (g)": 995 }],
+  "13. Shelling Machine Quality": [{ "Lot No": LOT, Date: D(24), Shift: "A", Line: "A1", "Machine No": 3, "Sample Qty (g)": 1000, "Wholes (g)": 900, "Pieces (g)": 50, "Butts (g)": 0, "Knife Mark (g)": 0, "Uncut (g)": 0, "Unscoop Wholes (g)": 0, "Unscoop Pieces (g)": 0, Shell: 50 }],
+  "15. Shell Waste Sample": [{ "Lot No": LOT, Date: D(24), "Sampling Point": "Line 1", "Sample Qty (g)": 1000, "Brokens (g)": 5, "Whole (g)": 0, "Rejection (g)": 0, "Unscoop (g)": 0, "Uncut (g)": 0, "Shell (g)": 995 }],
   // Both sides of the colour sorter on the client's one sheet, told apart by the Sampling Point.
   "16. Shelled Kernels Quality": [
-    { "Lot No": LOT, Date: D(25), "Sampling Point": "Before CS", Stream: "Wholes", Sizes: "A++ to B", Shift: "A", "Sample Qty (g)": 1000, "Wholes (g)": 950, "Brokens (g)": 30, "Shell (g)": 20 },
-    { "Lot No": LOT, Date: D(25), "Sampling Point": "After CS", Stream: "Wholes", Sizes: "A++ to B", Shift: "A", "Sample Qty (g)": 1000, "Wholes (g)": 990, "Shell (g)": 10, Result: "OK" },
-    { "Lot No": LOT, Date: D(25), "Sampling Point": "After CS", Stream: "Pieces", Sizes: "A++ to B", Shift: "A", "Sample Qty (g)": 1000, "Brokens (g)": 990, "Shell (g)": 10, Result: "OK" },
+    { "Lot No": LOT, Date: D(25), "Sampling Point": "Before CS", Stream: "Wholes", Sizes: "A++ to B", Shift: "A", "Sample Qty (g)": 1000, "Wholes (g)": 950, "Brokens (g)": 30, "Nut Count": 180, Moisture: 5, "Butts (g)": 0, "Backcut (g)": 0, "Rejection (g)": 0, "Adhering Matter/Oil (g)": 0, "Edge Cut (g)": 0, Uncut: 0, Unscoop: 0, "Shell (g)": 20 },
+    { "Lot No": LOT, Date: D(25), "Sampling Point": "After CS", Stream: "Wholes", Sizes: "A++ to B", Shift: "A", "Sample Qty (g)": 1000, "Wholes (g)": 990, "Brokens (g)": 0, "Nut Count": 180, Moisture: 5, "Butts (g)": 0, "Backcut (g)": 0, "Rejection (g)": 0, "Adhering Matter/Oil (g)": 0, "Edge Cut (g)": 0, Uncut: 0, Unscoop: 0, "Shell (g)": 10, Result: "OK" },
+    { "Lot No": LOT, Date: D(25), "Sampling Point": "After CS", Stream: "Pieces", Sizes: "A++ to B", Shift: "A", "Sample Qty (g)": 1000, "Wholes (g)": 0, "Brokens (g)": 990, "Nut Count": 180, Moisture: 5, "Butts (g)": 0, "Backcut (g)": 0, "Rejection (g)": 0, "Adhering Matter/Oil (g)": 0, "Edge Cut (g)": 0, Uncut: 0, Unscoop: 0, "Shell (g)": 10, Result: "OK" },
   ],
   "17. Boiler Consumption": [{ DATE: D(25), "QTY Consumed (Kg's)": 10, "Running Hours": 8 }],
   // The load's 2.5 kg of dust leaves as "Calibration Dust", as file 15 calls it.
