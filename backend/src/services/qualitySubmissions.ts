@@ -67,6 +67,9 @@ async function targetState(db: Db, kind: QualitySubmissionKind, targetId: string
       if (!lot) throw new ValidationError("That transfer lot doesn't exist.");
       const reference = `Transfer lot ${lot.lotNo}`;
       if (lot.moisture !== null) return { warehouse: lot.warehouse, reference, blocked: `${reference} already has its quality.` };
+      // Only a lot the Warehouse Incharge sent to the QFS team (14 Dec 2026): taken back, there is nothing to measure.
+      const asked = await db.qualityRequest.findFirst({ where: { kind: "transfer_lot", scope: scopeKey({ kind: "lot", lotId: String(id) }), status: { in: ["open", "answered"] } }, select: { id: true } });
+      if (!asked) return { warehouse: lot.warehouse, reference, blocked: `The Warehouse Incharge hasn't sent ${reference} to the QFS team, or took it back.` };
       return { warehouse: lot.warehouse, reference };
     }
   }

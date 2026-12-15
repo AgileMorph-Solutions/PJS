@@ -45,6 +45,7 @@ import { DeliveryPlanDetailPage } from "./pages/warehouse/DeliveryPlanDetailPage
 import { WarehouseActivitiesPage } from "./pages/warehouse/WarehouseActivitiesPage";
 import { WarehouseActivityDetailPage } from "./pages/warehouse/WarehouseActivityDetailPage";
 import { TransfersPage } from "./pages/warehouse/TransfersPage";
+import { QualityOnlyGuard } from "./components/QualityOnlyGuard";
 import { TransferSummaryPage } from "./pages/warehouse/TransferSummaryPage";
 import { TransferDetailPage } from "./pages/warehouse/TransferDetailPage";
 import { FromUnitReceptionPage } from "./pages/warehouse/FromUnitReceptionPage";
@@ -121,6 +122,7 @@ function LoadGate({ children }: { children: React.ReactNode }) {
 
 function AppRoutes() {
   return (
+        <QualityOnlyGuard>
           <Routes>
             <Route path="/" element={<HomeRoute />} />
 
@@ -261,6 +263,7 @@ function AppRoutes() {
 
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+        </QualityOnlyGuard>
   );
 }
 

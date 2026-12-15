@@ -8,16 +8,26 @@ export interface LoadOptions {
   /** Re-read whenever this changes (a route, a save counter), without going back to `loading` — the rows on screen are
    * swapped in place rather than blanked behind a skeleton. */
   reloadOn?: unknown;
+  /**
+   * Keep the last rows read under this key for the session (14 Dec 2026, user: coming back to Quality checks loaded it all
+   * again). A page opened again shows them at once, not "Loading…", and reads them again behind them. Name what the rows
+   * depend on in the key (the warehouse, and the user: what one person may see isn't another's), as in `deps`. Signing out
+   * reloads the browser (state/AuthContext.tsx), which empties it.
+   */
+  cacheKey?: string;
 }
+
+const cache = new Map<string, unknown[]>();
 
 /**
  * Fetch-and-hold for a list: no shared cache, each caller gets its own copy and calls `refetch` after its own writes.
  * A failed read keeps the last rows and reports `error`, rather than emptying the list. When `deps` change (another
  * record), the old rows are dropped first so a page never shows one record's rows under another's heading.
  */
-export function useLoaded<T>(fetcher: () => Promise<T[]>, deps: unknown[], { enabled = true, reloadOn }: LoadOptions = {}): Loaded<T> {
-  const [rows, setRows] = useState<T[]>([]);
-  const [loading, setLoading] = useState(true);
+export function useLoaded<T>(fetcher: () => Promise<T[]>, deps: unknown[], { enabled = true, reloadOn, cacheKey }: LoadOptions = {}): Loaded<T> {
+  const cached = (): T[] | undefined => (cacheKey !== undefined ? (cache.get(cacheKey) as T[] | undefined) : undefined);
+  const [rows, setRows] = useState<T[]>(() => cached() ?? []);
+  const [loading, setLoading] = useState(() => cached() === undefined);
   const [error, setError] = useState<string | null>(null);
 
   // Only the newest request may write: an older one answering late (the previous record's, or a reload overtaken by
@@ -31,6 +41,7 @@ export function useLoaded<T>(fetcher: () => Promise<T[]>, deps: unknown[], { ena
     try {
       const next = await fetcher();
       if (call !== latest.current) return;
+      if (cacheKey !== undefined) cache.set(cacheKey, next);
       setRows(next);
       setError(null);
     } catch (e) {
@@ -39,9 +50,15 @@ export function useLoaded<T>(fetcher: () => Promise<T[]>, deps: unknown[], { ena
     } finally {
       if (call === latest.current) setLoading(false);
     }
-  }, [...deps, enabled]);
+  }, [...deps, enabled, cacheKey]);
 
-  useEffect(() => { setRows([]); setLoading(true); void refetch(); }, [refetch]);
+  useEffect(() => {
+    const kept = cached();
+    setRows(kept ?? []);
+    setLoading(kept === undefined);
+    void refetch();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refetch]);
 
   // The effect above already read on mount (and on every deps change), so this only acts on a later reloadOn change.
   const lastReloadOn = useRef(reloadOn);

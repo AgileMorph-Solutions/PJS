@@ -1,3 +1,4 @@
+import { DecidedNote } from "../ui/DecidedNote";
 import { useState } from "react";
 import { Button } from "../ui/Button";
 import { inputClass } from "../ui/Input";
@@ -20,18 +21,24 @@ export function ReviewBar({ applies, onApprove, onReject, onDone, approveLabel =
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Shown at once; taken back if the server refuses (14 Dec 2026, user: approval should be instant).
+  const [decided, setDecided] = useState<"approved" | "rejected" | null>(null);
 
-  async function run(call: () => Promise<unknown>) {
+  async function run(call: () => Promise<unknown>, decision: "approved" | "rejected") {
     setBusy(true);
     setError(null);
+    setDecided(decision);
     try {
       await call();
       onDone();
     } catch (err) {
+      setDecided(null);
       setError(err instanceof ApiError ? err.message : String(err));
       setBusy(false);
     }
   }
+
+  if (decided) return <DecidedNote decision={decided} />;
 
   return (
     <div className="rounded-xl border-2 border-ambernut-300 bg-ambernut-50 p-4 space-y-3">
@@ -46,12 +53,12 @@ export function ReviewBar({ applies, onApprove, onReject, onDone, approveLabel =
         {rejecting && onReject ? (
           <>
             <Button variant="secondary" onClick={() => setRejecting(false)} disabled={busy}>Cancel</Button>
-            <Button variant="danger" icon="close" disabled={busy || !reason.trim()} onClick={() => run(() => onReject(reason.trim()))}>{rejectLabel}</Button>
+            <Button variant="danger" icon="close" disabled={busy || !reason.trim()} onClick={() => run(() => onReject(reason.trim()), "rejected")}>{rejectLabel}</Button>
           </>
         ) : (
           <>
             {onReject && <Button variant="secondary" onClick={() => setRejecting(true)} disabled={busy}>Reject…</Button>}
-            <Button icon="check" disabled={busy} onClick={() => run(onApprove)}>{busy ? "Saving…" : approveLabel}</Button>
+            <Button icon="check" disabled={busy} onClick={() => run(onApprove, "approved")}>{busy ? "Saving…" : approveLabel}</Button>
           </>
         )}
       </div>

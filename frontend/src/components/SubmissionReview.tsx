@@ -1,3 +1,4 @@
+import { DecidedNote } from "./ui/DecidedNote";
 import { useState } from "react";
 import type { ReceiptRecord } from "../types/receipt";
 import type { SubmissionView } from "../types/user";
@@ -20,15 +21,20 @@ export function SubmissionReview({
   const [error, setError] = useState<string | null>(null);
   const pending = submission.status === "submitted";
 
-  async function act(fn: () => Promise<unknown>) {
+  // Shown at once; taken back if the server refuses (14 Dec 2026, user: approval should be instant). The lists are read again
+  // behind it, not waited for: the trucks' list is the whole warehouse's and took seconds.
+  const [decided, setDecided] = useState<"approved" | "rejected" | null>(null);
+  async function act(fn: () => Promise<unknown>, decision: "approved" | "rejected") {
     setBusy(true);
     setError(null);
+    setDecided(decision);
     try {
       await fn();
-      await refresh();
       refreshPending();
+      void refresh();
       onDone?.();
     } catch (e) {
+      setDecided(null);
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
@@ -74,11 +80,12 @@ export function SubmissionReview({
         </p>
       )}
       {error && <p role="alert" className="text-[12.5px] text-danger-700 bg-danger-100 rounded-lg px-3 py-2">{error}</p>}
-      {pending && !rejecting && (
+      {decided && <DecidedNote decision={decided} />}
+      {pending && !rejecting && !decided && (
         <div className="flex gap-2">
           <button
             type="button" disabled={busy}
-            onClick={() => act(() => api.approveSubmission(submission.id))}
+            onClick={() => act(() => api.approveSubmission(submission.id), "approved")}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-brand-700 hover:bg-brand-800 disabled:opacity-50 text-white text-[12.5px] font-bold"
           >
             <span className="material-symbols-outlined text-[16px]">check</span>Approve
@@ -91,7 +98,7 @@ export function SubmissionReview({
           </button>
         </div>
       )}
-      {pending && rejecting && (
+      {pending && rejecting && !decided && (
         <div className="space-y-2">
           <textarea
             value={reason} onChange={(e) => setReason(e.target.value)} rows={2} placeholder="Reason (required)"
@@ -100,7 +107,7 @@ export function SubmissionReview({
           <div className="flex gap-2">
             <button
               type="button" disabled={busy || !reason.trim()}
-              onClick={() => act(() => api.rejectSubmission(submission.id, reason.trim()))}
+              onClick={() => act(() => api.rejectSubmission(submission.id, reason.trim()), "rejected")}
               className="px-3.5 py-1.5 rounded-xl bg-danger-600 disabled:opacity-50 text-white text-[12.5px] font-bold"
             >
               Confirm rejection

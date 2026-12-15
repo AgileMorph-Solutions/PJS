@@ -27,6 +27,8 @@ export interface NavLeaf {
   roles?: Role[];
   /** For a rule that needs more than the role (e.g. which warehouse the user is at). Checked as well as `roles`. */
   allow?: (me: UserView) => boolean;
+  /** Shown to a quality-only role (contract seesOnlyQualityChecks): their whole menu is the items marked so. */
+  qualityOnly?: true;
 }
 
 export interface NavSection {
@@ -57,7 +59,7 @@ export const NAV: NavSection[] = [
       // Procurement's trucks: not the factory's roles, whom the API keeps off them (they carry prices).
       // The QFS Officer's work, every section's quality checks in one list (26 Nov 2026): first, since it is where they start.
       // The Warehouse Incharge sees it too, read-only (contract QUALITY_CHECK_VIEWERS).
-      { label: "Quality checks", sitePath: "quality-checks", icon: "science", roles: [...QUALITY_CHECK_VIEWERS] },
+      { label: "Quality checks", sitePath: "quality-checks", icon: "science", roles: [...QUALITY_CHECK_VIEWERS], qualityOnly: true },
       { label: "Reception", sitePath: "receipts", icon: "receipt_long", allow: (me) => !CENTRAL_ONLY_ROLES.includes(me.role) },
       // What happens inside the warehouse once Reception has put RCN in a Bin (22 Nov 2026): per Bin, since its Lots can't be
       // told apart — drying, the labour activities, then transfer / production. Between Reception and Transfers, the order it happens in.
@@ -121,7 +123,7 @@ export const NAV: NavSection[] = [
       { label: "Approvals", to: "/approvals", icon: "approval", count: "pendingApprovals", roles: APPROVERS },
       { label: "Supplier assignment", to: "/supplier-assignment", icon: "assignment_ind", roles: ["admin", "warehouse_incharge"] },
       { label: "My suppliers", to: "/my-suppliers", icon: "groups", roles: ["branch_manager"] },
-      { label: "My submissions", to: "/my-submissions", icon: "outbox", roles: ["branch_manager", "qfs_officer"] },
+      { label: "My submissions", to: "/my-submissions", icon: "outbox", roles: ["branch_manager", "qfs_officer"], qualityOnly: true },
     ],
   },
   {

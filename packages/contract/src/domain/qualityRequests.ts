@@ -23,9 +23,15 @@
 /**
  * production_issue (4 Dec 2026, user): the same, for the load's quality check at issue, when the warehouse gives it to production.
  */
+/**
+ * transfer_lot (14 Dec 2026, user): the Warehouse Incharge sends a transfer lot's quality to the QFS team with a button on the
+ * lot's Weight & quality window. Only a lot sent shows on the QFS Officer's list. Their check is the lot's own (a transfer_lot
+ * QualitySubmission), approved by the Incharge; approving it, or the Incharge recording the quality, ends the request. A
+ * rejected check leaves it open: it is the QFS Officer's to take again. The Incharge may take it back while nothing is sent.
+ */
 import type { RcnCheckPoint } from "./rcnReceipt.js";
 
-export const QUALITY_REQUEST_KINDS = ["drying_before", "drying_after", "production_intake", "production_issue"] as const;
+export const QUALITY_REQUEST_KINDS = ["drying_before", "drying_after", "production_intake", "production_issue", "transfer_lot"] as const;
 export type QualityRequestKind = (typeof QUALITY_REQUEST_KINDS)[number];
 export const isQualityRequestKind = (k: unknown): k is QualityRequestKind => QUALITY_REQUEST_KINDS.includes(k as QualityRequestKind);
 
@@ -46,7 +52,8 @@ export type QualityRequestScope =
   | { kind: "receipt"; receiptId: string }
   | { kind: "bin"; binCode: string }
   | { kind: "round"; roundId: string }
-  | { kind: "load"; loadId: string };
+  | { kind: "load"; loadId: string }
+  | { kind: "lot"; lotId: string };
 
 /** The scope as one stored string, so "one live request per form" is a plain lookup. */
 export function scopeKey(s: QualityRequestScope): string {
@@ -55,6 +62,7 @@ export function scopeKey(s: QualityRequestScope): string {
     case "bin": return `bin:${s.binCode.trim().toUpperCase()}`;
     case "round": return `round:${s.roundId}`;
     case "load": return `load:${s.loadId}`;
+    case "lot": return `lot:${s.lotId}`;
   }
 }
 
@@ -67,12 +75,15 @@ export function parseScope(key: string): QualityRequestScope | null {
   if (kind === "bin") return { kind, binCode: id };
   if (kind === "round") return { kind, roundId: id };
   if (kind === "load") return { kind, loadId: id };
+  if (kind === "lot") return { kind, lotId: id };
   return null;
 }
 
 /** The scope a kind's form has: a round only after drying, a load only at production's intake. */
 export const scopeFitsKind = (kind: QualityRequestKind, s: QualityRequestScope) =>
-  isLoadRequestKind(kind) ? s.kind === "load" : s.kind !== "load" && (kind === "drying_after") === (s.kind === "round");
+  kind === "transfer_lot" ? s.kind === "lot"
+  : isLoadRequestKind(kind) ? s.kind === "load"
+  : s.kind !== "load" && s.kind !== "lot" && (kind === "drying_after") === (s.kind === "round");
 
 /** The ask for a load's quality check at each point. */
 export const LOAD_REQUEST_KIND = { intake: "production_intake", issue: "production_issue" } as const satisfies Record<RcnCheckPoint, QualityRequestKind>;
