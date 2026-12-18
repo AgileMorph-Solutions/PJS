@@ -159,7 +159,7 @@ function requestItems(requests: QualityRequestView[], waiting: Set<string>): Qua
 }
 
 /** Shelling's QFS samples, in the order the Lot's Shelling page lists them. */
-const SHELLING_SAMPLES = ["qc5_frequency", "qc5_capacity", "qty1", "qc6"] as const satisfies readonly EntryKind[];
+const SHELLING_SAMPLES = ["qc5_frequency", "qc5_capacity", "qc6"] as const satisfies readonly EntryKind[];
 /** The run page's step a Lot's check line is taken in, for "Open the run". */
 const stageOfEntry = (kind: EntryKind): string =>
   kind === "qc4" ? "cooking" : kind.startsWith("qc7") ? "colour_sort" : kind === "qc8" || kind.startsWith("borma") ? "borma" : "shelling";
@@ -223,7 +223,7 @@ async function productionItems(site: string): Promise<QualityCheckItem[]> {
     }
     // Shelling's samples, taken through the shift while the Lot is shelled: from QC-4 OK until it reaches the sorter.
     if (lot.status === "ready" || lot.status === "shelled") {
-      out.push({ key: `shelling-${lot.code}`, section: "production", title: "Shelling samples (QC-5, QTY-1, QC-6)", reference, warehouse: site, state: "to_do", context: "Taken through the shift while the Lot is shelled.", missing: SHELLING_SAMPLES.map((k) => ENTRY_DEFS[k].title), since: null, link: lotLink("shelling", [...SHELLING_SAMPLES]) });
+      out.push({ key: `shelling-${lot.code}`, section: "production", title: "Shelling samples (QC-5, QC-6)", reference, warehouse: site, state: "to_do", context: "Taken through the shift while the Lot is shelled.", missing: SHELLING_SAMPLES.map((k) => ENTRY_DEFS[k].title), since: null, link: lotLink("shelling", [...SHELLING_SAMPLES]) });
     }
     // The sorter: a sample before it while the Lot is sorted, and one after it for each stream not passed yet.
     if (canColourSort(lot.status) && lot.status !== "dried") {

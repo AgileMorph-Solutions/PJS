@@ -294,7 +294,7 @@ export function canRunProduction(role: Role): boolean {
 }
 
 /**
- * Who takes the factory's quality checks (QC-2 silo checks, QC-4 to QC-7, QTY-1): the QFS Officer, whose checks wait for the
+ * Who takes the factory's quality checks (QC-2 silo checks, QC-4 to QC-7): the QFS Officer, whose checks wait for the
  * Production Incharge (26 Nov 2026, user: the QFS Officer does every quality check), and the Production Incharge or Admin,
  * whose own are approved as saved.
  */

@@ -117,10 +117,10 @@ describe("the sample", () => {
       "1. RCN Receipts", "2. RCN Receipts summary", "3. Input RCN Quality",
       "4. Wholes Manual Calibration", "5. Silo Moves",
       "6. Cooking Process", "7. Cooking Cycles Monitoring", "8. Cooling", "9. Cooling Checks",
-      "10. Shelling Process", "11. Shelling Line wise Data", "12. Shelling Machine Frequency", "13. Shelling Machine Quality", "14. Uncut Checks", "15. Shell Waste Sample",
-      "16. Shelled Kernels Quality",
-      "17. Boiler Consumption", "18. Waste Management Dispatch", "19. Shell Dispatch Tracker",
-      "20. Borma Loss Tally", "21. Borma Machine Monitoring", "22. Final Output Analysis",
+      "10. Shelling Process", "11. Shelling Line wise Data", "12. Shelling Machine Frequency", "13. Shelling Machine Quality", "14. Shell Waste Sample",
+      "15. Shelled Kernels Quality",
+      "16. Boiler Consumption", "17. Waste Management Dispatch", "18. Shell Dispatch Tracker",
+      "19. Borma Loss Tally", "20. Borma Machine Monitoring", "21. Final Output Analysis",
     ]);
     expect(wb.worksheets.every((w) => w.actualRowCount === 1)).toBe(true);
     // Nothing says "New": not a tab name, not a header, not a header's note.

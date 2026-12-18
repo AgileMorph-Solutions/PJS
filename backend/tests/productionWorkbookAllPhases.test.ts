@@ -155,21 +155,20 @@ const DATA: Record<string, Row[]> = {
   }],
   "12. Shelling Machine Frequency": [{ "Lot Number": LOT, Date: D(24), Line: "A1", Material: "A", "Machine No": 3, "Per minutes": 500 }],
   "13. Shelling Machine Quality": [{ "Lot No": LOT, Date: D(24), Shift: "A", Line: "A1", "Machine No": 3, "Sample Qty (g)": 1000, "Wholes (g)": 900, "Pieces (g)": 50, Shell: 50 }],
-  "15. Shell Waste Sample": [{ "Lot No": LOT, Date: D(24), "Sampling Point": "Line 1", "Sample Qty (g)": 1000, "Brokens (g)": 5, "Shell (g)": 995 }],
+  "14. Shell Waste Sample": [{ "Lot No": LOT, Date: D(24), "Sampling Point": "Line 1", "Sample Qty (g)": 1000, "Brokens (g)": 5, "Shell (g)": 995 }],
   // Both sides of the colour sorter on the client's one sheet, told apart by the Sampling Point.
-  "16. Shelled Kernels Quality": [
+  "15. Shelled Kernels Quality": [
     { "Lot No": LOT, Date: D(25), "Sampling Point": "Before CS", Stream: "Wholes", Sizes: "A++ to B", Shift: "A", "Sample Qty (g)": 1000, "Wholes (g)": 950, "Brokens (g)": 30, "Shell (g)": 20 },
     { "Lot No": LOT, Date: D(25), "Sampling Point": "After CS", Stream: "Wholes", Sizes: "A++ to B", Shift: "A", "Sample Qty (g)": 1000, "Wholes (g)": 990, "Shell (g)": 10, Result: "OK" },
     { "Lot No": LOT, Date: D(25), "Sampling Point": "After CS", Stream: "Pieces", Sizes: "A++ to B", Shift: "A", "Sample Qty (g)": 1000, "Brokens (g)": 990, "Shell (g)": 10, Result: "OK" },
   ],
-  "17. Boiler Consumption": [{ DATE: D(25), "QTY Consumed (Kg's)": 10, "Running Hours": 8 }],
+  "16. Boiler Consumption": [{ DATE: D(25), "QTY Consumed (Kg's)": 10, "Running Hours": 8 }],
   // The load's 2.5 kg of dust leaves as "Calibration Dust", as file 15 calls it.
-  "18. Waste Management Dispatch": [{ DATE: D(25), "TRUCK NO": "PAP-W1", "TARE WEIGHT": 1000, "GROSS WEIGHT": 1002, Vendor: "Waste Co", Category: "Calibration Dust", "Documents Checked": "Yes" }],
-  "19. Shell Dispatch Tracker": [{ DATE: D(25), "TRUCK NO": "PAP-T1", "Documents Checked": "Yes", "TARE WEIGHT": 1000, "GROSS WEIGHT": 1010, Vendor: "MTL" }],
+  "17. Waste Management Dispatch": [{ DATE: D(25), "TRUCK NO": "PAP-W1", "TARE WEIGHT": 1000, "GROSS WEIGHT": 1002, Vendor: "Waste Co", Category: "Calibration Dust", "Documents Checked": "Yes" }],
+  "18. Shell Dispatch Tracker": [{ DATE: D(25), "TRUCK NO": "PAP-T1", "Documents Checked": "Yes", "TARE WEIGHT": 1000, "GROSS WEIGHT": 1010, Vendor: "MTL" }],
   "5. Silo Moves": [{ Date: D(22), "From Silo": "B", "To Silo": "BC", "Kg Moved": 100 }],
   "8. Cooling": [{ "Lot No": LOT, "Cooling Silo": "B1", "Date In": D(23), "Time In": "12:00" }],
   "9. Cooling Checks": [{ "Lot No": LOT, Date: D(24), "Time of the check": "13:00", "Moisture (%)": 9, "Temperature (°C)": 30, Result: "OK" }],
-  "14. Uncut Checks": [{ "Lot No": LOT, Date: D(24), Line: "A1", "Uncut (kg)": 20, "Repassed?": "Yes" }],
 };
 
 /** The downloaded sample with DATA typed into it, under the sample's own headers. */
@@ -278,7 +277,7 @@ describe("every phase came out as the rows say", () => {
     expect(lot).toMatchObject({ status: "colour_sorted", totalKg: 1520, adjustedKg: 20, sizesFrom: "cooker_log", cookNotes: [], coolingSilo: "B1", coolingCheck: "ok" });
     expect(lot.shellingDays).toHaveLength(1);
     const kinds = lot.entries.map((e: { kind: string }) => e.kind).sort();
-    expect(kinds).toEqual(["cooker_log", "line_run", "qc4", "qc5_capacity", "qc5_frequency", "qc6", "qc7_after", "qc7_after", "qc7_before", "qty1"]);
+    expect(kinds).toEqual(["cooker_log", "line_run", "qc4", "qc5_capacity", "qc5_frequency", "qc6", "qc7_after", "qc7_after", "qc7_before"]);
     // The Production Incharge's own checks are approved as they are saved, from a file as on screen.
     expect(lot.entries.every((e: { status: string }) => e.status === "approved")).toBe(true);
   });

@@ -83,7 +83,7 @@ function v(kind: EntryKind, key: string, label: string, note?: string): TabField
   const f = ENTRY_DEFS[kind].fields.find((x) => x.key === key);
   if (!f) throw new Error(`${kind} has no field ${key}`);
   return {
-    key: `v_${key}`, label, time: f.type === "time", aliases: f.label === label ? undefined : [f.label],
+    key: `v_${key}`, label, time: f.type === "time" || f.type === "duration", aliases: f.label === label ? undefined : [f.label],
     note: note ?? (f.type === "size" ? "The size: A++, A+, A, AB, B, BC, C, D or DE." : f.options ? f.options.join(", ") : undefined),
   };
 }
@@ -367,7 +367,7 @@ const DEFINED: Tab[] = [
     v("line_run", "uncutEnd", "Uncut End Time"),
     { key: "uncutDuration", label: "Uncut Duration", derived: true },
     { key: "uncutPct", label: "Uncut %", derived: true },
-    v("line_run", "breakdown", "Breakdown Time (mins)", "As the sheet has it, hh:mm (00:15 is 15 minutes)."),
+    v("line_run", "breakdown", "Breakdown Time (mins)", "How long the line was stopped, hh:mm (00:15 is 15 minutes, 01:54 is 1 hour 54 minutes)."),
     { key: "cuttingHrs", label: "Cutting Hrs", derived: true },
     { key: "gapTime", label: "Gap Time", derived: true },
   ] }, ["Line Runs", "Shelling Line wise Processing Data"]),
@@ -622,7 +622,6 @@ const DEFINED: Tab[] = [
     { key: "huskPct", label: "Husk (%)", derived: true },
   ] }, ["Borma Quality", "Final Output Analysis Report"]),
   entryTab("qc4", "Cooling Checks", undefined, ["Cooling Checks"]),
-  entryTab("qty1", "Uncut Checks", undefined, ["Uncut Checks"]),
 ];
 
 /**
@@ -635,7 +634,7 @@ export const STAGES: { name: string; color: string; tabs: TabId[] }[] = [
   { name: "Intake", color: "FF8D6E63", tabs: ["tally", "receipts", "checks"] },
   { name: "Calibration", color: "FFA1887F", tabs: ["siloChecks", "siloMoves"] },
   { name: "Cooking", color: "FFE57373", tabs: ["cooking", "entry:cooker_log", "cooling", "entry:qc4"] },
-  { name: "Shelling", color: "FFFFB74D", tabs: ["shellingDays", "entry:line_run", "entry:qc5_frequency", "entry:qc5_capacity", "entry:qty1", "entry:qc6"] },
+  { name: "Shelling", color: "FFFFB74D", tabs: ["shellingDays", "entry:line_run", "entry:qc5_frequency", "entry:qc5_capacity", "entry:qc6"] },
   { name: "Colour sorting", color: "FF81C784", tabs: ["sorter"] },
   { name: "By-products", color: "FF90A4AE", tabs: ["boiler", "wasteTrucks", "shellTrucks"] },
   // Last, though it follows colour sorting on the floor (8 Dec 2026): put before By-products it would renumber the tabs
@@ -682,6 +681,8 @@ for (const t of TABS) if (t.title.length > 31) throw new Error(`Excel cuts sheet
 /** A tab's current title, for a message that points to it. */
 const titleOfTab = (id: Tab["id"]) => TABS.find((t) => t.id === id)!.title;
 
+const UNCUT_MERGED = `the uncut check (QTY-1) is no longer a record of its own. Each line's uncut is on "${titleOfTab("entry:line_run")}": Uncut Qty, Uncut Start Time and Uncut End Time.`;
+
 /** Tabs older files carry, and what became of them: read past with a word on why, never silently. */
 export const RETIRED_TABS: Record<string, string> = {
   // Before Intake & Calibration became one stage (Nov 2026).
@@ -692,6 +693,10 @@ export const RETIRED_TABS: Record<string, string> = {
   // The check after the cooker was dropped (Nov 2026).
   "New · Cooking Checks (QC-3)": `the cooking check (QC-3) is no longer done. The cooker log on "${titleOfTab("entry:cooker_log")}" is the record of each cook.`,
   "Cooking Checks": `the cooking check (QC-3) is no longer done. The cooker log on "${titleOfTab("entry:cooker_log")}" is the record of each cook.`,
+  // The uncut check (QTY-1) merged into the line runs (client, 16 Dec 2026): file 23's Uncut Qty and its times say it.
+  // A download made before then numbers it 14; its headings (Lot No, Date, Line, Uncut) must not be read as line runs.
+  "Uncut Checks": UNCUT_MERGED,
+  "14. Uncut Checks": UNCUT_MERGED,
   "Sorter After": `both sorter samples are now one tab, as in your file: "${titleOfTab("sorter")}", with Sampling Point Before CS or After CS.`,
 };
 

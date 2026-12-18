@@ -106,15 +106,14 @@ under their old names; the old `Trucks` and
 | Shelling | **10. Shelling Process** | 7. Shelling process Report | a day's outputs | the app works out good and final kernels, shell dust, shell and every % |
 | Shelling | **11. Shelling Line wise Data** | 23. Shelling Line wise Processing Data | a line's run, with its uncut re-run and breakdown | recorded on a Lot past QC-4; durations, Uncut % and Cutting Hrs worked out |
 | Shelling | **12. Shelling Machine Frequency**, **13. Shelling Machine Quality** | 21, 13 | one row of each sheet | recorded on a Lot past QC-4 |
-| Shelling | **14. Uncut Checks** | — | a QTY-1 | recorded on a Lot past QC-4 |
-| Shelling | **15. Shell Waste Sample** | 11. Shell Waste Sample Report | a QC-6 sample | recorded on a Lot past QC-4 |
-| Colour sorting | **16. Shelled Kernels Quality** | 12. Shelled Kernels Quality Report | a QC-7 sample; Sampling Point `Before CS` or `After CS` | recorded on a shelled Lot; an After CS row's Result is `OK` or `No`. Borma rows wait for Borma |
-| Borma | **20. Borma Loss Tally** | 18. Borma Loss Tally Sheet | a trolley, before and after the Borma | nets, Loss and Loss % worked out |
-| Borma | **21. Borma Machine Monitoring** | 20. Borma Machine Monitoring report | an oven run and its four cycles | running hours worked out; the cycles may be blank |
-| Borma | **22. Final Output Analysis** | 14. Final Borma Output Analysis Report | a QC-8 sample, before and after peeling | `Butts` is before peeling, `Butts (g)` after, as in the client's file; every % worked out |
-| By-products | **17. Boiler Consumption** | 21. Boiler Consumption | a day's shell burned | takes the kg out of the shell silo |
-| By-products | **18. Waste Management Dispatch** | 15. Waste Management Dispatch Tracker | a waste truck; Category `Calibration Dust`, `Cooking Waste Water`, `Shell Dust` or `Black Rejection` | filled in as the truck moves; both weights and the Vendor close it and take its net out of that store (cooking waste water has no store: no client file says how much is made, so its trucks are only recorded). Factory, toilet and pouch waste aren't production by-products and are refused |
-| By-products | **19. Shell Dispatch Tracker** | 16. Shell Dispatch Tracker | a shell truck | as above, from the shell silo |
+| Shelling | **14. Shell Waste Sample** | 11. Shell Waste Sample Report | a QC-6 sample | recorded on a Lot past QC-4 |
+| Colour sorting | **15. Shelled Kernels Quality** | 12. Shelled Kernels Quality Report | a QC-7 sample; Sampling Point `Before CS` or `After CS` | recorded on a shelled Lot; an After CS row's Result is `OK` or `No`. Borma rows wait for Borma |
+| Borma | **19. Borma Loss Tally** | 18. Borma Loss Tally Sheet | a trolley, before and after the Borma | nets, Loss and Loss % worked out |
+| Borma | **20. Borma Machine Monitoring** | 20. Borma Machine Monitoring report | an oven run and its four cycles | running hours worked out; the cycles may be blank |
+| Borma | **21. Final Output Analysis** | 14. Final Borma Output Analysis Report | a QC-8 sample, before and after peeling | `Butts` is before peeling, `Butts (g)` after, as in the client's file; every % worked out |
+| By-products | **16. Boiler Consumption** | 21. Boiler Consumption | a day's shell burned | takes the kg out of the shell silo |
+| By-products | **17. Waste Management Dispatch** | 15. Waste Management Dispatch Tracker | a waste truck; Category `Calibration Dust`, `Cooking Waste Water`, `Shell Dust` or `Black Rejection` | filled in as the truck moves; both weights and the Vendor close it and take its net out of that store (cooking waste water has no store: no client file says how much is made, so its trucks are only recorded). Factory, toilet and pouch waste aren't production by-products and are refused |
+| By-products | **18. Shell Dispatch Tracker** | 16. Shell Dispatch Tracker | a shell truck | as above, from the shell silo |
 
 A blank ID column (Entry ID, Truck ID, …) means "add a new row"; a row identical to a saved one is that record, so the
 client's own file can be uploaded without any ID column at all.

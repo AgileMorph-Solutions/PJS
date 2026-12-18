@@ -45,14 +45,13 @@ const ctxFor = (db: Ctx["db"], section: Section, user: Uploader, filename: strin
   db, userId: user.id, isAdmin: user.role === "admin", role: user.role, warehouse: section.warehouse, type: section.type, site: section.site, filename, today: today(),
 });
 
-const ERRORS_SHOWN_PER_SHEET = 25;
 
-/** The plan as the UI shows it: counts, a few sample changes, and the first errors per sheet. */
+/** The plan as the UI shows it: counts, a few sample changes, and every error and warning (the dialog pages through them). */
 export function summarize(plan: WorkbookPlan) {
   const sheets = plan.sheets.map((s) => ({
     name: s.name, rows: s.rows, created: s.created, changed: s.changed, unchanged: s.unchanged,
-    errorCount: s.errors.length, errors: s.errors.slice(0, ERRORS_SHOWN_PER_SHEET) as RowError[], samples: s.samples,
-    warningCount: (s.warnings ?? []).length, warnings: (s.warnings ?? []).slice(0, ERRORS_SHOWN_PER_SHEET),
+    errorCount: s.errors.length, errors: s.errors as RowError[], samples: s.samples,
+    warningCount: (s.warnings ?? []).length, warnings: s.warnings ?? [],
   }));
   return {
     sheets, notices: plan.notices, errorCount: errorCount(plan), warningCount: sheets.reduce((n, s) => n + s.warningCount, 0),

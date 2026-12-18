@@ -20,7 +20,7 @@ import { rcnFutureLimit, type MoistureCheckStatus } from "@anagroci/contract/dom
 import { SHELLING_KG_FIELDS, shellingDayError, shellingDayNotes, shellingFigures, type ShellingKgField } from "@anagroci/contract/domain/shelling";
 import type { CoolingInput, CookRunInput, CookRunPatch, LotEntryInput, LotEntryView, LotPatch, LotView, ShellingDayInput, ShellingDayView } from "@anagroci/contract/types/lots";
 import { prisma } from "../../db.js";
-import { runWhere } from "./batches.js";
+import { LIVE_ENTRY_KINDS, runWhere } from "./batches.js";
 import { ForbiddenError, ValidationError } from "../../domain/validation.js";
 import { assertSilosCoverCooked, siloStockKg } from "./calibration.js";
 import { runFactoryBins } from "./productionBins.js";
@@ -32,7 +32,7 @@ const name = { select: { displayName: true } };
 
 export const LOT_INCLUDE = {
   runs: { include: { createdBy: name }, orderBy: { id: "asc" } },
-  entries: { include: { submittedBy: name, reviewedBy: name }, orderBy: { id: "asc" } },
+  entries: { where: LIVE_ENTRY_KINDS, include: { submittedBy: name, reviewedBy: name }, orderBy: { id: "asc" } },
   shellingDays: { include: { createdBy: name }, orderBy: { id: "asc" } },
 } satisfies Prisma.FactoryLotInclude;
 

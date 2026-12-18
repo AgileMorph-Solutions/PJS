@@ -280,12 +280,12 @@ describe("Cooking (Phase 3)", () => {
     expect((await call("pi", "POST", `/lot-entries/${e.id}/approve`)).json()).toMatchObject({ status: "cooling", coolingCheck: "wait" });
     expect((await shelling()).statusCode).toBe(422);
     expect((await entry("qfs", "ANG26G16", { kind: "line_run", date: "2026-07-21", values: {} })).statusCode).toBe(403);
-    expect((await entry("pi", "ANG26G16", { kind: "qty1", date: "2026-07-21", values: { line: "A1", kg: "1", repassed: "Yes" } })).json().error).toMatch(/shelling can't start/);
+    expect((await entry("pi", "ANG26G16", { kind: "qc5_frequency", date: "2026-07-21", values: { line: "A1", material: "A", machine: "1", gramsPerMin: "500" } })).json().error).toMatch(/shelling can't start/);
     expect((await entry("pi", "ANG26G16", qc4Ok)).json()).toMatchObject({ status: "ready", coolingCheck: "ok", leftToShellKg: 40_000 });
     // Every QFS production check is on the Quality checks page, with its own form: they open no production page (10 Dec 2026).
     const items = (await qualityChecks(SITE, qfsId)).items;
     expect(items.find((i) => i.key === "qc4-ANG26G16")).toBeUndefined();
-    expect(items.find((i) => i.key === "shelling-ANG26G16")).toMatchObject({ state: "to_do", link: { kind: "run", stage: "shelling", check: { kind: "entry", lotCode: "ANG26G16", entryKinds: ["qc5_frequency", "qc5_capacity", "qty1", "qc6"] } } });
+    expect(items.find((i) => i.key === "shelling-ANG26G16")).toMatchObject({ state: "to_do", link: { kind: "run", stage: "shelling", check: { kind: "entry", lotCode: "ANG26G16", entryKinds: ["qc5_frequency", "qc5_capacity", "qc6"] } } });
     expect(items.find((i) => i.key === "silos-PR-FLT-2026-001")).toMatchObject({ state: "to_do", link: { kind: "run", runCode: "PR-FLT-2026-001", stage: "intake", check: { kind: "silo", size: "" } } });
     expect(items.filter((i) => i.section === "production" && i.link.kind === "run")).toEqual([]);
     // Passed: no second QC-4 (10 Dec 2026), from the Incharge or QFS.
@@ -562,9 +562,11 @@ describe("the production workbook, Phases 3 and 4", () => {
     Cooling: [["Lot No", "Cooling Silo", "Date In", "Time In"], ["ANG26G20", "C3", "2026-07-25", "12:00"]],
     "Cooling Checks": [["Entry ID", "Lot No", "Date", "Time of the check", "Moisture (%)", "Temperature (°C)", "Result"], [null, "ANG26G20", "2026-07-26", "13:00", 9, 30, "OK"]],
     "Shelling Days": [["Day ID", "Lot No", "Date", "Input Quantity (Kg's)", "Wholes (kg's)", "Pieces (kg's)"], [null, "ANG26G20", "2026-07-26", 1500, 400, 10]],
+    // An older download's uncut check (QTY-1), merged into the line runs (16 Dec 2026): read past, never taken for line runs.
+    "14. Uncut Checks": [["Entry ID", "Lot No", "Date", "Line", "Uncut (kg)", "Repassed?"], [null, "ANG26G20", "2026-07-26", "A1", 20, "Yes"]],
     "Shell Samples": [["Entry ID", "Lot No", "Date", "Sampling point", "Sample (g)", "Whole (g)", "Brokens (g)", "Rejection (g)", "Unscoop (g)", "Uncut (g)", "Shell (g)"], [null, "ANG26G20", "2026-07-26", "Line 1", 1000, 0, 5, 0, 0, 0, 995]],
     Boiler: [["Reading ID", "DATE", "QTY Consumed (Kg's)", "Running Hours"], [null, "2026-07-26", 10, 8]],
-    "19. Shell Dispatch Tracker": [["DATE", "TRUCK NO", "TARE WEIGHT", "GROSS WEIGHT", "Vendor", "Truck ID", "Documents Checked"], ["2026-07-26", "WB-1", 1000, 1010, "MTL", null, "Yes"]],
+    "18. Shell Dispatch Tracker": [["DATE", "TRUCK NO", "TARE WEIGHT", "GROSS WEIGHT", "Vendor", "Truck ID", "Documents Checked"], ["2026-07-26", "WB-1", 1000, 1010, "MTL", null, "Yes"]],
   });
 
   it("previews Phases 3–4 leaning on each other, and writes nothing", async () => {
@@ -573,9 +575,10 @@ describe("the production workbook, Phases 3 and 4", () => {
     // Reported step by step, in the floor's order: the workbook's own.
     expect(p.sheets.map((s) => [s.name, s.created])).toEqual([
       ["6. Cooking Process", 1], ["7. Cooking Cycles Monitoring", 2], ["8. Cooling", 1], ["9. Cooling Checks", 1],
-      ["10. Shelling Process", 1], ["15. Shell Waste Sample", 1], ["17. Boiler Consumption", 1], ["19. Shell Dispatch Tracker", 1],
+      ["10. Shelling Process", 1], ["14. Shell Waste Sample", 1], ["16. Boiler Consumption", 1], ["18. Shell Dispatch Tracker", 1],
     ]);
     expect(p.notices).toContainEqual(expect.stringMatching(/Sheet "Cooking Checks" — ignored: the cooking check \(QC-3\) is no longer done/));
+    expect(p.notices).toContainEqual(expect.stringMatching(/Sheet "14. Uncut Checks" — ignored: the uncut check \(QTY-1\) is no longer a record of its own. Each line's uncut is on "11. Shelling Line wise Data"/));
     expect(await prisma.factoryLot.count({ where: { code: "ANG26G20" } })).toBe(0);
   });
 
@@ -595,16 +598,16 @@ describe("the production workbook, Phases 3 and 4", () => {
     expect(p.sheets.flatMap((s) => s.errors.map((e) => `${s.name} row ${e.row}: ${e.message}`))).toEqual([]);
     expect(p.totalCreated + p.totalChanged).toBe(0);
     expect(tabOf(p, "Cooking").unchanged).toBeGreaterThan(0);
-    expect(tabOf(p, "19. Shell Dispatch Tracker").unchanged).toBeGreaterThan(0);
+    expect(tabOf(p, "18. Shell Dispatch Tracker").unchanged).toBeGreaterThan(0);
   });
 
   it("gives the screens' own refusals, row by row", async () => {
     const p = await preview(await xlsx({
       Cooking: [["Cooking ID", "Batch Name", "Lot No", "Date", "Size A (24mm)"], [null, WB_BATCH, "ANG26G21", "2026-07-27", 99_999_999]],
       "Shelling Days": [["Day ID", "Lot No", "Date", "Input Quantity (Kg's)", "Wholes (kg's)"], [null, "NOPE", "2026-07-27", 1, 1]],
-      "19. Shell Dispatch Tracker": [["DATE", "TRUCK NO", "TARE WEIGHT"], ["2026-07-27", "T", 100]],
+      "18. Shell Dispatch Tracker": [["DATE", "TRUCK NO", "TARE WEIGHT"], ["2026-07-27", "T", 100]],
       // File 15's Category says the waste; one the app doesn't follow is refused with the words it does.
-      "18. Waste Management Dispatch": [["DATE", "TRUCK NO", "Category"], ["2026-07-27", "T2", "Factory Waste"]],
+      "17. Waste Management Dispatch": [["DATE", "TRUCK NO", "Category"], ["2026-07-27", "T2", "Factory Waste"]],
       // A tab from before the files were followed says where its rows went now.
       Trucks: [["Truck ID", "Stream"], [null, "Shell"]],
     }));
@@ -612,8 +615,8 @@ describe("the production workbook, Phases 3 and 4", () => {
     // A Lot the app doesn't have yet waits for it (10 Dec 2026): the floor's files hold every Lot since April.
     expect(tabOf(p, "Shelling Days")).toMatchObject({ errorCount: 0, waiting: 1 });
     expect(tabOf(p, "Shelling Days").waitingFor).toEqual([{ kind: "lot", rows: 1, items: ["NOPE"], more: 0 }]);
-    expect(tabOf(p, "19. Shell Dispatch Tracker").errors[0]!.message).toMatch(/documents are checked" before weighing/);
-    expect(tabOf(p, "18. Waste Management Dispatch").errors[0]!.message).toMatch(/"Factory Waste" isn't a waste the app follows. Category must be Calibration Dust, Cooking Waste Water, Shell Dust, Black Rejection/);
+    expect(tabOf(p, "18. Shell Dispatch Tracker").errors[0]!.message).toMatch(/documents are checked" before weighing/);
+    expect(tabOf(p, "17. Waste Management Dispatch").errors[0]!.message).toMatch(/"Factory Waste" isn't a waste the app follows. Category must be Calibration Dust, Cooking Waste Water, Shell Dust, Black Rejection/);
     expect(p.notices).toContainEqual(expect.stringMatching(/Sheet "Trucks" — ignored: trucks are now on two tabs/));
   });
 });
