@@ -769,9 +769,9 @@ export interface WorkbookSheetPlan {
   /** Those rows by reason, with the first few bins / loads / Lots named and how many more there are. */
   waitingFor?: { kind: WaitKind; rows: number; items: string[]; more: number }[];
   errorCount: number;
-  /** The first few only; `errorCount` is the full number. */
+  /** Every one; `errorCount` is their number. */
   errors: WorkbookRowError[];
-  /** Soft problems: the upload still goes through and they are saved on each truck. First few only. */
+  /** Soft problems: the upload still goes through and they are saved on each truck. Every one. */
   warningCount: number;
   warnings: (WorkbookRowError & { severity: "warning" | "info" })[];
   samples: WorkbookSample[];

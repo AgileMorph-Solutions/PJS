@@ -8,6 +8,7 @@ import { CoolingSilos } from "./CoolingSilos";
 import { CookingFiles } from "./CookerLogUpload";
 import { CookerBoard } from "./CookerBoard";
 import { SiloTiles } from "./SiloTiles";
+import { CoolingSiloDrawings } from "./CoolingSiloDrawing";
 import { Button } from "../ui/Button";
 import { Callout } from "../ui/Callout";
 import { DataTable, type Column } from "../ui/DataTable";
@@ -290,10 +291,10 @@ function SiloStrip({ sizes, loads }: { sizes: LotView["sizes"]; loads?: LotEntry
   return <SiloTiles tiles={SILO_SIZES.map((s) => ({ name: s.code, kg: sizes[s.key], sub: loads ? `${loads.filter((e) => e.values.size === s.key).length} loads` : undefined }))} />;
 }
 
-/** The cooling silos a Lot's cooker loads went into, each with its kg and loads. */
+/** The cooling silos a Lot's cooker loads went into, drawn with the gate each load went in by, and their kg and loads. */
 function CoolingSiloStrip({ lot }: { lot: LotView }) {
   if (!lot.coolingSilos.length) return lot.coolingSilo ? <p className="text-[13px] text-warmstone-800">Cooling silo <b>{lot.coolingSilo}</b>, as uploaded.</p> : null;
-  return <SiloTiles wide tiles={lot.coolingSilos.map((c) => ({ name: c.silo || "No silo given", kg: c.kg, sub: `${c.loads} load${c.loads === 1 ? "" : "s"}` }))} />;
+  return <CoolingSiloDrawings silos={lot.coolingSilos} />;
 }
 
 /** The Lot's cooling silos by name (user, 10 Dec 2026: names, not a count). */

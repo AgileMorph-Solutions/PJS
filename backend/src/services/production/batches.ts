@@ -10,7 +10,7 @@ import { BATCH_CODE_PATTERN, batchStatus, keptLotsByBin, planBatch, type Warehou
 import { MOISTURE_DECISION_LABELS, type MoistureDecision } from "@anagroci/contract/domain/rcnReceipt";
 import { weighingTotals } from "@anagroci/contract/domain/rcnWeighing";
 import { SIZING_DECISION_LABELS, samplingPointLabel, siloLabel, sizesTotal, type SamplingPoint, type SiloSize, type SizingDecision } from "@anagroci/contract/domain/calibration";
-import { ENTRY_DEFS, entryFieldText, type EntryKind } from "@anagroci/contract/domain/lotEntries";
+import { ENTRY_DEFS, ENTRY_KINDS, entryFieldText, type EntryKind } from "@anagroci/contract/domain/lotEntries";
 import { shellingFigures } from "@anagroci/contract/domain/shelling";
 import { isIsoDate } from "@anagroci/contract/domain/dateFormat";
 import type { AvailableBin, BatchDetail, BatchHistoryEntry, BatchSummary } from "@anagroci/contract/types/productionBatch";
@@ -22,6 +22,12 @@ import { siteBinStock } from "../binStock.js";
 import { nextProductionRunId, siteOf } from "../ids.js";
 import { parseSiteId } from "@anagroci/contract/domain/ids";
 import { isUsableSite } from "@anagroci/contract/domain/siteType";
+
+/**
+ * Only the record kinds the app still has. A retired kind's saved lines (the uncut check, QTY-1, merged into the line runs
+ * on 16 Dec 2026) stay in the database untouched, but nothing reads them: every screen looks a kind up in ENTRY_DEFS.
+ */
+export const LIVE_ENTRY_KINDS = { kind: { in: [...ENTRY_KINDS] } } satisfies Prisma.LotEntryWhereInput;
 
 /**
  * How anything finds a run at a site: by its system ID (PR-YAK-2026-001) or by the name the team gave it (ANA-03B).
@@ -211,6 +217,7 @@ const BATCH_INCLUDE = {
       code: true, factoryBin: true, coolingSilo: true, coolingAt: true, createdAt: true, createdBy: { select: { displayName: true } },
       runs: { select: { createdAt: true, createdBy: { select: { displayName: true } }, kgApp: true, kgAp: true, kgA: true, kgAB: true, kgB: true, kgBC: true, kgC: true, kgD: true, kgE: true, adjustedKg: true } },
       entries: {
+        where: LIVE_ENTRY_KINDS,
         select: {
           kind: true, values: true, decision: true, status: true, submittedById: true, reviewedById: true, submittedAt: true, reviewedAt: true, rejectReason: true,
           submittedBy: { select: { displayName: true } }, reviewedBy: { select: { displayName: true } },

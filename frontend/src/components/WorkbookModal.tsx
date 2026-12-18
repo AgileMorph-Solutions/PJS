@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Modal } from "./ui/Modal";
 import { Pill } from "./ui/Pill";
 import { DateRangeInputs, type DateRange } from "./ui/DateRangeInputs";
+import { UploadIssueList } from "./UploadIssueList";
 import { api, ApiError } from "../repository/api";
 import type { WaitKind, WorkbookCommitResult, WorkbookInfo, WorkbookPreview } from "../repository/api";
 
@@ -318,6 +319,40 @@ function ExportBody({ warehouse, client }: { warehouse: string; client: Workbook
   );
 }
 
+/**
+ * What the upload will do, in three or four numbers, before any detail (user, 17 Dec 2026): saved, skipped, to check,
+ * waiting. A tile shows only when its number is not zero, except "saved", which always shows.
+ */
+function OutcomeTiles({ preview, changes, skips }: { preview: WorkbookPreview; changes: number; skips: boolean }) {
+  const same = preview.sheets.reduce((n, s) => n + s.unchanged, 0);
+  const waiting = preview.sheets.reduce((n, s) => n + (s.waiting ?? 0), 0);
+  const blocked = preview.errorCount > 0 && !skips;
+  const tiles: { icon: string; label: string; value: number; sub: string; tone: string }[] = [
+    {
+      icon: "check_circle", label: blocked ? "Would be saved" : "Will be saved", value: changes,
+      sub: [`${preview.totalCreated} new`, `${preview.totalChanged} changed`, same ? `${same} already in the app` : ""].filter(Boolean).join(" · "),
+      tone: "text-success-700",
+    },
+  ];
+  if (preview.errorCount) tiles.push({ icon: "block", label: skips ? "Skipped" : "To fix first", value: preview.errorCount, sub: skips ? "Problem in the row" : "Nothing is saved until fixed", tone: "text-danger-700" });
+  if (preview.warningCount) tiles.push({ icon: "warning", label: "To check", value: preview.warningCount, sub: "Saved, but have a look", tone: "text-ambernut-700" });
+  if (waiting) tiles.push({ icon: "hourglass_top", label: "Waiting", value: waiting, sub: "Go in on a later upload", tone: "text-warmstone-500" });
+  return (
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))] gap-2">
+      {tiles.map((t) => (
+        <div key={t.label} className="rounded-xl bg-warmstone-50 border border-warmstone-200 px-3 py-2.5">
+          <span className={`flex items-center gap-1 text-[12px] font-semibold ${t.tone}`}>
+            <span aria-hidden="true" className="material-symbols-outlined text-[16px]">{t.icon}</span>
+            {t.label}
+          </span>
+          <span className="block text-xl font-bold tracking-tight tabular-nums text-warmstone-900">{t.value.toLocaleString("en-US")}</span>
+          <span className="block text-[11px] text-warmstone-500">{t.sub}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function UploadBody({ warehouse, sectionLabel, onCommitted, client }: { warehouse: string; sectionLabel: string; onCommitted?: (r: WorkbookCommitResult) => void; client: WorkbookClient }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
@@ -473,105 +508,70 @@ function UploadBody({ warehouse, sectionLabel, onCommitted, client }: { warehous
             </ul>
           )}
 
-          {waits && <WaitingPanel preview={preview} />}
-
-          <div className="overflow-x-auto border border-warmstone-200 rounded-xl">
-            <table className="w-full text-[12.5px] border-collapse">
-              <thead>
-                <tr className="border-b border-warmstone-200 text-left text-[11px] uppercase tracking-wider text-warmstone-500">
-                  <th className="px-3 py-2">Sheet</th>
-                  <th className="px-3 py-2 text-right">Rows</th>
-                  <th className="px-3 py-2 text-right">New</th>
-                  <th className="px-3 py-2 text-right">Changed</th>
-                  <th className="px-3 py-2 text-right">Same</th>
-                  {waits && <th className="px-3 py-2 text-right" title="Rows for a bin not sent to production yet, or a Lot not started yet: they go in on a later upload">Waiting</th>}
-                  <th className="px-3 py-2 text-right">Problems</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((s) => (
-                  <tr key={s.name} className="border-b border-warmstone-100 last:border-0 tabular-nums">
-                    <td className="px-3 py-1.5 font-semibold text-warmstone-800">{s.name}</td>
-                    <td className="px-3 py-1.5 text-right">{s.rows}</td>
-                    <td className={`px-3 py-1.5 text-right ${s.created ? "font-bold text-brand-800" : "text-warmstone-400"}`}>{s.created}</td>
-                    <td className={`px-3 py-1.5 text-right ${s.changed ? "font-bold text-brand-800" : "text-warmstone-400"}`}>{s.changed}</td>
-                    <td className="px-3 py-1.5 text-right text-warmstone-500">{s.unchanged}</td>
-                    {waits && <td className="px-3 py-1.5 text-right text-warmstone-500">{s.waiting ?? 0}</td>}
-                    <td className={`px-3 py-1.5 text-right ${s.errorCount ? "font-bold text-danger-700" : "text-warmstone-400"}`}>{s.errorCount}</td>
-                  </tr>
-                ))}
-                {shown.length === 0 && <tr><td colSpan={waits ? 7 : 6} className="px-3 py-3 text-warmstone-400">No data rows in this file.</td></tr>}
-              </tbody>
-            </table>
-          </div>
-          {empty.length > 0 && (
-            <p className="text-[12px] text-warmstone-400">No rows in: {empty.map((s) => s.name).join(", ")}.</p>
-          )}
-
-          {(preview.details?.length ?? 0) > 0 && (
-            <details className="text-[12px] text-warmstone-500">
-              <summary className="cursor-pointer font-semibold text-warmstone-700">Details ({preview.details!.length})</summary>
-              <ul className="mt-1.5 space-y-0.5 list-disc list-inside max-h-48 overflow-y-auto">
-                {preview.details!.map((d, i) => <li key={i}>{d}</li>)}
-              </ul>
-            </details>
-          )}
+          <OutcomeTiles preview={preview} changes={changes} skips={Boolean(client.skipsBadRows)} />
 
           {preview.errorCount > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-[12px] font-bold text-danger-700">
-                {client.skipsBadRows
-                  ? `${plural(preview.errorCount, "row")} can't go in - ${preview.errorCount === 1 ? "it is" : "they are"} skipped, the other rows are saved`
-                  : `${plural(preview.errorCount, "problem")} to fix - nothing has been written`}
-              </h3>
-              <ul className="space-y-1 text-[12.5px] max-h-56 overflow-y-auto">
-                {preview.sheets.filter((s) => s.errorCount > 0).flatMap((s) => [
-                  ...s.errors.map((e, i) => (
-                    <li key={`${s.name}-${i}`} className="text-warmstone-700">
-                      <span className="font-semibold text-warmstone-900">{s.name}</span> · row {e.row}{e.column ? ` · ${e.column}` : ""}: {e.message}
-                    </li>
-                  )),
-                  ...(s.errorCount > s.errors.length
-                    ? [<li key={`${s.name}-more`} className="text-warmstone-400">…and {s.errorCount - s.errors.length} more in {s.name}</li>]
-                    : []),
-                ])}
-              </ul>
-            </div>
+            <UploadIssueList
+              tone="danger"
+              title={client.skipsBadRows
+                ? `${plural(preview.errorCount, "row")} can't go in`
+                : `${plural(preview.errorCount, "problem")} to fix`}
+              sub={client.skipsBadRows
+                ? "These rows are skipped; every other row is saved. Fix them in Excel and upload the same file again."
+                : "Nothing is saved until these are fixed in Excel and the file is uploaded again."}
+              sheets={preview.sheets}
+              pick={(s) => s.errors}
+            />
           )}
 
           {preview.warningCount > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-[12.5px] font-bold text-ambernut-700">
-                {plural(preview.warningCount, "thing")} to check - {client.text.warnings}
-              </h3>
-              <ul className="space-y-1 text-[12.5px] max-h-40 overflow-y-auto">
-                {preview.sheets.filter((s) => s.warningCount > 0).flatMap((s) => [
-                  ...s.warnings.map((w, i) => (
-                    <li key={`${s.name}-w${i}`} className="text-warmstone-700">
-                      <span className="font-semibold text-warmstone-900">{s.name}</span> · row {w.row}{w.column ? ` · ${w.column}` : ""}: {w.message}
-                    </li>
-                  )),
-                  ...(s.warningCount > s.warnings.length
-                    ? [<li key={`${s.name}-wmore`} className="text-warmstone-400">…and {s.warningCount - s.warnings.length} more in {s.name}</li>]
-                    : []),
-                ])}
-              </ul>
-            </div>
+            <UploadIssueList
+              tone="warning"
+              title={`${plural(preview.warningCount, "row")} to check`}
+              sub={`Nothing stops the upload: ${client.text.warnings}. Have a look that they are right.`}
+              sheets={preview.sheets}
+              pick={(s) => s.warnings}
+            />
           )}
 
-          {changes > 0 && (
-            <details className="text-[12.5px]">
-              <summary className="cursor-pointer font-semibold text-warmstone-700">What changes ({plural(changes, "row")})</summary>
-              <ul className="mt-2 space-y-1.5 max-h-48 overflow-y-auto">
-                {preview.sheets.flatMap((s) => s.samples.map((x) => (
-                  <li key={`${s.name}-${x.row}`} className="text-warmstone-600">
-                    <span className="font-semibold text-warmstone-900">{s.name}</span> · row {x.row} · <span className="font-medium">{x.key}</span>:{" "}
-                    {x.changes.map((c) => `${c.column} ${c.from || "∅"} → ${c.to || "∅"}`).join("; ")}
-                  </li>
-                )))}
-              </ul>
-              <p className="mt-1 text-warmstone-400">A few of each sheet's rows are shown.</p>
+          {waits && <WaitingPanel preview={preview} />}
+
+          {shown.length > 1 && (
+            <details className="rounded-xl border border-warmstone-200">
+              <summary className="cursor-pointer px-4 py-2.5 text-[13px] font-semibold text-warmstone-800">By file and sheet ({shown.length})</summary>
+              <div className="overflow-x-auto border-t border-warmstone-100">
+                <table className="w-full text-[13px] border-collapse">
+                  <thead>
+                    <tr className="border-b border-warmstone-200 text-left text-[11px] uppercase tracking-wider text-warmstone-500">
+                      <th className="px-3 py-2">Sheet</th>
+                      <th className="px-3 py-2 text-right">Rows</th>
+                      <th className="px-3 py-2 text-right">New</th>
+                      <th className="px-3 py-2 text-right">Changed</th>
+                      <th className="px-3 py-2 text-right">Same</th>
+                      {waits && <th className="px-3 py-2 text-right">Waiting</th>}
+                      <th className="px-3 py-2 text-right">Problems</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shown.map((s) => (
+                      <tr key={s.name} className="border-b border-warmstone-100 last:border-0 tabular-nums">
+                        <td className="px-3 py-1.5 font-semibold text-warmstone-800">{s.name}</td>
+                        <td className="px-3 py-1.5 text-right">{s.rows}</td>
+                        <td className="px-3 py-1.5 text-right text-warmstone-800">{s.created}</td>
+                        <td className="px-3 py-1.5 text-right text-warmstone-800">{s.changed}</td>
+                        <td className="px-3 py-1.5 text-right text-warmstone-500">{s.unchanged}</td>
+                        {waits && <td className="px-3 py-1.5 text-right text-warmstone-500">{s.waiting ?? 0}</td>}
+                        <td className={`px-3 py-1.5 text-right ${s.errorCount ? "font-semibold text-danger-700" : "text-warmstone-500"}`}>{s.errorCount}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </details>
+          )}
+          {shown.length === 0 && <p className="text-[12px] text-warmstone-500">No data rows in this file.</p>}
+          {empty.length > 0 && (
+            <p className="text-[12px] text-warmstone-500">No rows in: {empty.map((s) => s.name).join(", ")}.</p>
           )}
 
           <div className="flex flex-wrap items-center justify-end gap-3">

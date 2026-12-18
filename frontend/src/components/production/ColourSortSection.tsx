@@ -2,10 +2,10 @@ import { useState } from "react";
 import { formatKg } from "./batchUi";
 import { LotStatusPill } from "./CookingSection";
 import { EntryList, type LotPermissions } from "./LotEntries";
+import { LotPicker } from "./LotPicker";
 import { NextStep } from "./NextStep";
 import { StepCard } from "./StepCard";
 import { DataTable, type Column } from "../ui/DataTable";
-import { Field, Select } from "../ui/Input";
 import { Pill } from "../ui/Pill";
 import { SORT_CHECK_LABELS, nextColourSortStep, sorterComparison, type SortCheckState, type SortComparison } from "@anagroci/contract/domain/colourSort";
 import { canColourSort } from "@anagroci/contract/domain/cooking";
@@ -41,8 +41,6 @@ export function ColourSortSection({ data, can, onChanged }: { data: BatchLots; c
     : `Nothing for you to do on Lot ${lot.code} right now. The QFS Officer takes the next sample.`;
 
   const comparison = lot ? sorterComparison(lot.entries) : [];
-  // Step 2's form starts as step 1's newest sample, so only what changed after the sorter is retyped (user, 8 Dec 2026).
-  const beforeSample = of("qc7_before").at(-1)?.values;
   const columns: Column<SortComparison>[] = [
     textCol("Stream", (r) => r.stream, { strong: true }),
     textCol("Size group", (r) => r.sizes),
@@ -58,16 +56,8 @@ export function ColourSortSection({ data, can, onChanged }: { data: BatchLots; c
       <NextStep done={Boolean(done)}>{nextText}</NextStep>
       {lot && (
         <>
-          {lots.length > 1 && (
-            <div className="max-w-sm">
-              <Field label="Which Lot are you working on?">
-                <Select value={lot.code} onChange={(e) => setPickedCode(e.target.value)}>
-                  {lots.map((l) => <option key={l.code} value={l.code}>{l.code} · {formatKg(l.totalKg)}</option>)}
-                </Select>
-              </Field>
-            </div>
-          )}
-          <h3 className="flex items-center gap-2 text-[15px] font-bold text-warmstone-900">Lot {lot.code} · {formatKg(lot.shelledKg)} shelled <LotStatusPill status={lot.status} /></h3>
+          <LotPicker lots={lots} value={lot.code} onChange={setPickedCode} kg={(l) => `${formatKg(l.shelledKg)} shelled`} />
+          <h3 className="flex items-center gap-2 text-[15px] font-bold text-warmstone-900">Lot {lot.code}{lot.factoryBin && ` · Bin ${lot.factoryBin}`} · {formatKg(lot.shelledKg)} shelled <LotStatusPill status={lot.status} /></h3>
           <p className="text-[13px] text-warmstone-800 tabular-nums">
             The sorter split: wholes <b>{formatKg(lot.sorterKg.Wholes)}</b> · pieces <b>{formatKg(lot.sorterKg.Pieces)}</b> · rejection + oil <b>{formatKg(lot.sorterKg["Rejection + oil"])}</b> · black rejection <b>{formatKg(lot.shellingDays.reduce((n, d) => n + (Number(d.kg.blackRejectionKg) || 0), 0))}</b>. These come from the shelling day record.
           </p>
@@ -83,7 +73,7 @@ export function ColourSortSection({ data, can, onChanged }: { data: BatchLots; c
                 </li>
               ))}
             </ul>
-            <EntryList kind="qc7_after" lot={lot} can={can} startValues={beforeSample} onChanged={onChanged} />
+            <EntryList kind="qc7_after" lot={lot} can={can} onChanged={onChanged} />
           </StepCard>
           <StepCard n={3} title="Before and after, compared" status="Worked out by the app from the approved samples" active={false} done={comparison.some((r) => r.before && r.after)}>
             <p className="text-[13px] text-warmstone-800 mb-3">Each stream's newest sample before the sorter next to its newest sample after it. Wholes should go up and rejection down.</p>

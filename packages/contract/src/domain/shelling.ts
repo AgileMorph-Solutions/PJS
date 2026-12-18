@@ -166,14 +166,16 @@ export function shellingDayNotes(v: ShellingDayValues, leftKg: number): string[]
   return notes;
 }
 
-export type ShellingStep = "day" | "line_run" | "qc5" | "qty1" | "qc6" | "none";
+export type ShellingStep = "day" | "line_run" | "qc5" | "qc6" | "none";
 
-/** The one job to point this person at, for a Lot past QC-4; `done` says what this Lot already has. */
-export function nextShellingStep(v: { canFloor: boolean; canCheck: boolean; days: number; lineRuns: number; qc5: number; qty1: number; qc6: number }): ShellingStep {
+/**
+ * The one job to point this person at, for a Lot past QC-4; `done` says what this Lot already has. No uncut check of its
+ * own (client, 16 Dec 2026): a line run's Uncut (kg), start and end, from file 23, are the uncut quantity and its re-pass.
+ */
+export function nextShellingStep(v: { canFloor: boolean; canCheck: boolean; days: number; lineRuns: number; qc5: number; qc6: number }): ShellingStep {
   if (v.canFloor && v.days === 0) return "day";
   if (v.canFloor && v.lineRuns === 0) return "line_run";
   if (v.canCheck && v.qc5 === 0) return "qc5";
-  if (v.canCheck && v.qty1 === 0) return "qty1";
   if (v.canCheck && v.qc6 === 0) return "qc6";
   return "none";
 }

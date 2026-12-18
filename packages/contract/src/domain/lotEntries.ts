@@ -16,7 +16,7 @@ import { USUAL_RANGES as U, type UsualRange } from "../data/fieldRanges.js";
 import { SILO_SIZES, siloFromWord, siloLabel, type SiloSize } from "./calibration.js";
 import { SORTER_SIZE_GROUPS, SORTER_STREAMS, sorterFigures } from "./colourSort.js";
 
-export const ENTRY_KINDS = ["cooker_log", "qc4", "line_run", "qc5_frequency", "qc5_capacity", "qty1", "qc6", "qc7_before", "qc7_after", "borma_trolley", "borma_run", "qc8"] as const;
+export const ENTRY_KINDS = ["cooker_log", "qc4", "line_run", "qc5_frequency", "qc5_capacity", "qc6", "qc7_before", "qc7_after", "borma_trolley", "borma_run", "qc8"] as const;
 export type EntryKind = (typeof ENTRY_KINDS)[number];
 
 /** The 14 cutting lines, as the sheets name them; the doc: "14 cutting lines open the shells". */
@@ -83,7 +83,6 @@ export function lineSizeNote(line: string | undefined, size: string | undefined)
 export const SHIFTS = ["A", "B", "C"];
 /** All values of the shell sample sheet's Sampling Point column. */
 export const SHELL_SAMPLE_POINTS = ["Line 1", "Line 2", "Direct Line", "Before Conveyor", "After Conveyor"];
-export const YES_NO = ["Yes", "No"];
 /** A cooling silo's gates: the cooker log names the one a run goes in by. */
 export const COOLING_GATES = ["1", "2", "3"];
 
@@ -91,7 +90,18 @@ export const COOLING_GATES = ["1", "2", "3"];
 export const WHOLES_TARGET_PCT = 95;
 export const KERNEL_IN_SHELL_ALERT_PCT = 0.5;
 
-export type EntryFieldType = "number" | "text" | "time" | "size" | "line" | "select";
+/** "time" is a time of day (7:38 PM); "duration" is how long something lasted (1 h 54 min), both stored "HH:MM" as the sheets write them. */
+export type EntryFieldType = "number" | "text" | "time" | "duration" | "size" | "line" | "select";
+
+/** A duration as stored, "HH:MM": file 23's Breakdown Time (mins) holds 00:15 and 01:54, lengths of time, not clock times. */
+const DURATION_RE = /^\d{2}:[0-5]\d$/;
+export const isDuration = (v: string | undefined | null): boolean => DURATION_RE.test((v ?? "").trim());
+/** "01:54" → 114. Null for anything that isn't a duration. */
+export const durationMinutes = (v: string | undefined | null): number | null => {
+  if (!isDuration(v)) return null;
+  const [h, m] = v!.trim().split(":").map(Number);
+  return h! * 60 + m!;
+};
 
 export interface EntryField {
   key: string;
@@ -167,8 +177,9 @@ export interface EntryDef {
     action: string;
     /** What finishing starts with: the time now, the trolley weighed before. */
     starts?: (v: Values, now: Date) => Record<string, string>;
-    /** `label` says what a machine is for, shown beside its number (a cooker's sizes). */
-    machine?: { key: string; count: number; word: string; label?: (n: string) => string };
+    /** `label` says what a machine is for, shown beside its number (a cooker's sizes). `oneAtATime`: a machine with a
+     * line still open can't be picked for another, and the form won't save one in it (see cookerBusy). */
+    machine?: { key: string; count: number; word: string; label?: (n: string) => string; oneAtATime?: boolean };
   };
 }
 
@@ -229,6 +240,43 @@ export const LINE_DAY_HOURS = 16;
 /** File 23's Input Moisture on its 915 typed lines: 1st percentile 7, median 10.2, 99th 13.3 % (one 80.2, a slip). */
 export const LINE_MOISTURE_USUAL_PCT = { min: 7, max: 13.5 } as const;
 
+/**
+ * A cutting line's run and its uncut pass, measured on file 23 (1,305 lines with times, 17 Dec 2026): a run (End − Start)
+ * is 3 to 13 h on 98 % of lines (median 9.5, longest 15) and never goes past midnight; an uncut pass is up to 7.75 h on
+ * 99 % (median 3.3). Outside these is only warned about (never-block rule): most likely AM/PM or a digit picked wrong.
+ */
+export const LINE_RUN_HOURS_USUAL: readonly [min: number, max: number] = [3, 13];
+export const LINE_UNCUT_HOURS_MAX = 8;
+
+/** The run's and the uncut pass's times, warned about under their boxes. Uncut start is End on 1,293 of 1,305 lines of file 23. */
+function lineTimeNotes(v: Values): Record<string, string> {
+  const out: Record<string, string> = {};
+  const check = "Check the times, and AM/PM.";
+  const run = durationHours(v.start, v.end);
+  if (run !== null) {
+    const [lo, hi] = LINE_RUN_HOURS_USUAL;
+    const past = v.end!.trim() < v.start!.trim() ? ", past midnight" : "";
+    if (run === 0) out.end = `End is the same as Start. ${check}`;
+    else if (past || run < lo || run > hi) out.end = `Ran for ${minutesText(Math.round(run * 60))}${past}? A line usually runs ${lo}–${hi} h. ${check}`;
+  }
+  if (isTime(v.end) && isTime(v.uncutStart) && isTime(v.start) && v.uncutStart!.trim() < v.end!.trim() && v.uncutStart!.trim() >= v.start!.trim()) {
+    out.uncutStart = `Uncut start is before End (${v.end!.trim()}): the uncut pass starts when the run ends. ${check}`;
+  }
+  const uncut = durationHours(v.uncutStart, v.uncutEnd);
+  if (uncut !== null) {
+    const past = v.uncutEnd!.trim() < v.uncutStart!.trim() ? ", past midnight" : "";
+    if (past || uncut > LINE_UNCUT_HOURS_MAX) out.uncutEnd = `Uncut pass of ${minutesText(Math.round(uncut * 60))}${past}? It usually takes up to ${LINE_UNCUT_HOURS_MAX} h. ${check}`;
+  }
+  return out;
+}
+
+/** End fills in Uncut start, as the sheet has it, unless the person chose another Uncut start. */
+function endFillsUncutStart(key: string, value: string, prev: Values): Record<string, string> {
+  if (key !== "end") return {};
+  const was = (prev.uncutStart ?? "").trim();
+  return !was || was === (prev.end ?? "").trim() ? { uncutStart: value } : {};
+}
+
 export interface LineRunFigures {
   /** End − Start, past midnight when End is earlier: the sheet's =MOD(H−G,1)×24. */
   durationH: number | null;
@@ -249,7 +297,7 @@ export function lineRunFigures(v: Values): LineRunFigures {
   const uncutDurationH = durationHours(v.uncutStart, v.uncutEnd);
   const input = n0(v.inputKg);
   const cuttingH = durationH === null ? null : durationH + (uncutDurationH ?? 0);
-  const breakdownH = isTime(v.breakdown) ? durationHours("00:00", v.breakdown) ?? 0 : 0;
+  const breakdownH = (durationMinutes(v.breakdown) ?? 0) / 60;
   return {
     durationH, uncutDurationH, uncutPct: input > 0 ? (n0(v.uncutKg) / input) * 100 : null,
     cuttingH, gapH: cuttingH === null ? null : LINE_DAY_HOURS - cuttingH - breakdownH,
@@ -303,15 +351,6 @@ export const cookersFor = (size: string | undefined): string[] =>
 
 /** What a cooker cooks, in words: "A++ and A+", "B". "" for a cooker the factory doesn't have. */
 export const cookerSizesText = (cookerNo: string | undefined): string => (COOKER_SIZES[(cookerNo ?? "").trim()] ?? []).map(sizeCode).join(" and ");
-
-/** A warning when a load's size isn't one its cooker cooks; null when it is, or either is blank or unknown. */
-export function cookerSizeNote(cookerNo: string | undefined, size: string | undefined): string | null {
-  const n = (cookerNo ?? "").trim();
-  const right = cookersFor(size);
-  if (!COOKER_SIZES[n] || !right.length || right.includes(n)) return null;
-  const code = sizeCode(size!.trim());
-  return `Cooker ${n} cooks ${cookerSizesText(n)}, not ${code}. Size ${code} goes into cooker ${right.join(" or ")}.`;
-}
 
 /**
  * The cooker a load of this size goes into: on from the last one of its cookers, past the busy ones (all busy: the first
@@ -392,14 +431,40 @@ export function lastLoadStop(loads: readonly { date: string; status?: string; va
  * 0–5 min apart), so either a cooker takes two loads or the sheet's numbers slip; which, is the client's to say.
  */
 export function cookerClashes(date: string, v: Values, others: readonly CookerLoadAt[]): CookerLoadAt[] {
+  // The same cooker AND the same size in the same time (user, 10 Dec 2026): that is a load typed twice.
+  return inSameCooker(date, v, others).filter((o) => (o.values.size ?? "").trim() === (v.size ?? "").trim());
+}
+
+/**
+ * The loads of another size in the same cooker at the same time (user, 15 Dec 2026): a cooker busy with one size can't
+ * cook another one with it. Only a warning, never a refusal: file 17 has it on 237 of its 20,697 lines, nearly all cooker
+ * 1 with A++ and A+ a few minutes apart, so either the sheet's times slip or cooker 1 takes both; the client's to say.
+ */
+export function cookerSizeClashes(date: string, v: Values, others: readonly CookerLoadAt[]): CookerLoadAt[] {
+  return inSameCooker(date, v, others).filter((o) => (o.values.size ?? "").trim() !== (v.size ?? "").trim());
+}
+
+/**
+ * Why a load typed in the form can't be saved in its cooker, or null: another load, of any size, is in that cooker at
+ * the same time (user, 16 Dec 2026: "if cooker is busy user can't able to save"). The form refuses it, as it does a Stop
+ * ahead of the clock. An uploaded file 17 line is never refused: the client's sheet has cookers holding two loads at
+ * once on thousands of lines, so there cookerClashes / cookerSizeClashes stay warnings.
+ */
+export function cookerBusy(kind: EntryKind, date: string, v: Values, others: readonly CookerLoadAt[]): string | null {
+  if (!ENTRY_DEFS[kind].open?.machine?.oneAtATime) return null;
+  const inIt = inSameCooker(date, v, others);
+  if (!inIt.length) return null;
+  return `Cooker ${(v.cookerNo ?? "").trim()} is busy at this time. Choose a free cooker, or stop its load first.`;
+}
+
+/** Every other load in this load's cooker while it is in it. A load already cooked before this one went in is not. */
+function inSameCooker(date: string, v: Values, others: readonly CookerLoadAt[]): CookerLoadAt[] {
   const cooker = (v.cookerNo ?? "").trim();
   const size = (v.size ?? "").trim();
   const span = loadSpan(date, v);
   if (!cooker || !size || !span) return [];
-  // Only the same cooker AND the same size in the same time (user, 10 Dec 2026): that is a load typed twice. A cooker
-  // with another size, or a load already cooked before this one went in, is no mistake to point out.
   return others.filter((o) => {
-    if ((o.values.cookerNo ?? "").trim() !== cooker || (o.values.size ?? "").trim() !== size) return false;
+    if ((o.values.cookerNo ?? "").trim() !== cooker || !(o.values.size ?? "").trim()) return false;
     const s = loadSpan(o.date, o.values);
     return s !== null && s[0] < span[1] && span[0] < s[1];
   });
@@ -527,7 +592,9 @@ export const ENTRY_DEFS: Record<EntryKind, EntryDef> = {
       { key: "pressureBar", label: "Pressure (bar)", type: "number", required: true, detail: true, hint: `Every load in the cooker log is set at ${COOKER_PRESSURE_BAR} bar.` },
       { key: "binNo", label: "Production bin", type: "text", required: true, hint: "Filled in from the Lot's production bin. Change it only if this load came from another." },
       { key: "siloName", label: "Cooling silo", type: "select", options: COOLING_SILOS, required: true, keep: true, detail: true, hint: "Filled in from the size. Change it if this load went into another silo." },
-      { key: "gateNo", label: "Gate", type: "select", options: COOLING_GATES, required: true, detail: true },
+      // Asked when the load is stopped, not when it goes in (user, 15 Dec 2026): file 17 writes Gate No after End Time and
+      // the Silo, the gate the load came out through into its silo. Required once the line has a Stop (entryFieldProblems).
+      { key: "gateNo", label: "Gate", type: "select", options: COOLING_GATES, detail: true, hint: "Fill it in when you press Stop: the gate the load went into the silo by." },
       { key: "kg", label: "Quantity (kg)", type: "number", required: true, hint: `Filled in with ${COOKER_KG_USUAL} kg. Type the scale's figure: loads are usually 800–805 kg.` },
     ],
     figures: (v) => {
@@ -561,8 +628,11 @@ export const ENTRY_DEFS: Record<EntryKind, EntryDef> = {
       const out: Record<string, string> = {};
       if (key === "size") {
         if (usualCoolingSilo(value) && (!prev.siloName || prev.siloName === usualCoolingSilo(prev.size))) out.siloName = usualCoolingSilo(value);
+        // A cooker still cooking (another size, 15 Dec 2026) gives way to a free one of the size, when there is one.
         const mine = cookersFor(value);
-        if (mine.length && !mine.includes((prev.cookerNo ?? "").trim())) out.cookerNo = nextCookerFor(value, prev.cookerNo, busy);
+        const cooker = (prev.cookerNo ?? "").trim();
+        const giveWay = busy?.includes(cooker) && mine.some((n) => !busy.includes(n));
+        if (mine.length && (!mine.includes(cooker) || giveWay)) out.cookerNo = nextCookerFor(value, prev.cookerNo, busy);
       }
       if (key === "cookerNo" && !(prev.size ?? "").trim()) {
         const size = COOKER_SIZES[value.trim()]?.[0];
@@ -577,14 +647,13 @@ export const ENTRY_DEFS: Record<EntryKind, EntryDef> = {
       const out: Record<string, string> = {};
       const silo = coolingSiloNote(v.size, v.siloName);
       if (silo) out.siloName = silo;
-      const cooker = cookerSizeNote(v.cookerNo, v.size);
-      if (cooker) out.cookerNo = cooker;
+      // A cooker given a size it doesn't usually cook is not warned about (user, 16 Dec 2026: "we don't want it").
       return out;
     },
     open: {
-      isOpen: running, keys: ["stop"], required: ["stop"], title: "In the cookers now", action: "Stop",
+      isOpen: running, keys: ["stop", "gateNo"], required: ["stop", "gateNo"], title: "In the cookers now", action: "Stop",
       starts: (_v, now) => ({ stop: clockTime(now) }),
-      machine: { key: "cookerNo", count: COOKERS, word: "cooker", label: cookerSizesText },
+      machine: { key: "cookerNo", count: COOKERS, word: "cooker", label: cookerSizesText, oneAtATime: true },
     },
     notes: (v, ctx) => {
       const out: string[] = [];
@@ -607,7 +676,16 @@ export const ENTRY_DEFS: Record<EntryKind, EntryDef> = {
           `If this is ${one ? "the same load" : "one of them"}, don't save it. If it is another load, check the cooker no and the times.`,
         ].join("\n"));
       }
-      else if (!ctx.loads && cooker && ctx.busy?.includes(cooker)) out.push(`Cooker ${cooker} still has a load cooking in it: stop that load first, or check the number.`);
+      const otherSize = ctx.loads ? cookerSizeClashes(ctx.date ?? "", v, ctx.loads) : [];
+      if (otherSize.length) {
+        const sizes = [...new Set(otherSize.map((o) => siloLabel((o.values.size ?? "").trim() as SiloSize)))].join(" and ");
+        out.push([
+          `Cooker ${cooker} is busy with size ${sizes} at this time:`,
+          ...otherSize.map(clashText),
+          `A cooker cooks one size at a time. Choose a free cooker, or stop that load first.`,
+        ].join("\n"));
+      }
+      if (!ctx.loads && cooker && ctx.busy?.includes(cooker)) out.push(`Cooker ${cooker} still has a load cooking in it: stop that load first, or check the number.`);
       const temp = num(v.tempC);
       if (temp !== null && !Number.isNaN(temp) && (temp < COOKER_TEMP_USUAL[0] || temp > COOKER_TEMP_USUAL[1])) {
         out.push(`Temperature ${fmt(temp)} °C: the cooker is usually set at ${COOKER_TEMP_USUAL[0]}–${COOKER_TEMP_USUAL[1]} °C.`);
@@ -654,7 +732,7 @@ export const ENTRY_DEFS: Record<EntryKind, EntryDef> = {
       { key: "uncutStart", label: "Uncut start", type: "time", required: true },
       { key: "uncutEnd", label: "Uncut end", type: "time", required: true },
       // Only when the line broke down: 63 of 1,309 lines.
-      { key: "breakdown", label: "Breakdown time (hh:mm)", type: "time" },
+      { key: "breakdown", label: "Breakdown time", type: "duration", hint: "How long the line was stopped, in hours and minutes." },
     ],
     fieldNotes: (v): Record<string, string> => {
       const out: Record<string, string> = {};
@@ -663,9 +741,9 @@ export const ENTRY_DEFS: Record<EntryKind, EntryDef> = {
       const m = Number(v.moisture);
       const r = LINE_MOISTURE_USUAL_PCT;
       if ((v.moisture ?? "").trim() && Number.isFinite(m) && (m < r.min || m > r.max)) out.moisture = `${m} % is outside the usual ${r.min}–${r.max} %. Please check.`;
-      return out;
+      return { ...out, ...lineTimeNotes(v) };
     },
-    follows: lineFillsSize("size"),
+    follows: (key, value, prev, ctx) => ({ ...lineFillsSize("size")(key, value, prev, ctx), ...endFillsUncutStart(key, value, prev) }),
     // A line is recorded as it starts (10 Dec 2026, user: "make start timer current device time"); still editable.
     starts: ({ now }) => ({ start: clockTime(now) }),
     figures: (v) => {
@@ -741,15 +819,6 @@ export const ENTRY_DEFS: Record<EntryKind, EntryDef> = {
       return out;
     },
   },
-  qty1: {
-    kind: "qty1", sheet: "New · Uncut Checks (QTY-1)", title: "Uncut quantity check", check: "QTY-1", who: "qfs",
-    help: "Shells that did not open, per line. They go back through shelling until only the final uncut is left.",
-    fields: [
-      { key: "line", label: "Line", type: "line", required: true },
-      { key: "kg", label: "Uncut (kg)", type: "number", required: true },
-      { key: "repassed", label: "Repassed?", type: "select", options: YES_NO, required: true },
-    ],
-  },
   qc6: {
     kind: "qc6", sheet: "11. Shell Waste Sample Report", title: "Kernel left in the shell", check: "QC-6", who: "qfs",
     help: "A sample of the shell before it goes to the silo. Too much kernel means a line must be checked; the shell still moves on.",
@@ -794,24 +863,28 @@ export const ENTRY_DEFS: Record<EntryKind, EntryDef> = {
   // Month, SL.NO and BIN No are not asked for: the date and the Lot give them; its nets and loss are worked out.
   borma_trolley: {
     kind: "borma_trolley", sheet: "18. Borma Loss Tally Sheet", title: "Borma trolley", who: "floor",
-    help: "One line for each trolley: weighed empty, then with its kernels, before the Borma. Weigh it again when it comes out, and say where it goes next.",
+    help: "Weigh the trolley empty and full before the Borma. When it comes out, press Weigh after.",
     fields: [
       { key: "bormaNo", label: "Borma no", type: "text", required: true, keep: true, machines: BORMA_MACHINES },
       { key: "trolleyNo", label: "Trolley no", type: "number", required: true, usual: U.bormaTrolleyNo },
       { key: "material", label: "Material", type: "select", options: [...BORMA_MATERIALS], required: true, keep: true },
-      // Each weight beside its own after the Borma: trolley → trolley, gross → gross (11 Dec 2026, user).
-      { key: "trolleyKg", label: "Before trolley weight (kg)", type: "number", required: true, usual: U.bormaTrolleyKg, hint: "The empty trolley, with no kernels." },
-      { key: "afterTrolleyKg", label: "After trolley weight (kg)", type: "number", detail: true, usual: U.bormaTrolleyKg, hint: "Blank means the same trolley weight as before." },
-      { key: "grossKg", label: "Before gross weight (kg)", type: "number", required: true, usual: U.bormaGrossKg, hint: "The trolley with its kernels." },
-      { key: "afterGrossKg", label: "After gross weight (kg)", type: "number", usual: U.bormaAfterGrossKg, hint: "Leave it blank until the trolley comes out: press Weigh after on it." },
-      { key: "to", label: "To", type: "select", options: [...BORMA_DESTINATIONS], hint: "Where it goes after the Borma. Leave it blank until it comes out." },
+      // In the order the trolley is weighed, under a heading each (17 Dec 2026, user: "present neatly"): before the Borma
+      // empty then full, after it full then where it goes. The labels keep file 18's words, as tables and uploads use them.
+      // No hints (user, 17 Dec 2026: "so much text below inputs"): the headings and labels say it, and the trolley weight
+      // after is filled in from before (the same on 18,483 of file 18's 18,663 lines).
+      { key: "trolleyKg", label: "Before trolley weight (kg)", type: "number", required: true, section: "Before the Borma", usual: U.bormaTrolleyKg },
+      { key: "grossKg", label: "Before gross weight (kg)", type: "number", required: true, section: "Before the Borma", usual: U.bormaGrossKg },
+      { key: "afterTrolleyKg", label: "After trolley weight (kg)", type: "number", section: "After the Borma", detail: true, usual: U.bormaTrolleyKg },
+      { key: "afterGrossKg", label: "After gross weight (kg)", type: "number", section: "After the Borma", usual: U.bormaAfterGrossKg },
+      { key: "to", label: "To", type: "select", section: "After the Borma", options: [...BORMA_DESTINATIONS] },
     ],
+    follows: (key, value, prev) => (key === "trolleyKg" && (!(prev.afterTrolleyKg ?? "").trim() || prev.afterTrolleyKg === prev.trolleyKg) ? { afterTrolleyKg: value } : {}),
     figures: (v) => {
       const f = trolleyFigures(v);
       const kg = (n: number | null) => (n === null ? "-" : `${fmt(n)} kg`);
       return [
-        { label: "Before Borma net weight of kernels", value: kg(f.netBeforeKg) },
-        { label: "After Borma net weight of kernels", value: f.netAfterKg === null && trolleyInOven(v) ? "In the Borma" : kg(f.netAfterKg) },
+        { label: "Net weight before Borma", value: kg(f.netBeforeKg) },
+        { label: "Net weight after Borma", value: f.netAfterKg === null && trolleyInOven(v) ? "In the Borma" : kg(f.netAfterKg) },
         { label: "Loss", value: kg(f.lossKg) },
         { label: "Loss %", value: f.lossPct === null ? "-" : pct(f.lossPct), alert: f.lossPct !== null && (f.lossPct < 0 || f.lossPct > BORMA_LOSS_USUAL[1]) },
       ];
@@ -907,7 +980,7 @@ export const ENTRY_DEFS: Record<EntryKind, EntryDef> = {
 export const AFTER_SHELLING: EntryKind[] = ["qc7_before", "qc7_after", "borma_trolley", "borma_run", "qc8"];
 
 /** Recorded on a Lot only once QC-4 has passed it. */
-export const AFTER_COOLING: EntryKind[] = ["line_run", "qc5_frequency", "qc5_capacity", "qty1", "qc6"];
+export const AFTER_COOLING: EntryKind[] = ["line_run", "qc5_frequency", "qc5_capacity", "qc6"];
 
 export const isEntryKind = (v: unknown): v is EntryKind => typeof v === "string" && (ENTRY_KINDS as readonly string[]).includes(v);
 
@@ -916,6 +989,8 @@ export const sizeWord = (size: string | undefined): string => SILO_SIZES.find((s
 /** A field's value as a person reads it. */
 export function entryFieldText(field: EntryField, value: string | undefined): string {
   if (!value) return "-";
+  const mins = field.type === "duration" ? durationMinutes(value) : null;
+  if (mins !== null) return minutesText(mins);
   return field.type === "size" && SILO_SIZES.some((s) => s.key === value) ? siloLabel(value as SiloSize) : value;
 }
 
@@ -958,6 +1033,7 @@ export function entryFieldProblems(kind: EntryKind, v: EntryValues, sizes?: Silo
         if (!Number.isFinite(n) || n < 0) return `${f.label} must be a number, 0 or more.`;
       }
       if (f.type === "time" && !isTime(t)) return `${f.label} must be a time, as HH:MM.`;
+      if (f.type === "duration" && !isDuration(t)) return `${f.label} must be hours and minutes, as HH:MM.`;
       if (f.type === "line" && !SHELLING_LINES.includes(t)) return `${t} is not one of the 14 lines.`;
       if (f.type === "select" && !f.options!.includes(t)) return `${f.label} must be one of ${f.options!.join(", ")}.`;
       if (f.type === "size") {
@@ -970,6 +1046,8 @@ export function entryFieldProblems(kind: EntryKind, v: EntryValues, sizes?: Silo
   }
   // A cook takes time: the same Start and Stop is a slip (15 of the sheet's 7,539 loads), not a reading.
   if (kind === "cooker_log" && !out.stop && isTime(values.start) && isTime(values.stop) && values.start!.trim() === values.stop!.trim()) out.stop = "Stop can't be the same time as Start.";
+  // The gate is asked at Stop (15 Dec 2026): a load still cooking has none yet, a stopped one must say it.
+  if (kind === "cooker_log" && !out.gateNo && (values.stop ?? "").trim() && !values.gateNo) out.gateNo = "Enter the gate the load went into the silo by.";
   if (kind === "qc4" && !out.moisture && Number(values.moisture) > 20) out.moisture = "Moisture must be a number between 0 and 20.";
   if (def.decision && v.decision !== "ok" && v.decision !== def.decision.noValue) out.decision = `Choose ${def.decision.ok} or ${def.decision.no}.`;
   return out;
@@ -1020,6 +1098,21 @@ export function entryFieldNotes(kind: EntryKind, values: Values): Record<string,
     if (p?.soft) out[f.key] = p.message;
   }
   return { ...out, ...ENTRY_DEFS[kind].fieldNotes?.(values) };
+}
+
+/**
+ * A Stop later than the person's clock (user, 15 Dec 2026): a Stop says the load is out, so one typed ahead frees the
+ * cooker while it still cooks, and the next load goes into it. Checked on the person's own clock, in the form and the
+ * Stop panel only: the server's clock may be another time zone's, and an uploaded file is the client's record.
+ */
+export function stopAhead(kind: EntryKind, date: string, v: Values, now: Date): string | null {
+  if (!ENTRY_DEFS[kind].open?.keys.includes("stop") || !isTime(v.stop)) return null;
+  const span = loadSpan(date, v);
+  if (!span) return null;
+  const nowMin = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes()) / 60_000;
+  if (span[1] <= nowMin) return null;
+  const next = v.stop!.trim() < (v.start ?? "").trim() ? " (the next day, as it is earlier than Start)" : "";
+  return `Stop ${v.stop!.trim()}${next} is later than the time now, ${clockTime(now)}. Leave Stop blank while it is still in, and press Stop when it comes out.`;
 }
 
 /** Records that can't be dated ahead (11 Dec 2026, as a load's and a truck's): checked on what a person types, not on an uploaded row. */

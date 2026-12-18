@@ -24,7 +24,6 @@ import { ImportRejectedError, ImportTokenError } from "./imports.js";
 export interface Uploader { id: string; role: Role }
 
 const today = () => new Date().toISOString().slice(0, 10);
-const ERRORS_SHOWN_PER_SHEET = 25;
 
 /**
  * The tabs this person may see: the warehouse team its three intake tabs, the production team every one (18 Nov 2026: the
@@ -170,8 +169,8 @@ export function summarize({ tabs, notices, details }: { tabs: TabResult[]; notic
       const items = [...g.items].sort();
       return { kind, rows: g.rows, items: items.slice(0, WAITING_NAMED), more: Math.max(0, items.length - WAITING_NAMED) };
     }),
-    errorCount: t.errors.length, errors: t.errors.slice(0, ERRORS_SHOWN_PER_SHEET), samples: t.samples,
-    warningCount: t.warnings.length, warnings: t.warnings.slice(0, ERRORS_SHOWN_PER_SHEET),
+    errorCount: t.errors.length, errors: t.errors, samples: t.samples,
+    warningCount: t.warnings.length, warnings: t.warnings,
   }));
   return {
     sheets, notices, details,

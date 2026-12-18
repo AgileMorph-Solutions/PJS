@@ -118,7 +118,6 @@ function demoRows(): Record<string, Row[]> {
     add("Line Runs", { "Lot No": L1, Date: d, Line: line, Size: "A", "Input (kg)": 100, Start: "08:00", End: "10:00", "Uncut (kg)": 2 });
     add("Machine Frequency", { "Lot No": L1, Date: d, Line: line, "Machine no": i + 1, "Grams per minute": 470 + i * 3 });
     add("Machine Samples", { "Lot No": L1, Date: d, Shift: i % 2 ? "B" : "A", Line: line, "Machine no": i + 1, "Sample (g)": 1000, "Wholes (g)": 900 - i, "Pieces (g)": 50 + i, "Shell (g)": 50 });
-    add("Uncut Checks", { "Lot No": L1, Date: d, Line: line, "Uncut (kg)": 2, "Repassed?": i % 3 ? "Yes" : "No" });
     add("Shell Samples", { "Lot No": L1, Date: d, "Sampling point": i % 2 ? "Line 2" : "Line 1", "Sample (g)": 1000, "Brokens (g)": 5, "Shell (g)": 995 });
   }
   for (let i = 0; i < 11; i++) {

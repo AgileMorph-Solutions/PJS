@@ -2,12 +2,13 @@ import { useState, type FormEvent } from "react";
 import { formatKg } from "./batchUi";
 import { LotStatusPill } from "./CookingSection";
 import { EntryList, Notes, type LotPermissions } from "./LotEntries";
+import { LotPicker } from "./LotPicker";
 import { NextStep } from "./NextStep";
 import { StepCard } from "./StepCard";
 import { Button } from "../ui/Button";
 import { DataTable, type Column } from "../ui/DataTable";
 import { DateInput } from "../ui/DateInput";
-import { Field, Input, Select, inputClass } from "../ui/Input";
+import { Field, Input, inputClass } from "../ui/Input";
 import { CalculatedInput } from "../ui/CalculatedInput";
 import { Modal } from "../ui/Modal";
 import { api, ApiError } from "../../repository/api";
@@ -37,7 +38,7 @@ export function ShellingSection({ data, can, onChanged }: { data: BatchLots; can
   const count = (kind: string) => lot?.entries.filter((e) => e.kind === kind && e.status !== "rejected").length ?? 0;
   // QC-5 has two halves, and the step is done only with a record of each.
   const qc5Samples = count("qc5_frequency") + count("qc5_capacity");
-  const counts = { days: lot?.shellingDays.length ?? 0, lineRuns: count("line_run"), qc5: Math.min(count("qc5_frequency"), count("qc5_capacity")), qty1: count("qty1"), qc6: count("qc6") };
+  const counts = { days: lot?.shellingDays.length ?? 0, lineRuns: count("line_run"), qc5: Math.min(count("qc5_frequency"), count("qc5_capacity")), qc6: count("qc6") };
   const waitingApproval = lot?.entries.filter((e) => e.status === "submitted") ?? [];
   const step = lot ? nextShellingStep({ ...can, ...counts }) : "none";
 
@@ -47,8 +48,7 @@ export function ShellingSection({ data, can, onChanged }: { data: BatchLots; can
     : step === "day" ? `Next: in step 1, enter the day record for Lot ${lot.code}. ${formatKg(lot.leftToShellKg)} is left to shell.`
     : step === "line_run" ? `Next: in step 2, enter what each shelling line ran for Lot ${lot.code}.`
     : step === "qc5" ? `Next: in step 3, do the machine checks (QC-5) for Lot ${lot.code}.`
-    : step === "qty1" ? `Next: in step 4, count the uncut nuts (QTY-1) for Lot ${lot.code}.`
-    : step === "qc6" ? `Next: in step 5, take a shell sample (QC-6) for Lot ${lot.code}.`
+    : step === "qc6" ? `Next: in step 4, take a shell sample (QC-6) for Lot ${lot.code}.`
     : counts.days > 0 ? `Lot ${lot.code} is shelled and every check is done. Its kernels go on to Colour sorting, the next stage.`
     : `Nothing for you to do on Lot ${lot.code} right now. The Production Incharge does the next job.`;
   const allDone = lot !== null && step === "none" && counts.days > 0 && waitingApproval.length === 0;
@@ -59,16 +59,8 @@ export function ShellingSection({ data, can, onChanged }: { data: BatchLots; can
 
       {lot && (
         <>
-          {lots.length > 1 && (
-            <div className="max-w-sm">
-              <Field label="Which Lot are you working on?">
-                <Select value={lot.code} onChange={(e) => setPickedCode(e.target.value)}>
-                  {lots.map((l) => <option key={l.code} value={l.code}>{l.code} · {formatKg(l.totalKg)}</option>)}
-                </Select>
-              </Field>
-            </div>
-          )}
-          <h3 className="flex items-center gap-2 text-[15px] font-bold text-warmstone-900">Lot {lot.code} · {formatKg(lot.totalKg)} cooked <LotStatusPill status={lot.status} /></h3>
+          <LotPicker lots={lots} value={lot.code} onChange={setPickedCode} kg={(l) => `${formatKg(l.totalKg)} cooked`} />
+          <h3 className="flex items-center gap-2 text-[15px] font-bold text-warmstone-900">Lot {lot.code}{lot.factoryBin && ` · Bin ${lot.factoryBin}`} · {formatKg(lot.totalKg)} cooked <LotStatusPill status={lot.status} /></h3>
         </>
       )}
       {lot && (
@@ -85,10 +77,8 @@ export function ShellingSection({ data, can, onChanged }: { data: BatchLots; can
               <div><h4 className="text-[13px] font-bold text-warmstone-900 mb-2">Machine cut quality</h4><EntryList kind="qc5_capacity" lot={lot} can={can} onChanged={onChanged} /></div>
             </div>
           </StepCard>
-          <StepCard n={4} title="Uncut quantity check (QTY-1)" status={`${counts.qty1} check${counts.qty1 === 1 ? "" : "s"}`} active={step === "qty1"} done={counts.qty1 > 0}>
-            <EntryList kind="qty1" lot={lot} can={can} onChanged={onChanged} />
-          </StepCard>
-          <StepCard n={5} title="Kernel left in the shell (QC-6)" status={`${counts.qc6} sample${counts.qc6 === 1 ? "" : "s"}`} active={step === "qc6"} done={counts.qc6 > 0}>
+          {/* No uncut check of its own (client, 16 Dec 2026): each line run's Uncut (kg) and its times, in step 2, say it. */}
+          <StepCard n={4} title="Kernel left in the shell (QC-6)" status={`${counts.qc6} sample${counts.qc6 === 1 ? "" : "s"}`} active={step === "qc6"} done={counts.qc6 > 0}>
             <EntryList kind="qc6" lot={lot} can={can} onChanged={onChanged} />
           </StepCard>
         </>

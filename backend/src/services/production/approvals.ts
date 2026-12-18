@@ -10,6 +10,7 @@ import { SIZING_DECISION_LABELS, samplingPointLabel } from "@anagroci/contract/d
 import { MOISTURE_DECISION_LABELS } from "@anagroci/contract/domain/rcnReceipt";
 import type { Role } from "@anagroci/contract/data/roles";
 import { prisma } from "../../db.js";
+import { LIVE_ENTRY_KINDS } from "./batches.js";
 import { listSizingChecks } from "./calibration.js";
 import { listRcnReceipts } from "./rcnReceipts.js";
 
@@ -51,7 +52,7 @@ export async function listProductionApprovals(site: string, role: Role): Promise
 
   if (kinds.has("lot_entry")) {
     const entries = await prisma.lotEntry.findMany({
-      where: { status: "submitted", lot: { batch: { warehouse: site } } },
+      where: { status: "submitted", lot: { batch: { warehouse: site } }, ...LIVE_ENTRY_KINDS },
       include: { submittedBy: { select: { displayName: true } }, lot: { select: { batchCode: true } } },
     });
     for (const e of entries) {

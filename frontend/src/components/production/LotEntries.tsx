@@ -11,7 +11,7 @@ import { Pill } from "../ui/Pill";
 import { api, ApiError } from "../../repository/api";
 import { SILO_SIZES, siloLabel, type SiloSize } from "@anagroci/contract/domain/calibration";
 import { formatDate, todayIso } from "@anagroci/contract/domain/dateFormat";
-import { ENTRY_DEFS, ONE_AT_A_TIME, entryDateAhead, entryFieldProblems, entryFieldNotes, entryFieldText, entryFigures, busyMachines, entryFollows, entryNotes, entryStarts, isOpenEntry, type EntryDef, type EntryField, type EntryKind, type EntryProblems } from "@anagroci/contract/domain/lotEntries";
+import { ENTRY_DEFS, ONE_AT_A_TIME, entryDateAhead, entryFieldProblems, entryFieldNotes, entryFieldText, entryFigures, busyMachines, entryFollows, entryNotes, entryStarts, isOpenEntry, stopAhead, cookerBusy, type EntryDef, type EntryField, type EntryKind, type EntryProblems } from "@anagroci/contract/domain/lotEntries";
 import type { LotEntryView, LotView } from "@anagroci/contract/types/lots";
 import { PRODUCTION_PAGE_SIZE, dateCol, statusCol, textCol } from "./columns";
 import { OpenEntries } from "./OpenEntries";
@@ -244,7 +244,14 @@ export function EntryForm({ kind, lot, direct, startValues: pageStart, choices, 
   const fieldNotes = entryFieldNotes(kind, values);
   const notes = entryNotes(kind, values, { date, coolingAt: lot.coolingAt, busy: cooking, loads: runLoads ? others : undefined }).filter((n) => !Object.values(fieldNotes).includes(n));
   const ahead = entryDateAhead(kind, date, todayIso());
-  const problems: EntryProblems = { ...entryFieldProblems(kind, { date, values, decision }, lot.cookedSizes), ...(ahead ? { date: ahead } : {}) };
+  const stopLater = stopAhead(kind, date, values, new Date());
+  // A cooker with another load in it at this time is refused, not only warned about (user, 16 Dec 2026).
+  const busyNow = machine && runLoads ? cookerBusy(kind, date, values, others) : null;
+  const fieldProblems = entryFieldProblems(kind, { date, values, decision }, lot.cookedSizes);
+  const problems: EntryProblems = {
+    ...fieldProblems, ...(ahead ? { date: ahead } : {}), ...(stopLater && !fieldProblems.stop ? { stop: stopLater } : {}),
+    ...(busyNow && machine && !fieldProblems[machine.key] ? { [machine.key]: busyNow } : {}),
+  };
   const blank = (key: string) => !(key === "date" ? date : key === "decision" ? decision ?? "" : values[key] ?? "").trim();
   // A wrong value is said under its box as it is typed; what is still blank is listed beside Save, which waits for it.
   const shown = (key: string) => (problems[key] && !blank(key) ? { message: problems[key]!, soft: false } : fieldNotes[key] ? { message: fieldNotes[key]!, soft: true } : undefined);
@@ -276,20 +283,17 @@ export function EntryForm({ kind, lot, direct, startValues: pageStart, choices, 
   // What finishing the line fills in (a trolley's weight after) isn't "optional", only later: its hint says when.
   const fieldBox = (f: EntryField) => (
     <Field key={f.key} label={f.required ? `${f.label} *` : def.open?.keys.includes(f.key) ? f.label : `${f.label} (optional)`} hint={f.hint} problem={shown(f.key)}>
-      <FieldControl field={f} sizes={sizes} choices={f.key === machine?.key && machineChoices ? machineChoices : f.key === "bormaNo" && bormaChoices ? bormaChoices : choices?.[f.key]} value={values[f.key] ?? ""} line={values.line} onChange={(v) => setValues((p) => ({ ...p, [f.key]: v, ...entryFollows(kind, f.key, v, p, cooking) }))} />
+      <FieldControl field={f} sizes={sizes} choices={f.key === machine?.key && machineChoices ? machineChoices : f.key === "bormaNo" && bormaChoices ? bormaChoices : choices?.[f.key]} value={values[f.key] ?? ""} line={values.line}
+        // A Stop later than the clock can't be picked (user, 16 Dec 2026), as it can't be saved.
+        timeAllowed={f.key === "stop" ? (t) => !stopAhead(kind, date, { ...values, stop: t }, new Date()) : undefined}
+        onChange={(v) => setValues((p) => ({ ...p, [f.key]: v, ...entryFollows(kind, f.key, v, p, cooking) }))} />
     </Field>
   );
 
   return (
-    <form onSubmit={(e: FormEvent) => { e.preventDefault(); void save(false); }} className="space-y-4">
+    <form onSubmit={(e: FormEvent) => { e.preventDefault(); void save(false); }} className="space-y-3">
       <p className="text-[13px] text-warmstone-800">{def.help}</p>
-      {/* The sheets write the Lot and its BIN No on every row. The Lot gives the bin, so both are shown, not asked (11 Dec 2026, user). */}
-      {!lots && (
-        <dl className="grid grid-cols-2 sm:grid-cols-3 gap-3 rounded-xl border border-warmstone-200 bg-warmstone-50 px-4 py-3">
-          <Fact label="Lot No" value={lot.code} />
-          <Fact label="BIN No" value={lot.factoryBin ?? ""} />
-        </dl>
-      )}
+      {/* The sheets write the Lot and its BIN No on every row: the Lot gives the bin, so the modal's title shows both, not asked (11 Dec 2026, user). */}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         {lots && (
           <div>
@@ -306,14 +310,20 @@ export function EntryForm({ kind, lot, direct, startValues: pageStart, choices, 
       </div>
       {sectionsOf(def.fields).map((s) => (
         <div key={s}>
-          <h4 className="text-[13px] font-bold text-warmstone-900 mb-2">{s}</h4>
+          <h4 className="text-[13px] font-bold text-warmstone-900 mb-1.5">{s}</h4>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">{def.fields.filter((f) => f.section === s).map(fieldBox)}</div>
         </div>
       ))}
+      {/* What the app works out from the boxes above, one small tile each (user, 17 Dec 2026: "present neatly"). */}
       {figures.length > 0 && (
-        <p className="text-[13px] tabular-nums text-warmstone-800">
-          {figures.map((f, i) => <span key={f.label}>{i > 0 && " · "}{f.label}: <b className={f.alert ? "text-danger-700" : ""}>{f.value}</b></span>)}
-        </p>
+        <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {figures.map((f) => (
+            <div key={f.label} className="rounded-xl border border-warmstone-200 bg-warmstone-50 px-3 py-2">
+              <dt className="text-[11px] font-bold uppercase tracking-wider text-warmstone-500">{f.label}</dt>
+              <dd className={`text-[13px] font-bold tabular-nums ${f.alert ? "text-danger-700" : "text-warmstone-900"}`}>{f.value}</dd>
+            </div>
+          ))}
+        </dl>
       )}
       <Notes notes={notes} />
       {def.decision && (
@@ -348,14 +358,17 @@ export function EntryForm({ kind, lot, direct, startValues: pageStart, choices, 
   );
 }
 
-/** The machines to pick from: "Cooker 2 (A)", and under it what it holds now ("In use: A (24mm), Lot ANG26L02, since 20:01") or "Free". */
-function machineOptions({ count, word, key, label }: NonNullable<NonNullable<EntryDef["open"]>["machine"]>, open: LotEntryView[]): SearchSelectOption[] {
+/**
+ * The machines to pick from: "Cooker 2 (A)", and under it what it holds now ("In use: A (24mm), Lot ANG26L02, since 20:01") or "Free".
+ * A machine that takes one line at a time (a cooker) is greyed out and can't be picked while it is in use (user, 16 Dec 2026).
+ */
+function machineOptions({ count, word, key, label, oneAtATime }: NonNullable<NonNullable<EntryDef["open"]>["machine"]>, open: LotEntryView[]): SearchSelectOption[] {
   return Array.from({ length: count }, (_, i) => {
     const n = String(i + 1);
     const inIt = open.filter((e) => (e.values[key] ?? "").trim() === n);
     const what = inIt.map((e) => `${e.values.size ? siloLabel(e.values.size as SiloSize) : "running"}, Lot ${e.lotCode}, since ${e.values.start ?? "?"}`).join("; ");
     const forWhat = label?.(n);
     const name = `${word[0]!.toUpperCase()}${word.slice(1)} ${n}${forWhat ? ` (${forWhat})` : ""}`;
-    return { value: n, label: name, note: inIt.length ? `In use: ${what}` : "Free", noteTone: inIt.length ? "busy" : undefined };
+    return { value: n, label: name, note: inIt.length ? `In use: ${what}` : "Free", noteTone: inIt.length ? "busy" : undefined, disabled: oneAtATime && inIt.length > 0 };
   });
 }

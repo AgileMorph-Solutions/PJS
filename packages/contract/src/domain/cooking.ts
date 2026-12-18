@@ -165,12 +165,14 @@ export interface CookerLoad {
   size: string;
   kg: string;
   silo?: string;
+  /** The silo gate (1–3) it went in by; blank while the load is still cooking (asked at Stop). */
+  gate?: string;
 }
 
 /** A saved cooker log line (a Lot entry of kind "cooker_log") as a cooker load. */
 export const cookerLoad = (e: { date: string; values: unknown }): CookerLoad => {
   const v = (e.values ?? {}) as Record<string, string | undefined>;
-  return { date: e.date, size: v.size ?? "", kg: v.kg ?? "", silo: (v.siloName ?? "").trim() };
+  return { date: e.date, size: v.size ?? "", kg: v.kg ?? "", silo: (v.siloName ?? "").trim(), gate: (v.gateNo ?? "").trim() };
 };
 
 /** The cooling silos a Lot lies in, from its cooker loads: each silo's kg and loads, in the silos' own order. */
@@ -178,6 +180,8 @@ export interface LotCoolingSilo {
   silo: string;
   kg: number;
   loads: number;
+  /** The same loads by the gate they went in by, gate order; "" holds loads with no gate yet (still cooking, or an old line). */
+  gates: { gate: string; kg: number; loads: number }[];
 }
 
 export function lotCoolingSilos(loads: CookerLoad[]): LotCoolingSilo[] {
@@ -185,7 +189,12 @@ export function lotCoolingSilos(loads: CookerLoad[]): LotCoolingSilo[] {
   const rank = (s: string) => (COOLING_SILOS.includes(s) ? COOLING_SILOS.indexOf(s) : s ? COOLING_SILOS.length : COOLING_SILOS.length + 1);
   return names.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)).map((silo) => {
     const mine = loads.filter((l) => (l.silo || "") === silo);
-    return { silo, kg: kg2(mine.reduce((n, l) => n + (num(l.kg) || 0), 0)), loads: mine.length };
+    const kgOf = (ls: CookerLoad[]) => kg2(ls.reduce((n, l) => n + (num(l.kg) || 0), 0));
+    const gates = [...new Set(mine.map((l) => l.gate || ""))].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b, "en", { numeric: true })));
+    return {
+      silo, kg: kgOf(mine), loads: mine.length,
+      gates: gates.map((gate) => { const at = mine.filter((l) => (l.gate || "") === gate); return { gate, kg: kgOf(at), loads: at.length }; }),
+    };
   });
 }
 
