@@ -878,7 +878,7 @@ export const ENTRY_DEFS: Record<EntryKind, EntryDef> = {
       { key: "afterGrossKg", label: "After gross weight (kg)", type: "number", section: "After the Borma", usual: U.bormaAfterGrossKg },
       { key: "to", label: "To", type: "select", section: "After the Borma", options: [...BORMA_DESTINATIONS] },
     ],
-    follows: (key, value, prev) => (key === "trolleyKg" && (!(prev.afterTrolleyKg ?? "").trim() || prev.afterTrolleyKg === prev.trolleyKg) ? { afterTrolleyKg: value } : {}),
+    follows: (key, value, prev): Record<string, string> => (key === "trolleyKg" && (!(prev.afterTrolleyKg ?? "").trim() || prev.afterTrolleyKg === prev.trolleyKg) ? { afterTrolleyKg: value } : {}),
     figures: (v) => {
       const f = trolleyFigures(v);
       const kg = (n: number | null) => (n === null ? "-" : `${fmt(n)} kg`);
