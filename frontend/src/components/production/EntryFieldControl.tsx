@@ -1,7 +1,9 @@
 import { Input } from "../ui/Input";
+import { TimeInput } from "../ui/TimeInput";
+import { DurationInput } from "../ui/DurationInput";
 import { SearchSelect, type SearchSelectOption } from "../ui/SearchSelect";
 import { siloLabel, type SiloSize } from "@anagroci/contract/domain/calibration";
-import { LINE_SIZES, SHELLING_LINES, type EntryField } from "@anagroci/contract/domain/lotEntries";
+import { LINE_DAY_HOURS, LINE_SIZES, SHELLING_LINES, type EntryField } from "@anagroci/contract/domain/lotEntries";
 
 const cutsText = (line: string): string | undefined => {
   const sizes = LINE_SIZES[line];
@@ -24,8 +26,10 @@ export const numberedOptions = ({ count, word }: { count: number; word: string }
  * One field of a Lot record, drawn by its type: a size, a line or a list as the searchable dropdown, a time, a number,
  * text. `line` is the record's line, so a size list puts that line's usual sizes first.
  */
-export function FieldControl({ field, sizes, choices, value, line, onChange }: {
+export function FieldControl({ field, sizes, choices, value, line, onChange, timeAllowed }: {
   field: EntryField; sizes: SiloSize[]; choices?: readonly (string | SearchSelectOption)[]; value: string; line?: string; onChange: (v: string) => void;
+  /** For a time: which times can be picked (a Stop not later than the clock). */
+  timeAllowed?: (v: string) => boolean;
 }) {
   const change = (e: { target: { value: string } }) => onChange(e.target.value);
   const select = (options: readonly (string | SearchSelectOption)[], placeholder?: string) => (
@@ -37,6 +41,7 @@ export function FieldControl({ field, sizes, choices, value, line, onChange }: {
   if (field.type === "size") return select(sizeOptions(sizes, line), "Choose a size…");
   if (field.type === "line") return select(SHELLING_LINES.map((l) => ({ value: l, label: `Line ${l}`, detail: cutsText(l) })), "Choose a line…");
   if (field.type === "select") return select(field.options!);
-  if (field.type === "time") return <Input type="time" value={value} onChange={change} />;
+  if (field.type === "time") return <TimeInput id={`entry-${field.key}`} value={value} onChange={onChange} clearable={!field.required} aria-label={field.label} allowed={timeAllowed} />;
+  if (field.type === "duration") return <DurationInput id={`entry-${field.key}`} value={value} onChange={onChange} maxHours={LINE_DAY_HOURS} aria-label={field.label} />;
   return <Input numeric={field.type === "number"} value={value} onChange={change} />;
 }

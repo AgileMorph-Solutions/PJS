@@ -2,12 +2,12 @@ import { useState } from "react";
 import { formatKg } from "./batchUi";
 import { LotStatusPill } from "./CookingSection";
 import { EntryList, type LotPermissions } from "./LotEntries";
+import { LotPicker } from "./LotPicker";
 import { NextStep } from "./NextStep";
 import { StepCard } from "./StepCard";
 import { openEntries } from "./OpenEntries";
 import { PRODUCTION_PAGE_SIZE, grouped, inDetails, kgCol, numCol, pctCol, textCol } from "./columns";
 import { DataTable, type Column } from "../ui/DataTable";
-import { Field, Select } from "../ui/Input";
 import { Pill } from "../ui/Pill";
 import { BORMA_MATERIALS, BORMA_OVENS, bormaBlocks, bormaOvens, bormaRejectionKg, qc8Averages, type BormaBlock, type BormaOvenRow, type MaterialKg } from "@anagroci/contract/domain/borma";
 import { canColourSort, type CoolingCheckState } from "@anagroci/contract/domain/cooking";
@@ -51,15 +51,7 @@ export function BormaSection({ data, can, onChanged }: { data: BatchLots; can: L
       <NextStep done={Boolean(done)}>{nextText}</NextStep>
       {lot && (
         <>
-          {lots.length > 1 && (
-            <div className="max-w-sm">
-              <Field label="Which Lot are you working on?">
-                <Select value={lot.code} onChange={(e) => setPickedCode(e.target.value)}>
-                  {lots.map((l) => <option key={l.code} value={l.code}>{l.code} · {formatKg(l.shelledKg)} shelled</option>)}
-                </Select>
-              </Field>
-            </div>
-          )}
+          <LotPicker lots={lots} value={lot.code} onChange={setPickedCode} kg={(l) => `${formatKg(l.shelledKg)} shelled`} />
           <h3 className="flex items-center gap-2 text-[15px] font-bold text-warmstone-900">Lot {lot.code}{lot.factoryBin && ` · Bin ${lot.factoryBin}`} · {formatKg(lot.borma.beforeKg)} into the Borma <LotStatusPill status={lot.status} /></h3>
           <StepCard n={1} title="Trolleys, before and after the Borma" status={`${lot.borma.trolleys} trolley${lot.borma.trolleys === 1 ? "" : "s"}${inOven ? ` · ${inOven} in the Borma` : ""}`} active={lot.borma.trolleys === 0 || inOven > 0} done={lot.borma.trolleys > 0 && inOven === 0}>
             <EntryList kind="borma_trolley" lot={lot} runLoads={runLines} can={can} onChanged={onChanged} />

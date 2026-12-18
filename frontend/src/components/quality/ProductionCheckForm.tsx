@@ -32,9 +32,8 @@ export function ProductionCheckForm({ runCode, check, direct, onSent, onSaved, o
     body = b ? <SizingForm batch={b} point={check.size as SiloSize | ""} direct={direct} onSaved={onSent} /> : null;
   } else {
     const lot = lots.rows[0]?.lots.find((l) => l.code === check.lotCode);
-    // QC-7 starts from the sample taken before the sorter, as on the run's page; the stream it is for comes with the check.
-    const before = kind === "qc7_after" ? lot?.entries.filter((e) => e.kind === "qc7_before").at(-1)?.values : undefined;
-    const start = before || check.startValues ? { ...before, ...check.startValues } : undefined;
+    // The sample after the sorter starts empty, not from the one before it (user, 17 Dec 2026); a QC-7's stream comes with the check.
+    const start = check.startValues;
     const repeated = kinds.length > 1 && onSaved;
     body = lot ? (
       <>

@@ -5,7 +5,7 @@ import { Field } from "../ui/Input";
 import { FieldControl } from "./EntryFieldControl";
 import { api, ApiError } from "../../repository/api";
 import { formatDate } from "@anagroci/contract/domain/dateFormat";
-import { ENTRY_DEFS, entryFieldNotes, entryFieldProblems, entryFieldText, entryFigures, entryFinishError, entryNotes, finishedValues, entryOpenStarts, isOpenEntry, type EntryKind } from "@anagroci/contract/domain/lotEntries";
+import { ENTRY_DEFS, entryFieldNotes, entryFieldProblems, entryFieldText, entryFigures, entryFinishError, entryNotes, finishedValues, entryOpenStarts, isOpenEntry, stopAhead, type EntryKind } from "@anagroci/contract/domain/lotEntries";
 import type { LotEntryView, LotView } from "@anagroci/contract/types/lots";
 
 /** A Lot's lines of this kind still open: a load in its cooker, a trolley in the Borma, an oven running. Oldest first. */
@@ -47,7 +47,7 @@ export function OpenLine({ kind, e, now, canFinish, onChanged }: { kind: EntryKi
   // What the line is, in a few words: its main fields as the table shows them.
   const said = def.fields.filter((f) => !open.keys.includes(f.key) && !f.detail && e.values[f.key]).map((f) => `${f.label}: ${entryFieldText(f, e.values[f.key])}`);
   const since = minutesSince(e.date, e.values.start, now);
-  const problem = values ? entryFinishError(kind, e.date, e.values, values) : null;
+  const problem = values ? entryFinishError(kind, e.date, e.values, values) ?? stopAhead(kind, e.date, finishedValues(kind, e.values, values), new Date()) : null;
   // Worked out again at every change of the time typed: a cooker load's total cooking time, Start to this Stop.
   const figures = values ? entryFigures(kind, { ...e.values, ...values }) : [];
 
@@ -91,7 +91,11 @@ export function OpenLine({ kind, e, now, canFinish, onChanged }: { kind: EntryKi
               const f = def.fields.find((x) => x.key === k)!;
               return (
                 <Field key={k} label={open.required.includes(k) ? `${f.label} *` : f.label} problem={under(k)}>
-                  <FieldControl field={f} sizes={[]} value={values[k] ?? ""} onChange={(v) => setValues((p) => ({ ...p!, [k]: v }))} />
+                  <FieldControl
+                    field={f} sizes={[]} value={values[k] ?? ""} onChange={(v) => setValues((p) => ({ ...p!, [k]: v }))}
+                    // A Stop later than the clock can't be picked (user, 16 Dec 2026), as it can't be saved.
+                    timeAllowed={k === "stop" ? (t) => !stopAhead(kind, e.date, finishedValues(kind, e.values, { ...values, stop: t }), new Date()) : undefined}
+                  />
                 </Field>
               );
             })}
