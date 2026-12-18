@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { DateInput } from "./DateInput";
 import { inputClass } from "./Input";
+import { TimeInput } from "./TimeInput";
 
 interface Props {
   id?: string;
@@ -38,13 +39,9 @@ export function DateTimeInput({ id, value, onChange, onBlur, max }: Props) {
 
   return (
     <div>
-      <div className="grid grid-cols-[minmax(0,1fr)_8rem] gap-2">
+      <div className="grid grid-cols-[minmax(0,1fr)_10rem] gap-2">
         <DateInput id={id} value={parts.date} max={max?.slice(0, 10)} onChange={(date) => set({ ...parts, date })} onBlur={onBlur} className={inputClass} />
-        <input
-          type="time" aria-label="Time" value={parts.time} onBlur={onBlur}
-          onChange={(e) => set({ ...parts, time: e.target.value })}
-          className={`${inputClass} tabular-nums ${future ? "!border-danger-700 !ring-1 !ring-danger-700" : ""}`}
-        />
+        <TimeInput aria-label="Time" value={parts.time} onBlur={onBlur} invalid={future} clearable onChange={(time) => set({ ...parts, time })} />
       </div>
       {future && <span role="alert" className="block text-[12px] text-danger-700 mt-1">That's in the future. Enter when it happened.</span>}
     </div>

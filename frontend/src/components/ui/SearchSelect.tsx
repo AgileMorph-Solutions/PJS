@@ -99,8 +99,9 @@ export function SearchSelect({ id, value, options, onChange, placeholder = "Choo
             const on = o.value === value;
             return (
               <li
-                key={o.value} {...c.optionProps(i, o.value)} aria-selected={on}
-                className={`flex items-center gap-2.5 px-3 py-2 cursor-pointer text-[13px] text-warmstone-800 ${i === c.active ? "bg-warmstone-100" : ""}`}
+                key={o.value} {...c.optionProps(i, o.value)} aria-selected={on} aria-disabled={o.disabled || undefined}
+                // A choice that can't be picked (a cooker in use) stays listed, greyed out like a disabled button, so its note still says why.
+                className={`flex items-center gap-2.5 px-3 py-2 text-[13px] text-warmstone-800 ${o.disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"} ${i === c.active && !o.disabled ? "bg-warmstone-100" : ""}`}
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2.5 min-w-0">
