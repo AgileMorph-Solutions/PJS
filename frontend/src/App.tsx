@@ -31,6 +31,8 @@ import { ProductionBinsListPage } from "./pages/production/ProductionBinsListPag
 import { BinStockPage } from "./pages/production/BinStockPage";
 import { ByProductsPage } from "./pages/production/ByProductsPage";
 import { ProductionBinDetailPage } from "./pages/production/ProductionBinDetailPage";
+import { TraceabilityPage } from "./pages/production/TraceabilityPage";
+import { LotTracePage } from "./pages/production/LotTracePage";
 import { LotsListPage } from "./pages/production/LotsListPage";
 import { LotDetailPage } from "./pages/production/LotDetailPage";
 import { StandaloneTablePage } from "./pages/production/StandaloneTablePage";
@@ -240,6 +242,8 @@ function AppRoutes() {
                 <Route path="/production/runs/:code/loads/:id" element={<RcnReceiptPage />} />
                 {/* The production bin stock report: the factory's team, as the run's production bins (contract canSeeFactory). */}
                 <Route element={<RequireRole allow={(me) => canSeeFactory(me.role)} />}>
+                  <Route path="/production/traceability" element={<TraceabilityPage />} />
+                  <Route path="/production/traceability/:code" element={<LotTracePage />} />
                   <Route path="/production/bin-stock" element={<BinStockPage />} />
                   <Route path="/production/auxiliary" element={<ByProductsPage />} />
                   <Route path="/production/by-products" element={<Navigate to="/production/auxiliary" replace />} />

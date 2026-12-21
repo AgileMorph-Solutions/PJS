@@ -311,6 +311,9 @@ export interface SiloIn {
   pendingGrossKg?: number;
 }
 
+/** The cooling silo gates (1–3) each size went in by. */
+export type SizeGates = Partial<Record<SiloSize, string[]>>;
+
 /** A Lot's cooking on one day (cooking.ts CookDay, with the Lot it belongs to). */
 export interface SiloCook {
   date: string;
@@ -318,6 +321,7 @@ export interface SiloCook {
   lotCode: string;
   factoryBin: string | null;
   sizes: Record<SiloSize, number>;
+  gates?: SizeGates;
   cookedKg: number;
   adjustedKg: number;
 }
@@ -337,6 +341,8 @@ export interface SiloStockLine {
   openingKg: number;
   inKg: number;
   sizes: Record<SiloSize, number>;
+  /** On a "cook" line: the gate each size's cooker loads went into the cooling silos by. */
+  gates: SizeGates;
   cookedKg: number;
   adjustedKg: number;
   closingKg: number;
@@ -352,8 +358,8 @@ const noSizes = (): Record<SiloSize, number> => Object.fromEntries(SILO_SIZE_KEY
  */
 export function siloStockLines(ins: SiloIn[], cooks: SiloCook[]): SiloStockLine[] {
   const events = [
-    ...ins.map((i, n) => ({ order: [i.date, 0, n] as const, line: { date: i.date, kind: "in" as const, pendingGrossKg: kg2(i.pendingGrossKg ?? 0), batchCode: i.batchCode, factoryBin: i.factoryBin, lotCode: null, inKg: kg2(i.kg), sizes: noSizes(), cookedKg: 0, adjustedKg: 0 } })),
-    ...cooks.map((c, n) => ({ order: [c.date, 1, n] as const, line: { date: c.date, kind: "cook" as const, pendingGrossKg: 0, batchCode: c.batchCode, factoryBin: c.factoryBin, lotCode: c.lotCode, inKg: 0, sizes: c.sizes, cookedKg: kg2(c.cookedKg), adjustedKg: kg2(c.adjustedKg) } })),
+    ...ins.map((i, n) => ({ order: [i.date, 0, n] as const, line: { date: i.date, kind: "in" as const, pendingGrossKg: kg2(i.pendingGrossKg ?? 0), batchCode: i.batchCode, factoryBin: i.factoryBin, lotCode: null, inKg: kg2(i.kg), sizes: noSizes(), gates: {}, cookedKg: 0, adjustedKg: 0 } })),
+    ...cooks.map((c, n) => ({ order: [c.date, 1, n] as const, line: { date: c.date, kind: "cook" as const, pendingGrossKg: 0, batchCode: c.batchCode, factoryBin: c.factoryBin, lotCode: c.lotCode, inKg: 0, sizes: c.sizes, gates: c.gates ?? {}, cookedKg: kg2(c.cookedKg), adjustedKg: kg2(c.adjustedKg) } })),
   ].sort((x, y) => x.order[0].localeCompare(y.order[0]) || x.order[1] - y.order[1] || x.order[2] - y.order[2]);
   let closing = 0;
   return events.map(({ line }) => {

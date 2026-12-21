@@ -151,7 +151,7 @@ export function CookingSection({ batchCode, data, calibration, can, onChanged, o
         <div className="px-5 pt-4 pb-3 border-b border-warmstone-100">
           <CardTitle>Silo stock</CardTitle>
           <p className="text-[12px] text-warmstone-500 mt-0.5">
-            How much RCN is in the size silos, newest line first. Each line is one movement: calibrated RCN going into the silos, or a Lot taken out to cooking. Closing = opening + into the silos − out to cooking − adjusted qty, as in the client's Calibrated RCN Silos Stock report.
+            How much RCN is in the size silos, newest line first. Each line is one movement: calibrated RCN going into the silos, or a Lot taken out to cooking. Closing = opening + into the silos − out to cooking − adjusted qty, as in the client's Calibrated RCN Silos Stock report. The gate under a size is the one its cooker loads went into the cooling silo by, shown once a load is stopped.
           </p>
         </div>
         <div className="px-5 pt-4 pb-5"><SiloStockReport runLines={calibration.siloLines} /></div>

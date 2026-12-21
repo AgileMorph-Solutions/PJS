@@ -28,6 +28,7 @@ import { productionWorkbookRoutes } from "./routes/productionWorkbook.js";
 import { rcnReceiptRoutes } from "./routes/rcnReceipts.js";
 import { productionApprovalRoutes } from "./routes/productionApprovals.js";
 import { calibrationRoutes } from "./routes/calibration.js";
+import { traceabilityRoutes } from "./routes/traceability.js";
 import { factoryLotRoutes } from "./routes/factoryLots.js";
 import { warehouseDispatchRoutes } from "./routes/warehouseDispatches.js";
 import { dryingBatchRoutes } from "./routes/dryingBatches.js";
@@ -133,6 +134,7 @@ export function buildApp() {
   app.register(rcnReceiptRoutes);
   app.register(productionApprovalRoutes);
   app.register(calibrationRoutes);
+  app.register(traceabilityRoutes);
   app.register(factoryLotRoutes);
   app.register(warehouseDispatchRoutes);
   app.register(warehouseActivityLedgerRoutes);

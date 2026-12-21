@@ -22,6 +22,7 @@ import type { MachinePeelingInput } from "@anagroci/contract/domain/machinePeeli
 import type { BatchLots, BoilerInput, ByProductsView, BoilerReadingView, CoolingStockReport, CookRunInput, CookRunPatch, LotEntryInput, LotPatch, LotView, ShellingDayInput, TruckInput, TruckView } from "@anagroci/contract/types/lots";
 import type { BatchCalibration, ManualCalibrationInput, SiloStockReport, SizingCheck, SizingCheckInput } from "@anagroci/contract/types/calibration";
 import type { SiloSize } from "@anagroci/contract/domain/calibration";
+import type { TraceabilityData } from "@anagroci/contract/domain/traceability";
 import type { MoistureCheckInput, RcnIssueInput, RcnPalletInput, RcnReceipt, RcnReceiptInput } from "@anagroci/contract/types/rcnReceipt";
 import type { BinStockReport, DayEndInput, ProductionBinsView, TakeOutInput } from "@anagroci/contract/types/productionBins";
 import type { ProductionApproval } from "@anagroci/contract/domain/productionApprovals";
@@ -597,6 +598,7 @@ export const api = {
   // ── Production Phase 2: calibration (the silos as one total, QC-2, manual re-sizing). A load's final weight is its calibration. ──
   getBatchCalibration: (code: string) => request<BatchCalibration>(prod(`/production/batches/${encodeURIComponent(code)}/calibration`)),
   getSiloStockReport: () => request<SiloStockReport>(prod("/production/silo-stock")),
+  getTraceability: () => request<TraceabilityData>(prod("/production/traceability")),
   getByProducts: () => request<ByProductsView>(prod("/production/by-products")),
   getCoolingStockReport: () => request<CoolingStockReport>(prod("/production/cooling-stock")),
   submitSizingCheck: (c: SizingCheckInput) => request<SizingCheck>(prod("/production/sizing-checks"), { method: "POST", body: JSON.stringify(c) }),

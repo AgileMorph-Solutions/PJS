@@ -97,6 +97,8 @@ export const NAV: NavSection[] = [
     // pages/production/) still exist and still route; they are not linked here.
     label: "Production",
     items: [
+      // The client's Traceability Document 2026 (21 Dec 2026): every step's kg on one page, view only. The factory's team only.
+      { label: "Traceability", to: "/production/traceability", icon: "account_tree", allow: (me) => canOpenProductionPages(me.role, me.warehouseType) && canSeeFactory(me.role) },
       // The QFS Officer opens a run to do its loads' moisture checks (Phase 1, step 2). Factory (Central) users only:
       // a Unit warehouse's Incharge or QFS Officer has no production to see.
       { label: "Production runs", labelFor: (me) => runWordsFor(me.role).list, to: "/production/runs", icon: "precision_manufacturing", allow: (me) => canOpenProductionPages(me.role, me.warehouseType) },

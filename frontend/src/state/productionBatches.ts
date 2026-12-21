@@ -5,6 +5,7 @@
 import { api } from "../repository/api";
 import type { AvailableBin, BatchDetail, BatchSummary } from "@anagroci/contract/types/productionBatch";
 import type { BatchCalibration, SiloStockReport } from "@anagroci/contract/types/calibration";
+import type { TraceabilityData } from "@anagroci/contract/domain/traceability";
 import type { BatchLots, CoolingStockReport } from "@anagroci/contract/types/lots";
 import { useLoaded, type Loaded } from "./useLoaded";
 import { useProductionFactory } from "./productionFactory";
@@ -43,6 +44,14 @@ export function useSiloStockReport(enabled: boolean): { report: SiloStockReport 
   const live = useLiveVersion();
   const { rows, error } = useLoaded(() => api.getSiloStockReport().then((r) => [r]), [factory], { enabled, reloadOn: String(live) });
   return { report: rows[0] ?? null, error };
+}
+
+/** What every step of the factory's production has recorded, for the Traceability pages. Read again on every live update. */
+export function useTraceability(): { data: TraceabilityData | null; error: string | null } {
+  const { factory } = useProductionFactory();
+  const live = useLiveVersion();
+  const { rows, error } = useLoaded(() => api.getTraceability().then((d) => [d]), [factory], { reloadOn: String(live) });
+  return { data: rows[0] ?? null, error };
 }
 
 /** The cooling silos for the whole factory: what each holds now, and every run's stock lines. Read again on every live update. */

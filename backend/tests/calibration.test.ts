@@ -239,6 +239,15 @@ describe("QC-2 sizing check and manual calibration (Phase 2, steps 3–4)", () =
     expect(factory.lines.some((l: { batchCode: string }) => l.batchCode === cal.siloLines[0].batchCode)).toBe(true);
   });
 
+  it("traces the same kg in: raw cashew less its dust and voids is what reached the silos, and only the factory's team reads it", async () => {
+    const runId = (await call("pi", "GET", `/api/production/batches/${BATCH}`)).json().code;
+    const trace = (await call("pi", "GET", "/api/production/traceability")).json();
+    const raw = (trace.raw as { runCode: string; netKg: number; dustKg: number; voidsKg: number }[]).filter((r) => r.runCode === runId);
+    expect(raw.length).toBeGreaterThan(0);
+    expect(raw.reduce((n, r) => n + r.netKg - r.dustKg - r.voidsKg, 0)).toBeCloseTo(TO_SILOS, 1);
+    expect((await call("wi", "GET", "/api/production/traceability")).statusCode).toBe(403);
+  });
+
   it("an Incharge's own check is approved as saved, and the batch history reads both checks", async () => {
     const own = (await call("pi", "POST", "/api/production/sizing-checks", { ...sample, decision: "ok" })).json();
     expect(own).toMatchObject({ status: "approved", reviewedBy: "pi" });

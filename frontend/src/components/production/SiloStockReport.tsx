@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { formatKg } from "./batchUi";
 import { DataTable, type Column } from "../ui/DataTable";
 import { StockScopeSelect, type StockScope } from "./StockScopeSelect";
 import { PRODUCTION_PAGE_SIZE, dateCol, grouped, inDetails, kgCol, sentKgCol, textCol } from "./columns";
@@ -9,6 +10,21 @@ type Row = SiloStockLine & { n: number };
 
 // Said as what happened to the silos (7 Dec 2026, user: "make the wording clear"; "Sized in" read as jargon).
 const LINE_LABELS: Record<SiloStockLine["kind"], string> = { in: "Into the silos", cook: "Out to cooking" };
+
+/** A size's kg out to cooking, and under it the gates its cooker loads went into the cooling silos by, once they are stopped. */
+const sizeCol = (s: (typeof SILO_SIZES)[number]): Column<Row> => ({
+  ...kgCol(s.code, (l: Row) => l.sizes[s.key], { zeroAsDash: true }),
+  render: (l) => {
+    if (!l.sizes[s.key]) return "-";
+    const gates = l.gates[s.key];
+    return (
+      <span className="inline-flex flex-col items-end">
+        <span>{formatKg(l.sizes[s.key])}</span>
+        {gates && <span className="text-[11px] text-warmstone-500">Gate {gates.join(", ")}</span>}
+      </span>
+    );
+  },
+});
 
 /**
  * The client's "5. Calibrated RCN Silos Stock report", as its columns read: a line for each lot of RCN sized into the
@@ -31,7 +47,7 @@ export function SiloStockReport({ runLines }: { runLines: SiloStockLine[] }) {
     grouped(kgCol("Opening", (l) => l.openingKg), "Stock"),
     // A send from a production bin before its day's net is known is in at its gross (8 Dec 2026), its net once known.
     grouped(sentKgCol("Into the silos", (l) => l.inKg - l.pendingGrossKg, (l) => l.pendingGrossKg), "Stock"),
-    ...SILO_SIZES.map((s) => grouped(kgCol(s.code, (l: Row) => l.sizes[s.key], { zeroAsDash: true }), "Out to cooking, per size")),
+    ...SILO_SIZES.map((s) => grouped(sizeCol(s), "Out to cooking, per size")),
     grouped(kgCol("Out to cooking", (l) => l.cookedKg, { zeroAsDash: true }), "Out to cooking, per size"),
     grouped(kgCol("Adjusted qty", (l) => l.adjustedKg, { zeroAsDash: true }), "Out to cooking, per size"),
     grouped(kgCol("Closing", (l) => l.closingKg, { strong: true }), "Stock"),
