@@ -1,0 +1,100 @@
+/**
+ * The finished goods the factory packs: a grade in a pouch or a tin. From the client's "FG Stock vs Aging Report vs Pending Sales
+ * 171226.xlsx", its Aging report's own list and order (81 lines), each grade as its Packing Traceability sheet's "Actual Grade" has it.
+ * The sheet looks the material code and the kg (its SKU) up from the grade picked; so does the app.
+ */
+export interface PackingProduct {
+  /** Material Code, the key. */
+  code: string;
+  /** "Actual Grade": the same grade in another pouch is another product. */
+  grade: string;
+  label: string;
+  /** SKU: kg in one pouch or tin. A 50 lb pouch is 22.68 kg. */
+  unitKg: number;
+  /** Blank where the sheet gives none. */
+  category: "PLATINUM" | "DIAMOND" | "GOLD" | "SILVER" | null;
+}
+
+export const PACKING_PRODUCTS: readonly PackingProduct[] = [
+  { code: "100000000121", grade: "WW180", label: "WW180 · 50 lb pouch", unitKg: 22.68, category: "PLATINUM" },
+  { code: "100000000122", grade: "WW210", label: "WW210 · 50 lb pouch", unitKg: 22.68, category: "PLATINUM" },
+  { code: "100000000123", grade: "WW240", label: "WW240 · 50 lb pouch", unitKg: 22.68, category: "PLATINUM" },
+  { code: "100000000124", grade: "WW320", label: "WW320 · 50 lb pouch", unitKg: 22.68, category: "PLATINUM" },
+  { code: "100000000125", grade: "WW450", label: "WW450 · 50 lb pouch", unitKg: 22.68, category: "PLATINUM" },
+  { code: "100000000182", grade: "WW210", label: "WW210 DIAMOND · 50 lb pouch", unitKg: 22.68, category: "DIAMOND" },
+  { code: "100000000183", grade: "WW240", label: "WW240 DIAMOND · 50 lb pouch", unitKg: 22.68, category: "DIAMOND" },
+  { code: "100000000184", grade: "WW320", label: "WW320 DIAMOND · 50 lb pouch", unitKg: 22.68, category: "DIAMOND" },
+  { code: "100000000185", grade: "WW450", label: "WW450 DIAMOND · 50 lb pouch", unitKg: 22.68, category: "DIAMOND" },
+  { code: "100000000126", grade: "SW210", label: "SW210 · 50 lb pouch", unitKg: 22.68, category: "GOLD" },
+  { code: "100000000127", grade: "SW240", label: "SW240 · 50 lb pouch", unitKg: 22.68, category: "GOLD" },
+  { code: "100000000128", grade: "SW320", label: "SW320 · 50 lb pouch", unitKg: 22.68, category: "GOLD" },
+  { code: "100000000129", grade: "SW450", label: "SW450 · 50 lb pouch", unitKg: 22.68, category: "GOLD" },
+  { code: "100000000130", grade: "CW210", label: "CW210 · 50 lb pouch", unitKg: 22.68, category: "SILVER" },
+  { code: "100000000131", grade: "CW240", label: "CW240 · 50 lb pouch", unitKg: 22.68, category: "SILVER" },
+  { code: "100000000132", grade: "CW320", label: "CW320 · 50 lb pouch", unitKg: 22.68, category: "SILVER" },
+  { code: "100000000133", grade: "CW450", label: "CW450 · 50 lb pouch", unitKg: 22.68, category: "SILVER" },
+  { code: "100000000134", grade: "SSW", label: "SSW · 50 lb pouch", unitKg: 22.68, category: null },
+  { code: "100000000135", grade: "DW", label: "DW · 50 lb pouch", unitKg: 22.68, category: null },
+  { code: "100000000136", grade: "PUK1", label: "PUK1 · 50 lb pouch", unitKg: 22.68, category: null },
+  { code: "100000000137", grade: "PUK2", label: "PUK2 · 50 lb pouch", unitKg: 22.68, category: null },
+  { code: "100000000147", grade: "PPW", label: "PPW · 50 lb pouch", unitKg: 22.68, category: null },
+  { code: "100000000159", grade: "LBW", label: "LBW · 50 lb pouch", unitKg: 22.68, category: null },
+  { code: "100000000150", grade: "BK_Wholes", label: "BK_Wholes · 20 kg pouch", unitKg: 20, category: null },
+  { code: "100000000049", grade: "WW180", label: "WW180 · 20 kg pouch", unitKg: 20, category: "PLATINUM" },
+  { code: "100000000050", grade: "WW210", label: "WW210 · 20 kg pouch", unitKg: 20, category: "PLATINUM" },
+  { code: "100000000051", grade: "WW240", label: "WW240 · 20 kg pouch", unitKg: 20, category: "PLATINUM" },
+  { code: "100000000052", grade: "WW320", label: "WW320 · 20 kg pouch", unitKg: 20, category: "PLATINUM" },
+  { code: "100000000053", grade: "WW450", label: "WW450 · 20 kg pouch", unitKg: 20, category: "PLATINUM" },
+  { code: "100000000186", grade: "WW210", label: "WW210 DIAMOND · 20 kg pouch", unitKg: 20, category: "DIAMOND" },
+  { code: "100000000187", grade: "WW240", label: "WW240 DIAMOND · 20 kg pouch", unitKg: 20, category: "DIAMOND" },
+  { code: "100000000188", grade: "WW320", label: "WW320 DIAMOND · 20 kg pouch", unitKg: 20, category: "DIAMOND" },
+  { code: "100000000189", grade: "WW450", label: "WW450 DIAMOND · 20 kg pouch", unitKg: 20, category: "DIAMOND" },
+  { code: "100000000054", grade: "SW210", label: "SW210 · 20 kg pouch", unitKg: 20, category: "GOLD" },
+  { code: "100000000055", grade: "SW240", label: "SW240 · 20 kg pouch", unitKg: 20, category: "GOLD" },
+  { code: "100000000056", grade: "SW320", label: "SW320 · 20 kg pouch", unitKg: 20, category: "GOLD" },
+  { code: "100000000057", grade: "SW450", label: "SW450 · 20 kg pouch", unitKg: 20, category: "GOLD" },
+  { code: "100000000058", grade: "CW210", label: "CW210 · 20 kg pouch", unitKg: 20, category: "SILVER" },
+  { code: "100000000059", grade: "CW240", label: "CW240 · 20 kg pouch", unitKg: 20, category: "SILVER" },
+  { code: "100000000060", grade: "CW320", label: "CW320 · 20 kg pouch", unitKg: 20, category: "SILVER" },
+  { code: "100000000061", grade: "CW450", label: "CW450 · 20 kg pouch", unitKg: 20, category: "SILVER" },
+  { code: "100000000062", grade: "SSW", label: "SSW · 20 kg pouch", unitKg: 20, category: null },
+  { code: "100000000063", grade: "DW", label: "DW · 20 kg pouch", unitKg: 20, category: null },
+  { code: "100000000027", grade: "WW240", label: "WW240 · 2 × 10 kg tin", unitKg: 20, category: "PLATINUM" },
+  { code: "100000000028", grade: "WW320", label: "WW320 · 2 × 10 kg tin", unitKg: 20, category: "PLATINUM" },
+  { code: "100000000029", grade: "WW450", label: "WW450 · 2 × 10 kg tin", unitKg: 20, category: "PLATINUM" },
+  { code: "100000000162", grade: "OW", label: "OW · 50 lb pouch", unitKg: 22.68, category: null },
+  { code: "100000000161", grade: "PUK3", label: "PUK3 · 50 lb pouch", unitKg: 22.68, category: null },
+  { code: "100000000168", grade: "KTW", label: "KTW · 50 lb pouch", unitKg: 22.68, category: null },
+  { code: "100000000191", grade: "SW2", label: "SW2 · 50 lb pouch", unitKg: 22.68, category: null },
+  { code: "100000000167", grade: "DW2", label: "DW2 · 50 lb pouch", unitKg: 22.68, category: null },
+  { code: "100000000140", grade: "FB", label: "FB · 50 lb pouch", unitKg: 22.68, category: "PLATINUM" },
+  { code: "100000000141", grade: "SB", label: "SB · 50 lb pouch", unitKg: 22.68, category: "GOLD" },
+  { code: "100000000138", grade: "FS", label: "FS · 50 lb pouch", unitKg: 22.68, category: "PLATINUM" },
+  { code: "100000000139", grade: "SS", label: "SS · 50 lb pouch", unitKg: 22.68, category: "GOLD" },
+  { code: "100000000142", grade: "LWP", label: "LWP · 50 lb pouch", unitKg: 22.68, category: "PLATINUM" },
+  { code: "100000000143", grade: "LP", label: "LP · 50 lb pouch", unitKg: 22.68, category: "GOLD" },
+  { code: "100000000165", grade: "SS2", label: "SS2 · 50 lb pouch", unitKg: 22.68, category: "SILVER" },
+  { code: "100000000144", grade: "WSP", label: "WSP · 50 lb pouch", unitKg: 22.68, category: "PLATINUM" },
+  { code: "100000000145", grade: "SSP", label: "SSP · 50 lb pouch", unitKg: 22.68, category: "GOLD" },
+  { code: "100000000177", grade: "SSPA", label: "SSPA · 50 lb pouch", unitKg: 22.68, category: "SILVER" },
+  { code: "100000000178", grade: "SSPB", label: "SSPB · 50 lb pouch", unitKg: 22.68, category: "SILVER" },
+  { code: "100000000146", grade: "BB", label: "BB · 50 lb pouch", unitKg: 22.68, category: "PLATINUM" },
+  { code: "100000000181", grade: "KTP", label: "KTP · 50 lb pouch", unitKg: 22.68, category: null },
+  { code: "100000000155", grade: "FB", label: "FB · 20 kg pouch", unitKg: 20, category: "PLATINUM" },
+  { code: "100000000154", grade: "SB", label: "SB · 20 kg pouch", unitKg: 20, category: "GOLD" },
+  { code: "100000000064", grade: "FS", label: "FS · 20 kg pouch", unitKg: 20, category: "PLATINUM" },
+  { code: "100000000065", grade: "SS", label: "SS · 20 kg pouch", unitKg: 20, category: "GOLD" },
+  { code: "100000000066", grade: "LWP", label: "LWP · 20 kg pouch", unitKg: 20, category: "PLATINUM" },
+  { code: "100000000067", grade: "LP", label: "LP · 20 kg pouch", unitKg: 20, category: "GOLD" },
+  { code: "100000000175", grade: "SS2", label: "SS2 · 20 kg pouch", unitKg: 20, category: "SILVER" },
+  { code: "100000000068", grade: "WSP", label: "WSP · 20 kg pouch", unitKg: 20, category: "PLATINUM" },
+  { code: "100000000069", grade: "SSP", label: "SSP · 20 kg pouch", unitKg: 20, category: "GOLD" },
+  { code: "100000000179", grade: "SSPA", label: "SSPA · 20 kg pouch", unitKg: 20, category: "SILVER" },
+  { code: "100000000180", grade: "SSPB", label: "SSPB · 20 kg pouch", unitKg: 20, category: "SILVER" },
+  { code: "100000000070", grade: "BB", label: "BB · 20 kg pouch", unitKg: 20, category: "PLATINUM" },
+  { code: "100000000148", grade: "KTP", label: "KTP · 20 kg pouch", unitKg: 20, category: null },
+  { code: "100000000163", grade: "OP", label: "OP · 50 lb pouch", unitKg: 22.68, category: null },
+  { code: "100000000166", grade: "LP2", label: "LP2 · 50 lb pouch", unitKg: 22.68, category: "SILVER" },
+  { code: "100000000192", grade: "SSP2", label: "SSP2 · 50 lb pouch", unitKg: 22.68, category: null },
+  { code: "100000000193", grade: "BK_Wholes (NR)", label: "BK_Wholes (NR) · 20 kg pouch", unitKg: 20, category: null },
+];

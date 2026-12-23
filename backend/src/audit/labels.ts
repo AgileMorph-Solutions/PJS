@@ -42,6 +42,8 @@ const FACTORY_ENTITIES: Record<string, string> = {
   FactoryBin: "Production bin added to the list",
   PeelingDay: "Manual peeling day",
   MachinePeelingDay: "Machine peeling and grading day",
+  PackedLine: "Pouches packed",
+  PackedOut: "Pouches sent out",
   ...Object.fromEntries([
     "ProductionBin", "ProductionLot", "BtmIntake", "BtmReceipt", "BtmInputQuality", "BtmTallyRow", "CalibrationRun", "SilosStockRow",
     "WholesManualCalibration", "CookingRun", "ShellingRun", "ShellingMachineSample", "ShellingFrequencySample", "ShellingLineRun",
@@ -123,6 +125,8 @@ const FIELDS: Record<string, Record<string, string>> = {
   FactoryBin: { code: "Production bin", warehouse: "Factory", createdById: "Added by" },
   MachinePeelingDay: { batchCode: "Production run", date: "Date", inputKg: "Peeling input (kg)", peeled: "Kg peeled", graded: "Kg per grade", createdById: "Recorded by" },
   PeelingDay: { batchCode: "Production run", date: "Date", grades: "Kg per grade", workers: "Workers", createdById: "Recorded by" },
+  PackedLine: { batchCode: "Production run", date: "Date packed", productCode: "Material code", source: "From", factoryBin: "Production bin", lotCode: "Lot", pouches: "Pouches packed", createdById: "Recorded by" },
+  PackedOut: { kind: "Where they went", contractNo: "Contract number", pouches: "Pouches", createdById: "Recorded by" },
   RcnMoistureCheck: {
     moisture: "Moisture (%)", nutCount: "Nut count", sampleG: "Sample (g)",
     ...Object.fromEntries(CUT_TEST_GRAMS.map(([key, label]) => [key, `${label} (g)`])),
