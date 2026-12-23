@@ -78,7 +78,7 @@ export const PRODUCTION_STAGES = [
   { id: "colour_sort", label: "Colour sorting", built: true, sheets: "12. Shelled Kernels Quality Report", text: "A camera machine splits the kernels into wholes, pieces, rejection + oil and black rejection. Check the sorter before and after." },
   { id: "borma", label: "Borma ovens", built: true, sheets: "18. Borma Loss Tally Sheet · 20. Borma Machine Monitoring report · 14. Final Borma Output Analysis Report · 8. Borma Process Report", text: "Dry the kernels in the ovens, trolley by trolley: each trolley weighed before and after, each oven run, then QC-8." },
   { id: "peeling", label: "Peeling & grading", built: true, sheets: "Daily production report (11. High Care Process) · Manual Peeling Individual peformance", text: "Peel by machine what the Borma sent, grade it on the colour sorter, then peel by hand what is left and follow each worker's kg." },
-  { id: "packing", label: "Packing & dispatch", built: false, sheets: "", text: "Pack, check and dispatch the finished goods." },
+  { id: "packing", label: "Packing & dispatch", built: true, sheets: "FG Stock vs Aging Report vs Pending Sales", text: "Put the finished kernels in pouches, send them out on a contract, and follow what is left in stock and how old it is." },
 ] as const;
 
 export type ProductionStageId = (typeof PRODUCTION_STAGES)[number]["id"];

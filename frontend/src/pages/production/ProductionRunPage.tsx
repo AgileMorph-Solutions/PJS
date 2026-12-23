@@ -16,7 +16,8 @@ import { ShellingSection } from "../../components/production/ShellingSection";
 import { ColourSortSection } from "../../components/production/ColourSortSection";
 import { BormaSection } from "../../components/production/BormaSection";
 import { PeelingSection } from "../../components/production/PeelingSection";
-import { useBatch, useBatchCalibration, useBatchLots } from "../../state/productionBatches";
+import { PackingSection } from "../../components/production/PackingSection";
+import { useBatch, useBatchCalibration, useBatchLots, usePacking } from "../../state/productionBatches";
 import { useRcnReceipts } from "../../state/rcnReceipts";
 import { useMe, useProductionPermissions } from "../../state/AuthContext";
 import { runWordsFor } from "../../config/runWords";
@@ -63,6 +64,7 @@ export function ProductionRunPage() {
   // The warehouse team sees its loads and nothing after them (18 Nov 2026): the silos and the Lots are never read for it.
   const calibration = useBatchCalibration(code, perm.seeFactory);
   const lots = useBatchLots(code, perm.seeFactory);
+  const packing = usePacking(perm.seeFactory);
   const [params, setParams] = useSearchParams();
 
   if (loading) return <div className="p-10 text-warmstone-400 text-[13px]">Loading…</div>;
@@ -70,14 +72,16 @@ export function ProductionRunPage() {
 
   const loads = receipts.rows;
   // A saved form changes the run too (status, history), so everything is read again.
-  const onChanged = () => void Promise.all([refetch(), receipts.refetch(), calibration.refetch(), lots.refetch()]);
+  const onChanged = () => void Promise.all([refetch(), receipts.refetch(), calibration.refetch(), lots.refetch(), packing.refetch()]);
   const lotList = lots.data?.lots ?? [];
   const checksWaiting = calibration.calibration?.sizingChecks.filter((c) => c.status === "submitted").length ?? 0;
   const entriesWaiting = lotList.flatMap((l) => l.entries).filter((e) => e.status === "submitted").length;
 
   // Stages overlap (loads keep arriving while earlier ones are cooked), so the run is "at" the furthest one reached.
   const peelingDates = new Set([...(lots.data?.machinePeelingDays ?? []), ...(lots.data?.peelingDays ?? [])].map((d) => d.date));
-  const reached = peelingDates.size > 0 ? 6
+  const packed = packing.data?.lines.filter((l) => l.batchCode === run.code) ?? [];
+  const reached = packed.length > 0 ? 7
+    : peelingDates.size > 0 ? 6
     : lotList.some((l) => l.status === "dried" || l.borma.trolleys > 0) ? 5
     : lotList.some((l) => l.status === "colour_sorted" || l.entries.some((e) => e.kind === "qc7_before" || e.kind === "qc7_after")) ? 4
     : lotList.some((l) => l.status === "ready" || l.status === "shelled") ? 3 : lotList.length > 0 ? 2 : 1;
@@ -93,7 +97,7 @@ export function ProductionRunPage() {
     colour_sort: `${lotList.filter((l) => l.status === "colour_sorted" || l.status === "dried").length} sorted`,
     borma: `${lotList.filter((l) => l.status === "dried").length} dried`,
     peeling: peelingDates.size ? plural(peelingDates.size, "day") : "No day yet",
-    packing: "Not built yet",
+    packing: packed.length ? `${packed.reduce((n, l) => n + l.pouches, 0).toLocaleString("en-US")} pouches packed` : "Nothing packed yet",
   };
   // The stages this person sees: the warehouse team only its Intake, the production team every one.
   const shownStages = perm.seeFactory ? PRODUCTION_STAGES : PRODUCTION_STAGES.filter((s) => s.id === "intake");
@@ -219,6 +223,9 @@ export function ProductionRunPage() {
           {view === "colour_sort" && (lots.data ? <ColourSortSection data={lots.data} can={can} onChanged={onChanged} /> : loadingText(lots.error))}
           {view === "borma" && (lots.data ? <BormaSection data={lots.data} can={can} onChanged={onChanged} /> : loadingText(lots.error))}
           {view === "peeling" && (lots.data ? <PeelingSection batchCode={run.code} data={lots.data} can={can} onChanged={onChanged} /> : loadingText(lots.error))}
+          {view === "packing" && (lots.data && packing.data
+            ? <PackingSection batchCode={run.code} data={lots.data} lines={packing.data.lines} can={can} onChanged={onChanged} />
+            : loadingText(lots.error ?? packing.error))}
           {stage && !stage.built && (
             <p className="rounded-2xl border border-dashed border-warmstone-300 bg-warmstone-50/60 px-5 py-4 text-[13px] text-warmstone-500">This stage is not built in the app yet.</p>
           )}

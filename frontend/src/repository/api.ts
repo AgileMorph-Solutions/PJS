@@ -22,6 +22,7 @@ import type { MachinePeelingInput } from "@anagroci/contract/domain/machinePeeli
 import type { BatchLots, BoilerInput, ByProductsView, BoilerReadingView, CoolingStockReport, CookRunInput, CookRunPatch, LotEntryInput, LotPatch, LotView, ShellingDayInput, TruckInput, TruckView } from "@anagroci/contract/types/lots";
 import type { BatchCalibration, ManualCalibrationInput, SiloStockReport, SizingCheck, SizingCheckInput } from "@anagroci/contract/types/calibration";
 import type { SiloSize } from "@anagroci/contract/domain/calibration";
+import type { PackedOutInput, PackingData, PackingInput } from "@anagroci/contract/domain/packing";
 import type { TraceabilityData } from "@anagroci/contract/domain/traceability";
 import type { MoistureCheckInput, RcnIssueInput, RcnPalletInput, RcnReceipt, RcnReceiptInput } from "@anagroci/contract/types/rcnReceipt";
 import type { BinStockReport, DayEndInput, ProductionBinsView, TakeOutInput } from "@anagroci/contract/types/productionBins";
@@ -622,6 +623,11 @@ export const api = {
   addMachinePeelingDay: (input: MachinePeelingInput) => request<{ ok: true }>(prod("/production/machine-peeling-days"), { method: "POST", body: JSON.stringify(input) }),
   updateMachinePeelingDay: (id: number, input: MachinePeelingInput) => request<{ ok: true }>(prod(`/production/machine-peeling-days/${id}`), { method: "PUT", body: JSON.stringify(input) }),
   deleteMachinePeelingDay: (id: number) => request<void>(prod(`/production/machine-peeling-days/${id}`), { method: "DELETE" }),
+  getPacking: () => request<PackingData>(prod("/production/packing")),
+  addPackedLine: (input: PackingInput) => request<{ ok: true }>(prod("/production/packed-lines"), { method: "POST", body: JSON.stringify(input) }),
+  deletePackedLine: (id: number) => request<void>(prod(`/production/packed-lines/${id}`), { method: "DELETE" }),
+  addPackedOut: (input: PackedOutInput) => request<{ ok: true }>(prod("/production/packed-outs"), { method: "POST", body: JSON.stringify(input) }),
+  deletePackedOut: (id: number) => request<void>(prod(`/production/packed-outs/${id}`), { method: "DELETE" }),
   addPeelingDay: (input: PeelingDayInput) => request<{ ok: true }>(prod("/production/peeling-days"), { method: "POST", body: JSON.stringify(input) }),
   deletePeelingDay: (id: number) => request<void>(prod(`/production/peeling-days/${id}`), { method: "DELETE" }),
   deleteLotEntry: (id: number) => request<void>(prod(`/production/lot-entries/${id}`), { method: "DELETE" }),
