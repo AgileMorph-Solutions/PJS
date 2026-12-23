@@ -5,7 +5,7 @@ import { Pill } from "../../ui/Pill";
 import { RawLoadsTable } from "./TraceTables";
 import { COOLING_HOURS, type CoolingCheckState } from "@anagroci/contract/domain/cooking";
 import { formatDate, formatDateTime } from "@anagroci/contract/domain/dateFormat";
-import { kernelsKg, traceRates, type TraceDay, type TraceLot, type TraceRaw } from "@anagroci/contract/domain/traceability";
+import { kernelsKg, traceRates, type TraceDay, type TraceLot, type TracePacked, type TraceRaw } from "@anagroci/contract/domain/traceability";
 
 type State = "done" | "now" | "todo";
 const DOT: Record<State, string> = {
@@ -57,8 +57,8 @@ const Muted = ({ children }: { children: ReactNode }) => <p className="text-[13p
 const pct = (n: number | null) => (n === null ? "-" : `${n.toFixed(2)} %`);
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-/** A Lot from the loads its production bin was filled with to its dried kernels, top to bottom. */
-export function LotJourney({ lot, raw }: { lot: TraceLot; raw: TraceRaw[] }) {
+/** A Lot from the loads its production bin was filled with to the pouches sent out, top to bottom. */
+export function LotJourney({ lot, raw, packed }: { lot: TraceLot; raw: TraceRaw[]; packed: TracePacked[] }) {
   const s = lot.shelling;
   const b = lot.borma;
   const rates = traceRates([lot]);
@@ -67,6 +67,12 @@ export function LotJourney({ lot, raw }: { lot: TraceLot; raw: TraceRaw[] }) {
   const from = raw.filter((r) => r.runCode === lot.runCode && r.factoryBin === lot.factoryBin && r.date <= lastCook);
   const left = r2(lot.cookedKg - lot.shelledKg);
   const silos = lot.coolingSilos.filter((c) => c.silo);
+  const mine = packed.filter((p) => p.lotCode === lot.code);
+  const sumKg = (rows: TracePacked[], kg: (p: TracePacked) => number) => r2(rows.reduce((n, p) => n + kg(p), 0));
+  const mixedKg = sumKg(packed.filter((p) => p.lotCode === null && p.runCode === lot.runCode && p.factoryBin === lot.factoryBin), (p) => p.packedKg);
+  const products = [...new Set(mine.map((p) => p.product))];
+  const contracts = [...new Set(mine.flatMap((p) => p.contracts))];
+  const inStock = sumKg(mine, (p) => p.leftKg);
 
   const cooked: Fact[] = [{ label: "Total cooked", value: formatKg(lot.cookedKg) }, ...lot.sizes.map((z) => ({ label: `Size ${z.size}`, value: formatKg(z.kg) }))];
   const cooled: Fact[] = [
@@ -110,9 +116,21 @@ export function LotJourney({ lot, raw }: { lot: TraceLot; raw: TraceRaw[] }) {
       <Step icon="construction" title="Shelled" when={daysText(lot.shellDays)} state={lot.shelledKg === 0 ? "todo" : left > 1 ? "now" : "done"}>
         {lot.shelledKg > 0 ? <Facts items={shelled} /> : <Muted>Nothing of this Lot is shelled yet.</Muted>}
       </Step>
-      <Step icon="mode_heat" title="Dried in the Borma" when={daysText(lot.driedDays)} state={b.trolleys === 0 ? "todo" : lot.status === "dried" ? "done" : "now"} last>
+      <Step icon="mode_heat" title="Dried in the Borma" when={daysText(lot.driedDays)} state={b.trolleys === 0 ? "todo" : lot.status === "dried" ? "done" : "now"}>
         {lot.tallyNote && <p className="mb-3 text-[13px] font-medium text-ambernut-700">{lot.tallyNote}</p>}
         {b.trolleys > 0 ? <Facts items={dried} /> : <Muted>No trolley of this Lot has gone into the Borma yet.</Muted>}
+      </Step>
+      <Step icon="package_2" title="Packed and dispatched" when={daysText([...new Set(mine.map((p) => p.date))].sort().map((date) => ({ date, kg: 0 })))} state={mine.length === 0 ? "todo" : inStock > 0 ? "now" : "done"} last>
+        {mine.length > 0 ? (
+          <Facts
+            items={[
+              ...products.map((p) => ({ label: `Packed · ${p}`, value: formatKg(sumKg(mine.filter((x) => x.product === p), (x) => x.packedKg)) })),
+              { label: "Dispatched", value: formatKg(sumKg(mine, (p) => p.dispatchedKg)) }, { label: "In stock", value: formatKg(inStock) },
+              ...(contracts.length > 0 ? [{ label: `Contract${contracts.length === 1 ? "" : "s"}`, value: contracts.join(", ") }] : []),
+            ]}
+          />
+        ) : <Muted>No pouch is recorded for this Lot alone.</Muted>}
+        {mixedKg > 0 && <p className="mt-3 text-[13px] text-warmstone-800">Another {formatKg(mixedKg)} was packed from production bin {lot.factoryBin} with its Lots mixed, and may hold kernels of this Lot.</p>}
       </Step>
     </ol>
   );

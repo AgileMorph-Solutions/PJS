@@ -1,6 +1,6 @@
 /**
  * Traceability: what each step of production has recorded, gathered for one factory so the page can follow the kg from the raw
- * cashew to the dried kernels. Read only. Each figure comes from where its own page reads it (lotView, dayEndGroups, the
+ * cashew to the pouches dispatched. Read only. Each figure comes from where its own page reads it (lotView, dayEndGroups, the
  * peeling days), so the two can't disagree; adding them up is contract domain/traceability.ts.
  */
 import { bormaTally, tallyNote } from "@anagroci/contract/domain/bormaTally";
@@ -11,10 +11,12 @@ import { shareOut } from "@anagroci/contract/domain/dayEndWeights";
 import { GRADING_GROUPS, chainMachinePeeling, type GradingGroupId } from "@anagroci/contract/domain/machinePeeling";
 import { peelingFigures } from "@anagroci/contract/domain/peeling";
 import { weighingTotals } from "@anagroci/contract/domain/rcnWeighing";
-import type { TraceDay, TraceLot, TracePeeling, TraceRaw, TraceabilityData } from "@anagroci/contract/domain/traceability";
+import { lineFigures, productLabel, type PackedLine } from "@anagroci/contract/domain/packing";
+import type { TraceDay, TraceLot, TracePacked, TracePeeling, TraceRaw, TraceabilityData } from "@anagroci/contract/domain/traceability";
 import type { LotView } from "@anagroci/contract/types/lots";
 import { prisma } from "../../db.js";
 import { listLots } from "./factoryLots.js";
+import { listPackedLines } from "./packing.js";
 import { dayEndGroupsOf, runFacts, type RunFacts } from "./productionBins.js";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -79,6 +81,9 @@ export function traceLot(l: LotView): TraceLot {
   };
 }
 
+/** The REJECTION grades never put in pouches: the packing sheet has the others (SK3/SK4, OW). */
+const LOOSE_REJECTION = ["Wholes rejection", "Pieces rejection", "CP", "BB2", "WSP-R"];
+
 async function peelingOf(runCodes: string[]): Promise<TracePeeling[]> {
   const where = { batchCode: { in: runCodes } };
   const [machine, manual] = await Promise.all([prisma.machinePeelingDay.findMany({ where }), prisma.peelingDay.findMany({ where })]);
@@ -89,6 +94,7 @@ async function peelingOf(runCodes: string[]): Promise<TracePeeling[]> {
     return [{
       runCode, days: new Set([...days, ...byHand].map((d) => d.date)).size,
       machineInputKg: sum(days.map((d) => d.figures.inputKg)), huskKg: sum(days.map((d) => d.figures.huskKg)), gradedKg: sum(days.map((d) => d.figures.gradedKg)),
+      rejectionKg: sum(days.flatMap((d) => LOOSE_REJECTION.map((g) => Number(d.graded[g]) || 0))),
       groups: Object.fromEntries(GRADING_GROUPS.map((g) => [g.id, sum(days.map((d) => d.figures.groups[g.id]))])) as Record<GradingGroupId, number>,
       wipKg: [...days].sort((a, b) => a.date.localeCompare(b.date)).at(-1)?.figures.wipKg ?? 0,
       manualKg: sum(byHand.map((d) => peelingFigures({ grades: d.grades as Record<string, string> }).totalKg)),
@@ -96,11 +102,21 @@ async function peelingOf(runCodes: string[]): Promise<TracePeeling[]> {
   });
 }
 
+export function tracePacked(lines: PackedLine[]): TracePacked[] {
+  return lines.map((l) => {
+    const f = lineFigures(l);
+    return {
+      runCode: l.batchCode, factoryBin: binOf(l.factoryBin) ?? l.factoryBin, lotCode: l.lotCode, date: l.date, product: productLabel(l.productCode), pouches: l.pouches,
+      packedKg: f.packedKg, dispatchedKg: f.dispatchedKg, openedKg: f.openedKg, leftKg: f.leftKg, contracts: [...new Set(l.outs.flatMap((o) => o.contractNo ?? []))],
+    };
+  });
+}
+
 export async function traceability(site: string): Promise<TraceabilityData> {
   const runs = await prisma.productionBatch.findMany({ where: { warehouse: site }, select: { code: true, name: true }, orderBy: { createdAt: "asc" } });
   const codes = runs.map((r) => r.code);
-  const [facts, loads, lots, peeling] = await Promise.all([
-    runFacts(prisma, codes), prisma.rcnReceipt.findMany({ where: { batchCode: { in: codes } }, select: { id: true, btmNo: true } }), listLots(site), peelingOf(codes),
+  const [facts, loads, lots, peeling, packed] = await Promise.all([
+    runFacts(prisma, codes), prisma.rcnReceipt.findMany({ where: { batchCode: { in: codes } }, select: { id: true, btmNo: true } }), listLots(site), peelingOf(codes), listPackedLines(site),
   ]);
-  return { runs, raw: rawIn(facts, new Map(loads.map((l) => [l.id, l.btmNo]))), lots: lots.map(traceLot), peeling };
+  return { runs, raw: rawIn(facts, new Map(loads.map((l) => [l.id, l.btmNo]))), lots: lots.map(traceLot), peeling, packed: tracePacked(packed) };
 }

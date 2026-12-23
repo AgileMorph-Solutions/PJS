@@ -4,7 +4,8 @@
  * Output" sheet has it per BIN, his "Cooking - Borma" sheet per Lot.
  *
  * Read only, and nothing here is stored: every kg is one a step has already recorded. Two steps that disagree are never made
- * to agree; the difference is listed (traceIssues). It ends at peeling and grading, which no Lot is recorded on: packing isn't built.
+ * to agree; the difference is listed (traceIssues). It ends at the pouches dispatched. Peeling and grading are recorded per run, and
+ * most pouches per production bin, so neither is shared out between Lots.
  */
 import { TALLY_TOLERANCE_KG, type LotTallyState } from "./bormaTally.js";
 import type { CoolingCheckState, LotCoolingSilo, LotStatus } from "./cooking.js";
@@ -84,9 +85,30 @@ export interface TracePeeling {
   huskKg: number;
   groups: Record<GradingGroupId, number>;
   gradedKg: number;
+  /** Graded as rejection that is sold loose, never packed: wholes and pieces rejection, CP, BB2, WSP-R. */
+  rejectionKg: number;
   /** Peeled and not graded yet, after the run's last day. */
   wipKg: number;
   manualKg: number;
+}
+
+/** One packed line (domain/packing.ts), in kg. */
+export interface TracePacked {
+  runCode: string;
+  factoryBin: string;
+  /** Null when the pouches mix several Lots. */
+  lotCode: string | null;
+  date: string;
+  /** The grade and its pouch. */
+  product: string;
+  pouches: number;
+  packedKg: number;
+  dispatchedKg: number;
+  /** Opened again: back in the process, so not packed any more. */
+  openedKg: number;
+  /** Still in stock; below 0 when more was sent out than packed. */
+  leftKg: number;
+  contracts: string[];
 }
 
 export interface TraceabilityData {
@@ -94,6 +116,7 @@ export interface TraceabilityData {
   raw: TraceRaw[];
   lots: TraceLot[];
   peeling: TracePeeling[];
+  packed: TracePacked[];
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -106,7 +129,7 @@ export const kernelsKg = (s: TraceShelling): number => r2(s.wholesKg + s.piecesK
 /** `lost`: out of the process for good. `waiting`: not at the next step yet. `out`: where the finished kernels went. `missing`: recorded nowhere. */
 export type FlowKind = "lost" | "waiting" | "out" | "missing";
 export interface FlowBranch { key: string; label: string; kg: number; kind: FlowKind }
-export type FlowStageKey = "raw" | "cooked" | "shelled" | "into_borma" | "dried";
+export type FlowStageKey = "raw" | "cooked" | "shelled" | "into_borma" | "dried" | "packed" | "dispatched";
 export interface FlowStage {
   key: FlowStageKey;
   label: string;
@@ -117,11 +140,15 @@ export interface FlowStage {
 export interface TraceFlow {
   /** In order. "raw" is left out when no weighing is recorded, as for Lots of an uploaded workbook, and for a single Lot. */
   stages: FlowStage[];
-  /** After the last stage: packing, peeling. */
+  /** After the last stage, until something is packed: where the Borma sent the kernels. */
   out: FlowBranch[];
 }
 
-export function traceFlow(raw: readonly TraceRaw[], lots: readonly TraceLot[]): TraceFlow {
+/** Husk and loose rejection: what peeling and grading took out for good. */
+type PeelingOut = Pick<TracePeeling, "huskKg" | "rejectionKg">;
+
+/** `peeling` only where all of it belongs to what is shown (the factory or a run), never for a bin or a Lot. */
+export function traceFlow(raw: readonly TraceRaw[], lots: readonly TraceLot[], packed: readonly TracePacked[] = [], peeling: PeelingOut | null = null): TraceFlow {
   const rawKg = total(raw, (r) => r.netKg);
   const dust = total(raw, (r) => r.dustKg);
   const voids = total(raw, (r) => r.voidsKg);
@@ -132,8 +159,8 @@ export function traceFlow(raw: readonly TraceRaw[], lots: readonly TraceLot[]): 
   const gap = (l: TraceLot) => over0(kernelsKg(l.shelling) - l.borma.intoKg);
   const isMissing = (l: TraceLot) => l.status === "dried";
   const after = total(lots, (l) => l.borma.afterKg);
-  const packing = total(lots, (l) => l.borma.toPackingKg);
-  const peeling = total(lots, (l) => l.borma.toPeelingKg);
+  const toPacking = total(lots, (l) => l.borma.toPackingKg);
+  const toPeeling = total(lots, (l) => l.borma.toPeelingKg);
   const stages: FlowStage[] = [
     { key: "raw", label: "Raw cashew in", kg: rawKg, branches: [] },
     {
@@ -159,9 +186,25 @@ export function traceFlow(raw: readonly TraceRaw[], lots: readonly TraceLot[]): 
       branches: some(branch("moisture", "Moisture dried off", total(lots, (l) => l.borma.lossKg), "lost"), branch("in_oven", "In the Borma now", total(lots, (l) => l.borma.inOvenKg), "waiting")),
     },
   ];
+  if (packed.length > 0) {
+    const inPouches = total(packed, (p) => p.packedKg - p.openedKg);
+    const husk = peeling?.huskKg ?? 0;
+    const rejection = peeling?.rejectionKg ?? 0;
+    stages.push(
+      {
+        key: "packed", label: "Packed", kg: inPouches,
+        branches: some(
+          branch("husk", "Husk", husk, "lost"), branch("rejection", "Rejection sold loose", rejection, "lost"),
+          // The client's "WIP @ Color Sorter": his formula too, dried less what is accounted for.
+          branch("before_packing", "Not packed yet", over0(after - inPouches - husk - rejection), "waiting"),
+        ),
+      },
+      { key: "dispatched", label: "Dispatched", kg: total(packed, (p) => p.dispatchedKg), branches: some(branch("in_stock", "In stock", total(packed, (p) => Math.max(p.leftKg, 0)), "waiting")) },
+    );
+  }
   return {
     stages: rawKg > 0 ? stages : stages.slice(1),
-    out: some(branch("packing", "To packing", packing, "out"), branch("peeling", "To peeling", peeling, "out"), branch("no_destination", "No destination given", over0(after - packing - peeling), "missing")),
+    out: packed.length > 0 ? [] : some(branch("packing", "To packing", toPacking, "out"), branch("peeling", "To peeling", toPeeling, "out"), branch("no_destination", "No destination given", over0(after - toPacking - toPeeling), "missing")),
   };
 }
 
@@ -196,23 +239,28 @@ export interface TraceBinRow {
   kernelsKg: number;
   intoBormaKg: number;
   driedKg: number;
+  /** Pouches, less those opened again. */
+  packedKg: number;
+  dispatchedKg: number;
   rates: TraceRates;
 }
 
 /** The client's "Grading Output", a line per production bin, in the order they were first used. */
-export function traceBins(raw: readonly TraceRaw[], lots: readonly TraceLot[]): TraceBinRow[] {
+export function traceBins(raw: readonly TraceRaw[], lots: readonly TraceLot[], packed: readonly TracePacked[] = []): TraceBinRow[] {
   const first = new Map<string | null, string>();
-  for (const r of [...raw, ...lots]) {
+  for (const r of [...raw, ...lots, ...packed]) {
     const seen = first.get(r.factoryBin);
     if (seen === undefined || r.date < seen) first.set(r.factoryBin, r.date);
   }
   return [...first].sort((a, b) => a[1].localeCompare(b[1]) || (a[0] ?? "").localeCompare(b[0] ?? "")).map(([factoryBin]) => {
     const inBin = raw.filter((r) => r.factoryBin === factoryBin);
     const mine = lots.filter((l) => l.factoryBin === factoryBin);
+    const pouches = packed.filter((p) => p.factoryBin === factoryBin);
     return {
       factoryBin, lots: mine, rawKg: total(inBin, (r) => r.netKg), dustVoidsKg: total(inBin, (r) => r.dustKg + r.voidsKg),
       cookedKg: total(mine, (l) => l.cookedKg), shelledKg: total(mine, (l) => l.shelledKg), kernelsKg: total(mine, (l) => kernelsKg(l.shelling)),
-      intoBormaKg: total(mine, (l) => l.borma.intoKg), driedKg: total(mine, (l) => l.borma.afterKg), rates: traceRates(mine),
+      intoBormaKg: total(mine, (l) => l.borma.intoKg), driedKg: total(mine, (l) => l.borma.afterKg),
+      packedKg: total(pouches, (p) => p.packedKg - p.openedKg), dispatchedKg: total(pouches, (p) => p.dispatchedKg), rates: traceRates(mine),
     };
   });
 }
@@ -221,7 +269,7 @@ const kg = (n: number) => `${n.toLocaleString("en-US", { maximumFractionDigits: 
 const named = (codes: string[]) => (codes.length > 5 ? `${codes.slice(0, 5).join(", ")} and ${codes.length - 5} more` : codes.join(", "));
 
 /** Where two steps disagree, in words. Shown, never corrected. */
-export function traceIssues(raw: readonly TraceRaw[], lots: readonly TraceLot[]): { title: string; detail: string }[] {
+export function traceIssues(raw: readonly TraceRaw[], lots: readonly TraceLot[], packed: readonly TracePacked[] = []): { title: string; detail: string }[] {
   const out: { title: string; detail: string }[] = [];
   const cooked = total(lots, (l) => l.cookedKg);
   const ready = r2(total(raw, (r) => r.netKg - r.dustKg - r.voidsKg));
@@ -236,6 +284,11 @@ export function traceIssues(raw: readonly TraceRaw[], lots: readonly TraceLot[])
   list("Shelled more than was cooked", "Check the cooker log and the Shelling day record of Lot", (l) => l.shelledKg - l.cookedKg > TALLY_TOLERANCE_KG);
   list("Shelling and Borma don't tally", "Check the trolleys of Lot", (l) => l.tally === "short" || l.tally === "over" || l.tally === "material");
   list("Heavier after the Borma than before", "Kernels lose weight in the Borma. Check the trolley weights of Lot", (l) => l.borma.lossKg < 0);
+  // By production bin, as the client's sheet checks it: one bin's surplus must not hide behind another's kernels still waiting.
+  const overPacked = traceBins([], lots, packed).filter((b) => b.packedKg - b.driedKg > TALLY_TOLERANCE_KG).map((b) => b.factoryBin ?? "no bin");
+  if (overPacked.length > 0) out.push({ title: "Packed more than was dried", detail: `Check the pouches and the trolley weights of production bin: ${named(overPacked)}.` });
+  const oversent = packed.filter((p) => p.leftKg < 0);
+  if (oversent.length > 0) out.push({ title: "More sent out than was packed", detail: `Check the pouches of: ${named([...new Set(oversent.map((p) => `${p.product} in ${p.factoryBin}`))])}.` });
   return out;
 }
 
@@ -271,7 +324,7 @@ export function tracePeelingTotal(rows: readonly TracePeeling[]): Omit<TracePeel
   if (rows.length === 0) return null;
   const ids = Object.keys(rows[0]!.groups) as GradingGroupId[];
   return {
-    days: rows.reduce((n, r) => n + r.days, 0), machineInputKg: total(rows, (r) => r.machineInputKg), huskKg: total(rows, (r) => r.huskKg), gradedKg: total(rows, (r) => r.gradedKg),
+    days: rows.reduce((n, r) => n + r.days, 0), machineInputKg: total(rows, (r) => r.machineInputKg), huskKg: total(rows, (r) => r.huskKg), gradedKg: total(rows, (r) => r.gradedKg), rejectionKg: total(rows, (r) => r.rejectionKg),
     wipKg: total(rows, (r) => r.wipKg), manualKg: total(rows, (r) => r.manualKg), groups: Object.fromEntries(ids.map((id) => [id, total(rows, (r) => r.groups[id])])) as Record<GradingGroupId, number>,
   };
 }

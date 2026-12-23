@@ -17,7 +17,7 @@ import { useTraceability } from "../../state/productionBatches";
 import { GRADING_GROUPS } from "@anagroci/contract/domain/machinePeeling";
 import { traceBins, traceFlow, traceIssues, tracePeelingTotal, traceRates, type FlowStageKey, type TracePeeling, type TraceabilityData } from "@anagroci/contract/domain/traceability";
 
-const ICON: Record<FlowStageKey, string> = { raw: "local_shipping", cooked: "skillet", shelled: "construction", into_borma: "mode_heat", dried: "check_circle" };
+const ICON: Record<FlowStageKey, string> = { raw: "local_shipping", cooked: "skillet", shelled: "construction", into_borma: "mode_heat", dried: "check_circle", packed: "package_2", dispatched: "outbound" };
 
 function Section({ title, hint, action, children }: { title: string; hint: string; action?: ReactNode; children: ReactNode }) {
   return (
@@ -44,7 +44,7 @@ export function TraceabilityPage() {
     <div className="space-y-5">
       <PageHeader
         kicker="Production" title="Traceability" actions={<ProductionFactorySwitcher />}
-        lede="Follow the cashew from the raw nuts that came in to the dried kernels: how much reached each step, and where the rest went."
+        lede="Follow the cashew from the raw nuts that came in to the pouches sent out: how much reached each step, and where the rest went."
       />
       {error && <p role="alert" className="text-[13px] text-danger-700">{error}</p>}
       {!data && !error && <p className="text-[13px] text-warmstone-500">Loading…</p>}
@@ -65,11 +65,12 @@ function Overview({ data }: { data: TraceabilityData }) {
   const inBin = <T extends { factoryBin: string | null }>(rows: T[]) => rows.filter((r) => !bin || r.factoryBin === bin);
   const raw = inBin(inRun(data.raw));
   const lots = inBin(inRun(data.lots));
-  const bins = traceBins(inRun(data.raw), inRun(data.lots));
-  const flow = traceFlow(raw, lots);
-  const issues = traceIssues(raw, lots);
-  const { wholesPct } = traceRates(lots);
+  const packed = inBin(inRun(data.packed));
+  const bins = traceBins(inRun(data.raw), inRun(data.lots), inRun(data.packed));
   const peeling = bin ? null : tracePeelingTotal(inRun(data.peeling));
+  const flow = traceFlow(raw, lots, packed, peeling);
+  const issues = traceIssues(raw, lots, packed);
+  const { wholesPct } = traceRates(lots);
   const first = flow.stages[0]!;
 
   return (
@@ -91,7 +92,7 @@ function Overview({ data }: { data: TraceabilityData }) {
 
       {flow.stages.every((s) => s.kg === 0) ? <EmptyState title="Nothing to trace yet" hint="The page fills in once a load is weighed in or a Lot is cooked." /> : (
         <>
-          <div className="grid gap-3 grid-cols-2 lg:grid-cols-5">
+          <div className={`grid gap-3 grid-cols-2 ${flow.stages.length > 5 ? "lg:grid-cols-4" : "lg:grid-cols-5"}`}>
             {flow.stages.map((s) => (
               <StatBlock
                 key={s.key} icon={ICON[s.key]} label={s.label} value={formatTonnes(s.kg)}

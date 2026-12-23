@@ -28,12 +28,12 @@ export function LotTracePage() {
           {lot.cookedKg > 0 && (
             <Card>
               <div className="px-5 pt-4 pb-3 border-b border-warmstone-100"><CardTitle>Where this Lot went</CardTitle></div>
-              <div className="px-5 pt-4 pb-5"><FlowDiagram flow={traceFlow([], [lot])} /></div>
+              <div className="px-5 pt-4 pb-5"><FlowDiagram flow={traceFlow([], [lot], data.packed.filter((p) => p.lotCode === lot.code))} /></div>
             </Card>
           )}
           <Card>
             <div className="px-5 pt-4 pb-3 border-b border-warmstone-100"><CardTitle>Step by step</CardTitle></div>
-            <div className="p-5"><LotJourney lot={lot} raw={data.raw} /></div>
+            <div className="p-5"><LotJourney lot={lot} raw={data.raw} packed={data.packed} /></div>
           </Card>
         </>
       )}

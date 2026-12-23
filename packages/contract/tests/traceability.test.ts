@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { traceBins, traceFlow, traceIssues, traceRates, traceTimeline, type TraceLot, type TraceRaw } from "../src/domain/traceability.js";
+import { traceBins, traceFlow, traceIssues, traceRates, traceTimeline, type TraceLot, type TracePacked, type TraceRaw } from "../src/domain/traceability.js";
 
 const raw = (v: Partial<TraceRaw> = {}): TraceRaw => ({ runCode: "R1", factoryBin: "ANA-02", date: "2026-06-05", loadId: "RR-1", btmNo: "1", warehouseBin: "BIN-02", netKg: 0, dustKg: 0, voidsKg: 0, netKnown: true, ...v });
 const lot = (v: Partial<TraceLot> = {}): TraceLot => ({
@@ -15,6 +15,26 @@ const ana02 = lot({
   status: "dried", cookedKg: 531407.45, shelledKg: 531407.45,
   shelling: { wholesKg: 136177.4, piecesKg: 4579.3, rejectionKg: 1548.9, oilKg: 1877.5, blackRejectionKg: 2185.5, shellDustKg: 7971.11, shellKg: 377067.74 },
   borma: { trolleys: 1, intoKg: 144183.1, inOvenKg: 0, afterKg: 136160, lossKg: 8023.1, toPackingKg: 128780, toPeelingKg: 7380 },
+});
+
+const pouches = (v: Partial<TracePacked>): TracePacked => ({ runCode: "R1", factoryBin: "ANA-02", lotCode: null, date: "2026-06-10", product: "BK_Wholes · 20 kg pouch", pouches: 0, packedKg: 0, dispatchedKg: 0, openedKg: 0, leftKg: 0, contracts: [], ...v });
+
+describe("packing in the traceability flow", () => {
+  const packed = [pouches({ packedKg: 1000, dispatchedKg: 600, openedKg: 100, leftKg: 300 })];
+  const dried = lot({ borma: { ...ana02.borma, afterKg: 1200 } });
+
+  it("adds Packed and Dispatched, and what is still between the Borma and the pouches", () => {
+    const f = traceFlow([], [dried], packed, { huskKg: 50, rejectionKg: 30 });
+    expect(f.out).toEqual([]);
+    expect(f.stages.slice(-2).map((s) => [s.key, s.kg, ...s.branches.map((b) => `${b.key} ${b.kg}`)])).toEqual([["packed", 900, "husk 50", "rejection 30", "before_packing 220"], ["dispatched", 600, "in_stock 300"]]);
+  });
+
+  it("lists a bin that packed more than it dried, even when the factory as a whole did not", () => {
+    const other = lot({ code: "ANG26F20", factoryBin: "ANA-05A", borma: { ...ana02.borma, afterKg: 5000 } });
+    const over = [pouches({ packedKg: 1300, dispatchedKg: 1400, leftKg: -100 })];
+    expect(traceIssues([], [dried, other], over).map((i) => i.title)).toEqual(expect.arrayContaining(["Packed more than was dried", "More sent out than was packed"]));
+    expect(traceIssues([], [dried, other], packed).map((i) => i.title)).not.toContain("Packed more than was dried");
+  });
 });
 
 describe("the traceability flow", () => {
