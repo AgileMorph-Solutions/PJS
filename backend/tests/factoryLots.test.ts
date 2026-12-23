@@ -34,6 +34,8 @@ async function cleanup() {
   await prisma.lotEntry.deleteMany({ where: atLot });
   await prisma.shellingDay.deleteMany({ where: atLot });
   await prisma.lotCookRun.deleteMany({ where: atLot });
+  await prisma.packedOut.deleteMany({ where: { packed: { batch: { warehouse: SITE } } } });
+  await prisma.packedLine.deleteMany({ where: { batch: { warehouse: SITE } } });
   await prisma.factoryLot.deleteMany({ where: { batch: { warehouse: SITE } } });
   await prisma.truckMovement.deleteMany({ where: { warehouse: SITE } });
   await prisma.boilerReading.deleteMany({ where: { warehouse: SITE } });

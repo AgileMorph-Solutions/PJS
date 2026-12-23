@@ -130,7 +130,15 @@ describe("starting a Lot, its kg from the cooker log (client, Dec 2026)", () => 
   it("takes the adjusted quantity out of the silos with the rest (the Excel shells it too: ANG26E02 14,003 kg)", () => {
     const f = lotCookFigures([{ date: "2026-05-11", sizes: {}, adjustedKg: "801" }], [{ date: "2026-05-11", size: "A", kg: "3680" }]);
     expect(f).toMatchObject({ totalKg: 4481, adjustedKg: 801 });
-    expect(f.cookDays).toEqual([{ date: "2026-05-11", sizes: expect.objectContaining({ A: 3680 }), cookedKg: 3680, adjustedKg: 801 }]);
+    expect(f.cookDays).toEqual([{ date: "2026-05-11", sizes: expect.objectContaining({ A: 3680 }), cookedKg: 3680, adjustedKg: 801, gates: {} }]);
+  });
+
+  it("carries each size's gates onto its silo stock line, once a load is stopped", () => {
+    const load = (date: string, size: string, gate: string) => ({ date, size, kg: "800", gate });
+    const { cookDays } = lotCookFigures([], [load("2026-12-11", "Ap", "2"), load("2026-12-11", "Ap", "1"), load("2026-12-11", "Ap", "2"), load("2026-12-11", "AB", "3"), load("2026-12-11", "B", ""), load("2026-12-12", "Ap", "3")]);
+    const lines = siloStockLines([{ date: "2026-12-10", batchCode: "R", factoryBin: null, kg: 9000 }], cookDays.map((d) => ({ ...d, batchCode: "R", lotCode: "L", factoryBin: null })));
+    // Size B is still cooking: no gate yet. The next day's gate stays on its own line.
+    expect(lines.map((l) => l.gates)).toEqual([{}, { Ap: ["1", "2"], AB: ["3"] }, { Ap: ["3"] }]);
   });
 
   it("uses an uploaded report's sizes when there is no cooker log, as the May to July Lots", () => {

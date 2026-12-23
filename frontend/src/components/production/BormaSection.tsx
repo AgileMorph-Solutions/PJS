@@ -7,6 +7,7 @@ import { NextStep } from "./NextStep";
 import { StepCard } from "./StepCard";
 import { openEntries } from "./OpenEntries";
 import { PRODUCTION_PAGE_SIZE, grouped, inDetails, kgCol, numCol, pctCol, textCol } from "./columns";
+import { LotTallyCard, LotsTallyTable, lotTally } from "./BormaTally";
 import { DataTable, type Column } from "../ui/DataTable";
 import { Pill } from "../ui/Pill";
 import { BORMA_MATERIALS, BORMA_OVENS, bormaBlocks, bormaOvens, bormaRejectionKg, qc8Averages, type BormaBlock, type BormaOvenRow, type MaterialKg } from "@anagroci/contract/domain/borma";
@@ -21,7 +22,7 @@ const CHECK_TONE: Record<CoolingCheckState, string> = { not_checked: "system", w
  * Phase 6, the Borma ovens, as the client's files record it: each trolley weighed before and after (18. Borma Loss Tally
  * Sheet), each oven run (20. Borma Machine Monitoring), QC-8 after it (14. Final Borma Output Analysis), and the reports
  * worked out from them: 18's Packing, Peeling and Final report, 18 and 20's summary per Borma, 14's averages per Lot, and
- * 8. Borma Process Report.
+ * 8. Borma Process Report. Above them, the Lot's trolleys are tallied with what Shelling recorded (BormaTally).
  */
 export function BormaSection({ data, can, onChanged }: { data: BatchLots; can: LotPermissions; onChanged: () => void }) {
   const [pickedCode, setPickedCode] = useState<string | null>(null);
@@ -34,11 +35,16 @@ export function BormaSection({ data, can, onChanged }: { data: BatchLots; can: L
   const running = lot ? openEntries(lot, "borma_run").length : 0;
   const done = lot?.status === "dried" && waiting.length === 0;
 
+  // Kernels out of Shelling that no trolley has taken in yet.
+  const tally = lot ? lotTally(lot) : null;
+  const toGoIn = tally?.state === "left" ? -tally.total.differenceKg : 0;
+
   const nextText = !lot ? "Nothing to dry yet. A Lot arrives here once its day record is entered in Shelling."
     : can.canReview && waiting.length > 0 ? `Next: approve or reject the QC-8 sample${waiting.length === 1 ? "" : "s"} waiting for you on Lot ${lot.code}.`
     : lot.borma.trolleys === 0 ? `Next: in step 1, record each trolley of Lot ${lot.code} as it goes into the Borma: empty, then with its kernels.`
     : inOven > 0 ? `${inOven} trolley${inOven === 1 ? " is" : "s are"} in the Borma. Next: weigh ${inOven === 1 ? "it" : "each"} when ${inOven === 1 ? "it comes" : "they come"} out, in step 1.`
     : lot.bormaCheck === "wait" ? `QC-8 sent Lot ${lot.code} back to the Borma. Next: run it again, then the QFS Officer takes a new sample in step 3.`
+    : lot.bormaCheck === "not_checked" && toGoIn > 0 ? `${formatKg(toGoIn)} of Lot ${lot.code} is still to go into the Borma. Next: record its trolleys in step 1. If they are all in, the QFS Officer takes a sample in step 3 (QC-8).`
     : lot.bormaCheck === "not_checked" ? `Next: in step 3, the QFS Officer takes a sample of Lot ${lot.code} after the Borma (QC-8).`
     : done ? `Lot ${lot.code} is dried. ${formatKg(lot.borma.toPacking)} went to packing and ${formatKg(lot.borma.toPeeling)} to peeling.`
     : `Nothing for you to do on Lot ${lot.code} right now.`;
@@ -53,6 +59,7 @@ export function BormaSection({ data, can, onChanged }: { data: BatchLots; can: L
         <>
           <LotPicker lots={lots} value={lot.code} onChange={setPickedCode} kg={(l) => `${formatKg(l.shelledKg)} shelled`} />
           <h3 className="flex items-center gap-2 text-[15px] font-bold text-warmstone-900">Lot {lot.code}{lot.factoryBin && ` · Bin ${lot.factoryBin}`} · {formatKg(lot.borma.beforeKg)} into the Borma <LotStatusPill status={lot.status} /></h3>
+          <LotTallyCard lot={lot} />
           <StepCard n={1} title="Trolleys, before and after the Borma" status={`${lot.borma.trolleys} trolley${lot.borma.trolleys === 1 ? "" : "s"}${inOven ? ` · ${inOven} in the Borma` : ""}`} active={lot.borma.trolleys === 0 || inOven > 0} done={lot.borma.trolleys > 0 && inOven === 0}>
             <EntryList kind="borma_trolley" lot={lot} runLoads={runLines} can={can} onChanged={onChanged} />
           </StepCard>
@@ -72,6 +79,9 @@ export function BormaSection({ data, can, onChanged }: { data: BatchLots; can: L
       )}
       <StepCard n={5} title="Borma process report" status="Every Lot, worked out by the app from the trolleys" active={false} done={false}>
         <BormaProcessReport lots={lots.filter((l) => l.borma.trolleys > 0)} />
+      </StepCard>
+      <StepCard n={6} title="Shelling to Borma, every Lot" status="Worked out by the app from the Shelling day records and the trolleys" active={false} done={false}>
+        <LotsTallyTable lots={lots} />
       </StepCard>
     </div>
   );

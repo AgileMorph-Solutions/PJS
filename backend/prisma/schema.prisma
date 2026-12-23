@@ -2482,6 +2482,7 @@ model ProductionBatch {
   takeOuts     ProductionBinTakeOut[]
   peelingDays  PeelingDay[]
   machinePeelingDays MachinePeelingDay[]
+  packedLines  PackedLine[]
 
   @@unique([warehouse, name])
   @@index([warehouse])
@@ -2796,6 +2797,7 @@ model FactoryLot {
   runs         LotCookRun[]
   entries      LotEntry[]
   shellingDays ShellingDay[]
+  packedLines  PackedLine[]
 
   @@index([batchCode])
 }
@@ -2952,6 +2954,48 @@ model PeelingDay {
   @@index([batchCode])
 }
 
+/// Pouches packed (stage 7, 21 Dec 2026): a line of the client's Packing Traceability. Recorded in a
+/// run, by production bin as his lines are. Kg, stock left and age are worked out (contract domain/packing.ts), never stored.
+model PackedLine {
+  id           Int         @id @default(autoincrement())
+  batchCode    String
+  batch        ProductionBatch @relation(fields: [batchCode], references: [code], onDelete: Restrict)
+  date         String
+  /// The material code of contract data/packingProducts.ts.
+  productCode  String
+  /// A contract PackingSource: where the kernels came from.
+  source       String
+  factoryBin   String
+  /// Null when the pouches mix several Lots.
+  lotCode      String?
+  lot          FactoryLot? @relation(fields: [lotCode], references: [code], onDelete: Restrict)
+  pouches      Int
+  createdById  String
+  createdBy    User        @relation("PackedLineAuthor", fields: [createdById], references: [id])
+  createdAt    DateTime    @default(now())
+  outs         PackedOut[]
+
+  @@index([batchCode])
+  @@index([lotCode])
+}
+
+/// Pouches leaving a packed line: on a contract, or opened and back into the process.
+model PackedOut {
+  id          Int        @id @default(autoincrement())
+  packedId    Int
+  packed      PackedLine @relation(fields: [packedId], references: [id], onDelete: Restrict)
+  /// A contract PackedOutKind.
+  kind        String
+  /// Only on a dispatch.
+  contractNo  String?
+  pouches     Int
+  createdById String
+  createdBy   User       @relation("PackedOutAuthor", fields: [createdById], references: [id])
+  createdAt   DateTime   @default(now())
+
+  @@index([packedId])
+}
+
 // ── User management ───────────────────────────────────────────────────────
 // Roles and who-may-write-what live in packages/contract's roles.ts; only identity, scope and the
 // approval workflow's own records live here.
@@ -3026,6 +3070,8 @@ model User {
   shellingDays            ShellingDay[]                  @relation("ShellingDayAuthor")
   truckMovements          TruckMovement[]                @relation("TruckMovementAuthor")
   boilerReadings          BoilerReading[]                @relation("BoilerReadingAuthor")
+  packedLines             PackedLine[]                   @relation("PackedLineAuthor")
+  packedOuts              PackedOut[]                    @relation("PackedOutAuthor")
   peelingDays             PeelingDay[]                   @relation("PeelingDayAuthor")
   machinePeelingDays      MachinePeelingDay[]            @relation("MachinePeelingDayAuthor")
   workbookUploads         ProductionWorkbookUpload[]     @relation("WorkbookUploader")

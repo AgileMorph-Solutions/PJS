@@ -4,7 +4,7 @@
  * log's settings are the record of the cook. Source: the client's "Production module" document
  * (Oct 2026), Phase 3, and docs/Production/6. Cooking Process Report (Sheet1).
  */
-import { SILO_SIZES, SILO_SIZE_KEYS, isSiloSize, siloFromWord, siloLabel, sizesTotal, type SiloSize, type SizeValues } from "./calibration.js";
+import { SILO_SIZES, SILO_SIZE_KEYS, isSiloSize, siloFromWord, siloLabel, sizesTotal, type SiloSize, type SizeValues, type SizeGates } from "./calibration.js";
 
 const num = (v: string | undefined | null): number | null => {
   const t = (v ?? "").trim();
@@ -205,6 +205,8 @@ export interface CookDay {
   /** All the kg cooked that day, sizes added up (a load with no size counts here too, so the total never loses it). */
   cookedKg: number;
   adjustedKg: number;
+  /** The gates each size's loads went into their cooling silo by, in order; no key for a size with none yet (asked at Stop). */
+  gates: SizeGates;
 }
 
 export interface LotCookFigures {
@@ -243,13 +245,18 @@ export function lotCookFigures(runs: { date: string; sizes: SizeValues; adjusted
     : [];
   // Per day, from the same rows as the totals above, so the silo stock report can't disagree with the Lot.
   const out = fromLog
-    ? loads.map((l) => ({ date: l.date, size: sizeOf(l.size), kg: num(l.kg) || 0, adjusted: 0 }))
-    : runs.flatMap((r) => SILO_SIZE_KEYS.map((k) => ({ date: r.date, size: k as SiloSize | null, kg: num(r.sizes[k]) || 0, adjusted: 0 })));
-  out.push(...runs.map((r) => ({ date: r.date, size: null, kg: 0, adjusted: num(r.adjustedKg) || 0 })));
+    ? loads.map((l) => ({ date: l.date, size: sizeOf(l.size), kg: num(l.kg) || 0, adjusted: 0, gate: l.gate || "" }))
+    : runs.flatMap((r) => SILO_SIZE_KEYS.map((k) => ({ date: r.date, size: k as SiloSize | null, kg: num(r.sizes[k]) || 0, adjusted: 0, gate: "" })));
+  out.push(...runs.map((r) => ({ date: r.date, size: null, kg: 0, adjusted: num(r.adjustedKg) || 0, gate: "" })));
   const cookDays = [...new Set(out.map((o) => o.date))].sort().map((date) => {
     const day = out.filter((o) => o.date === date);
     const sizes = Object.fromEntries(SILO_SIZE_KEYS.map((k) => [k, kg2(day.filter((o) => o.size === k).reduce((n, o) => n + o.kg, 0))])) as Record<SiloSize, number>;
-    return { date, sizes, cookedKg: kg2(day.reduce((n, o) => n + o.kg, 0)), adjustedKg: kg2(day.reduce((n, o) => n + o.adjusted, 0)) };
+    const gates: SizeGates = {};
+    for (const k of SILO_SIZE_KEYS) {
+      const used = [...new Set(day.filter((o) => o.size === k && o.gate).map((o) => o.gate))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+      if (used.length > 0) gates[k] = used;
+    }
+    return { date, sizes, gates, cookedKg: kg2(day.reduce((n, o) => n + o.kg, 0)), adjustedKg: kg2(day.reduce((n, o) => n + o.adjusted, 0)) };
   }).filter((d) => d.cookedKg > 0 || d.adjustedKg > 0);
   return {
     sizes, source: fromLog ? "cooker_log" : typedAny ? "cooking_report" : "none",
