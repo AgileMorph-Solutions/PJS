@@ -5,6 +5,6 @@ import { traceability } from "../services/production/traceability.js";
 import { siteFor } from "./productionBatches.js";
 
 export async function traceabilityRoutes(app: FastifyInstance) {
-  const watchers = { preHandler: requireRole("admin", "production_incharge", "factory_manager", "qfs_officer") };
+  const watchers = { preHandler: requireRole("admin", "production_incharge", "factory_manager") };
   app.get("/api/production/traceability", watchers, async (req) => traceability(await siteFor(req)));
 }
