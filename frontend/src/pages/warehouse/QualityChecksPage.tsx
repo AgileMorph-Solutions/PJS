@@ -20,7 +20,7 @@ import { AllWarehousesNote } from "../../components/AllWarehousesNote";
 import { api } from "../../repository/api";
 import { useMe } from "../../state/AuthContext";
 import { useLiveVersion } from "../../state/LiveUpdates";
-import { QUALITY_CHECK_TAKERS, canRunProduction, seesOnlyQualityChecks } from "@anagroci/contract/data/roles";
+import { QUALITY_CHECK_TAKERS, canOpenProductionPages, canRunProduction, seesOnlyQualityChecks } from "@anagroci/contract/data/roles";
 import { TruckQualityForm } from "../../components/quality/TruckQualityForm";
 import { ProductionCheckForm } from "../../components/quality/ProductionCheckForm";
 
@@ -114,7 +114,9 @@ export function QualityChecksPage() {
         title="Quality checks"
         lede={canTake
           ? "Every quality check at this warehouse, by the section it comes from. Each one you send waits for approval before it counts."
-          : "Every quality check at this warehouse, by the section it comes from: what the QFS Officer still has to measure, and what is waiting for your approval."}
+          : role === "branch_manager"
+            ? "Every quality check at this warehouse, by the section it comes from: what the QFS Officer still has to measure, and what is waiting for approval."
+            : "Every quality check at this warehouse, by the section it comes from: what the QFS Officer still has to measure, and what is waiting for your approval."}
       />
 
       {site.all && mayTake && <AllWarehousesNote toAdd="fill in or approve a check" />}
@@ -175,8 +177,9 @@ export function QualityChecksPage() {
  * Warehouse Incharge or an Admin, the page its record lives on, where they can also enter it directly: those pages are
  * theirs, so the QFS Officer, who fills it in here, gets no link to them.
  */
-function openOf(link: QualityCheckLink, siteSlug: string, editsDirectly: boolean): { href: string; label: string } | null {
+function openOf(link: QualityCheckLink, siteSlug: string, editsDirectly: boolean, opensProduction: boolean): { href: string; label: string } | null {
   if (link.kind === "receipt") return { href: `/${siteSlug}/receipts/${encodeURIComponent(link.receiptId)}`, label: "Open the truck" };
+  if (!opensProduction && (link.kind === "load" || link.kind === "run")) return null;
   if (link.kind === "load") return { href: `/production/runs/${encodeURIComponent(link.runCode)}/loads/${encodeURIComponent(link.loadId)}?step=${link.point === "issue" ? "issue" : "moisture"}`, label: "Open the load" };
   if (link.kind === "run") return link.loadId
     ? { href: `/production/runs/${encodeURIComponent(link.runCode)}/loads/${encodeURIComponent(link.loadId)}`, label: "Open the load" }
@@ -197,8 +200,9 @@ function CheckRow({ item, siteSlug, showWarehouse = false, canTake, canApprove, 
   onSaved: () => void;
 }) {
   // An Admin's (or the Production Incharge's) own production check counts as saved; a QFS Officer's waits for approval.
-  const canApproveProduction = canRunProduction(useMe().role);
-  const target = linksOut ? openOf(item.link, siteSlug, canApprove) : null;
+  const me = useMe();
+  const canApproveProduction = canRunProduction(me.role);
+  const target = linksOut ? openOf(item.link, siteSlug, canApprove, canOpenProductionPages(me.role, me.warehouseType)) : null;
   const info = QUALITY_SECTIONS[item.section];
   // Every check still to take opens its form here: a truck's readings, a drying round, a transfer lot, a production load (again
   // after a rejection), and production's silo and QC-4 to QC-8 checks.

@@ -9,14 +9,19 @@
 import type { WarehouseType } from "./warehouseTypes.js";
 
 export type Role =
-  | "admin" | "warehouse_incharge" | "branch_manager" | "qfs_officer"
+  | "admin" | "branch_manager" | "warehouse_incharge" | "qfs_officer" | "price_approver"
   | "production_incharge" | "factory_manager";
 
+/**
+ * In the order of the hierarchy (user, 24 Dec 2026): Admin → Branch Manager → Warehouse Incharge → QFS Officer, with Price
+ * Approval at the QFS Officer's level. The order is who oversees whom, not who may write more: the Branch Manager mostly reads.
+ */
 export const ROLES: { value: Role; label: string }[] = [
   { value: "admin", label: "Admin" },
-  { value: "warehouse_incharge", label: "Warehouse Incharge" },
   { value: "branch_manager", label: "Branch Manager" },
+  { value: "warehouse_incharge", label: "Warehouse Incharge" },
   { value: "qfs_officer", label: "QFS Officer" },
+  { value: "price_approver", label: "Price Approval" },
   { value: "production_incharge", label: "Production Incharge" },
   { value: "factory_manager", label: "Factory Manager" },
 ];
@@ -50,12 +55,15 @@ export interface RoleForm {
   title: string;
   role: Role;
   stages: FormStageFields[];
+  /** No longer filled in by anyone. Kept so the submissions already sent on it still open, and one still waiting can be decided. */
+  retired?: boolean;
 }
 
 /**
  * Forms that need Warehouse Incharge approval before their values touch the stage tables.
  *
- * bm-reception: Sept-30 clarification — the Branch Manager enters these after unloading. Lot
+ * bm-reception (retired 24 Dec 2026, user: the Warehouse Incharge enters the reception details, the Branch Manager reads
+ * them): Sept-30 clarification — the Branch Manager entered these after unloading. Lot
  * Number, GROSS WT KGS and NET WT KGS used to be here too; the Oct 2026 team feedback made them
  * system-produced (Lot issued on quality pass; weights calculated from the weighbridge readings —
  * see stages.ts n-lot and domain/receiptMath.ts), so nobody types them.
@@ -66,11 +74,12 @@ export const ROLE_FORMS: RoleForm[] = [
     id: "bm-reception",
     title: "Branch Manager — reception details",
     role: "branch_manager",
+    retired: true,
     stages: [
       { stageId: "n-gate", labels: ["VEHICLE NO."] },
       { stageId: "n-verify", labels: ["SUPPLIERS NAME", "LBA CODE", "FICHE"] },
-      // PRICE left this form (Oct 2026): the Branch Manager sets it directly (canSetPrice below), because the Warehouse
-      // Incharge who approves this form may no longer see prices.
+      // PRICE left this form (Oct 2026), because the Warehouse Incharge who approves it may no longer see prices: it is set
+      // directly instead (canSetPrice below).
     ],
   },
   {
@@ -119,11 +128,12 @@ type FieldRef = readonly [stageId: string, label: string];
 
 /** The money on a truck: the negotiated price per kg and the amount it comes to (price × paid weight). */
 export const PRICE_FIELDS: readonly FieldRef[] = [["n-grn", "PRICE"], ["n-grn", "AMOUNT"]];
+const isPriceField = (stageId: string, label: string) => PRICE_FIELDS.some(([s, l]) => s === stageId && l === label);
 
 /**
  * Fields a role may neither see nor write (Oct 2026 client change: "hide price/amount from the Warehouse In-Charge and show them
  * to the Branch Manager"). The server strips them from every response to that role and refuses its writes to them; the screens
- * leave them out. Admin, Branch Manager and QFS Officer are not limited here (QFS Officers never see the GRN step's form anyway).
+ * leave them out. No other role is limited here (QFS Officers never see the GRN step's form anyway).
  */
 export const HIDDEN_FIELDS: Partial<Record<Role, readonly FieldRef[]>> = { warehouse_incharge: PRICE_FIELDS };
 
@@ -145,32 +155,52 @@ export function redactStageData<T extends Record<string, Record<string, string>>
   return out as T;
 }
 
-/** Who sets the price, directly and with no approval step: the Branch Manager who negotiated it, and Admin. */
+/**
+ * Who sets the price, directly and with no approval step: Price Approval, whose only write in the app this is, and Admin. It was
+ * the Branch Manager's until 24 Dec 2026 (user), who still sees it.
+ */
 export function canSetPrice(role: Role): boolean {
-  return role === "branch_manager" || role === "admin";
+  return role === "price_approver" || role === "admin";
+}
+
+/**
+ * Who makes and changes delivery plans: the Branch Manager (user, 24 Dec 2026: "create delivery plans and monitor deliveries"),
+ * and the Warehouse Incharge and Admin as before.
+ */
+export function canManageDeliveryPlans(role: Role): boolean {
+  return role === "admin" || role === "branch_manager" || role === "warehouse_incharge";
+}
+
+/** Who reads the warehouse's dashboard figures (supplier totals, pending trucks): the Branch Manager too, since 24 Dec 2026. */
+export function canReadDashboard(role: Role): boolean {
+  return role === "admin" || role === "branch_manager" || role === "warehouse_incharge";
 }
 
 /**
  * Who may read the warehouse-wide feeds a receipt page shows beside the truck: delivery plans, drying rounds and the linked
- * records. The Branch Manager and QFS Officer see their receipts only (backend auth/policy.ts, which is the real gate and is
- * tested against this), so their pages don't ask: every such request would come back 403.
+ * records. The Branch Manager monitors them and Price Approval reads them beside the price (24 Dec 2026). The QFS Officer sees
+ * the truck only (backend auth/policy.ts, which is the real gate and is tested against this), so their pages don't ask: every
+ * such request would come back 403.
  */
 export function canReadWarehouseFeeds(role: Role): boolean {
-  return role === "admin" || role === "warehouse_incharge";
+  return role === "admin" || role === "warehouse_incharge" || role === "branch_manager" || role === "price_approver";
 }
 
-/** Admin and Warehouse Incharge are top of the hierarchy: their stage edits apply immediately (except fields hidden from them). */
+/** Admin and Warehouse Incharge enter the reception record: their stage edits apply immediately (except fields hidden from them). */
 export function canWriteStageDirectly(role: Role): boolean {
   return role === "admin" || role === "warehouse_incharge";
 }
 
 /**
- * Who may change a value once it is recorded (22 Nov 2026): Admin and the Warehouse Incharge. Everyone else — the Branch
- * Manager, the QFS Officer — fills an empty field only. To correct what is already there they ask the Incharge or an Admin,
- * who changes it in the app, where the change is logged under their name. Letting anyone rewrite a recorded value would let
- * the data be quietly changed after the fact.
+ * Who may change a value once it is recorded (22 Nov 2026): Admin and the Warehouse Incharge. Everyone else (the QFS Officer)
+ * fills an empty field only. To correct what is already there they ask the Incharge or an Admin, who changes it in the app,
+ * where the change is logged under their name. Letting anyone rewrite a recorded value would let the data be quietly changed
+ * after the fact.
+ *
+ * A price is Price Approval's own field (24 Dec 2026), so they correct it too, until the GRN locks the record (recordLock.ts).
  */
-export function canChangeRecordedValue(role: Role): boolean {
+export function canChangeRecordedValue(role: Role, stageId: string, label: string): boolean {
+  if (isPriceField(stageId, label)) return canSetPrice(role);
   return canWriteStageDirectly(role);
 }
 
@@ -197,8 +227,8 @@ export const QUALITY_CHECK_TAKERS: readonly Role[] = ["admin", "qfs_officer"];
 export const QUALITY_ONLY_ROLES: readonly Role[] = ["qfs_officer"];
 export const seesOnlyQualityChecks = (role: Role): boolean => QUALITY_ONLY_ROLES.includes(role);
 
-/** Who opens the Quality checks page. */
-export const QUALITY_CHECK_VIEWERS: readonly Role[] = ["admin", "qfs_officer", "warehouse_incharge"];
+/** Who opens the Quality checks page. The Branch Manager reads it (24 Dec 2026: "monitor … quality information"). */
+export const QUALITY_CHECK_VIEWERS: readonly Role[] = ["admin", "branch_manager", "warehouse_incharge", "qfs_officer"];
 
 /** A value someone tried to change after it was recorded. */
 export interface RecordedConflict {
@@ -235,9 +265,9 @@ export function withoutUnchanged(current: StageValues, incoming: Record<string, 
   return out;
 }
 
-/** Who can change this field once recorded: the Incharge doesn't see prices, so a price is an Admin's to change. */
+/** Who can change this field once recorded, by name (canChangeRecordedValue). */
 export function whoChangesRecorded(stageId: string, label: string): string {
-  return canSeeField("warehouse_incharge", stageId, label) ? "the Warehouse Incharge or an Admin" : "an Admin";
+  return isPriceField(stageId, label) ? "Price Approval or an Admin" : "the Warehouse Incharge or an Admin";
 }
 
 /**
@@ -255,7 +285,9 @@ export function submitAgainBlocker(earlier: readonly { status: string }[]): stri
 /** The plain refusal: which values are already recorded, as what, and whom to ask. */
 export function recordedValueMessage(conflicts: readonly RecordedConflict[]): string {
   const what = conflicts.map((c) => `${c.label} (${c.recorded})`).join(", ");
-  const who = conflicts.some((c) => whoChangesRecorded(c.stageId, c.label) === "an Admin") ? "an Admin" : "the Warehouse Incharge or an Admin";
+  const owners = new Set(conflicts.map((c) => whoChangesRecorded(c.stageId, c.label)));
+  // A price and another field together have no one owner but the Admin.
+  const who = owners.size === 1 ? [...owners][0] : "an Admin";
   return `Already recorded: ${what}. Once a value is entered it can only be changed by ${who} — ask them to change it.`;
 }
 
@@ -341,7 +373,7 @@ export function canOpenProductionPages(role: Role, warehouseType: WarehouseType 
 }
 
 export function formForRole(role: Role): RoleForm | undefined {
-  return ROLE_FORMS.find((f) => f.role === role);
+  return ROLE_FORMS.find((f) => f.role === role && !f.retired);
 }
 
 export function formById(id: string): RoleForm | undefined {

@@ -13,7 +13,8 @@ import { SiteSwitcher } from "../../components/SiteSwitcher";
 import { useDeliveryPlans, useTracking } from "../../state/TrackingContext";
 import { useSite, useSiteNameOf, useSwitchSite } from "../../state/SiteContext";
 import { AllWarehousesNote } from "../../components/AllWarehousesNote";
-import { useCanEditDirectly } from "../../state/AuthContext";
+import { useMe } from "../../state/AuthContext";
+import { canManageDeliveryPlans } from "@anagroci/contract/data/roles";
 import { api } from "../../repository/api";
 import { DeliveryPlanForm, emptyPlanForm } from "../../components/receipt/DeliveryPlanForm";
 import type { DeliveryPlan } from "../../types/receipt";
@@ -40,7 +41,7 @@ export function DeliveryPlansPage() {
   const site = useSite();
   const switchSite = useSwitchSite();
   // All warehouses is for reading (14 Dec 2026): no new plan, no cancelling, there.
-  const mayEdit = useCanEditDirectly();
+  const mayEdit = canManageDeliveryPlans(useMe().role);
   const canEdit = mayEdit && !site.all;
   const siteNameOf = useSiteNameOf();
   const { plans, loading, refetch } = useDeliveryPlans(site.warehouseName);

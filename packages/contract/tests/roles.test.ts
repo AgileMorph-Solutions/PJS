@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { ROLE_FORMS, ROLES, canWriteStageDirectly, formForRole } from "../src/data/roles.js";
+import { ROLE_FORMS, ROLES, canManageDeliveryPlans, canWriteStageDirectly, formById, formForRole } from "../src/data/roles.js";
 import { STAGE_FIELD_MAP } from "../src/generated/stageFieldMap.js";
 
 describe("role forms", () => {
@@ -18,11 +18,14 @@ describe("role forms", () => {
     }
   });
 
-  it("gives Branch Manager and QFS Officer a form, and the top of the hierarchy none", () => {
-    expect(formForRole("branch_manager")?.id).toBe("bm-reception");
+  it("gives only the QFS Officer a form; the Branch Manager's old one still opens what was sent on it (24 Dec 2026)", () => {
+    expect(ROLES.filter((r) => formForRole(r.value)).map((r) => r.value)).toEqual(["qfs_officer"]);
     expect(formForRole("qfs_officer")?.id).toBe("qfs-jute-check");
-    expect(formForRole("warehouse_incharge")).toBeUndefined();
-    expect(formForRole("admin")).toBeUndefined();
+    expect(formById("bm-reception")?.title).toMatch(/Branch Manager/);
+  });
+
+  it("lists the roles in the order of the hierarchy, Price Approval beside the QFS Officer", () => {
+    expect(ROLES.map((r) => r.value).slice(0, 5)).toEqual(["admin", "branch_manager", "warehouse_incharge", "qfs_officer", "price_approver"]);
   });
 
   it("lets only admin and warehouse incharge write stages without approval", () => {
@@ -38,21 +41,18 @@ describe("price and amount visibility (Oct 2026)", () => {
     expect(canSeeField("warehouse_incharge", "n-grn", "PRICE")).toBe(false);
     expect(canSeeField("warehouse_incharge", "n-grn", "AMOUNT")).toBe(false);
     expect(canSeeField("warehouse_incharge", "n-grn", "GRN Weight (kept separate from Gross/Net/Paid)")).toBe(true);
-    for (const role of ["admin", "branch_manager", "qfs_officer"] as const) expect(canSeeField(role, "n-grn", "PRICE")).toBe(true);
+    for (const role of ["admin", "branch_manager", "qfs_officer", "price_approver"] as const) expect(canSeeField(role, "n-grn", "PRICE")).toBe(true);
   });
   it("strips them from stage data without touching anything else, or the original", () => {
     expect(redactStageData(sd, "warehouse_incharge")).toEqual({ "n-grn": { "GRN Weight (kept separate from Gross/Net/Paid)": "40762" }, "n-gate": { "VEHICLE NO.": "X" } });
     expect(sd["n-grn"].PRICE).toBe("470");
     expect(redactStageData(sd, "admin")).toBe(sd);
   });
-  it("lets the Branch Manager and Admin set the price, nobody else", () => {
-    expect(canSetPrice("branch_manager")).toBe(true);
-    expect(canSetPrice("admin")).toBe(true);
-    expect(canSetPrice("warehouse_incharge")).toBe(false);
-    expect(canSetPrice("qfs_officer")).toBe(false);
+  it("lets Price Approval and Admin set the price, and no longer the Branch Manager (24 Dec 2026)", () => {
+    expect(ROLES.filter((r) => canSetPrice(r.value)).map((r) => r.value)).toEqual(["admin", "price_approver"]);
   });
-  it("the Branch Manager's approval form no longer carries the price", () => {
-    expect(formForRole("branch_manager")!.stages.some((s) => s.labels.includes("PRICE"))).toBe(false);
+  it("lets the Branch Manager plan deliveries beside the Incharge and Admin; Price Approval and the QFS Officer don't", () => {
+    expect(ROLES.filter((r) => canManageDeliveryPlans(r.value)).map((r) => r.value)).toEqual(["admin", "branch_manager", "warehouse_incharge"]);
   });
 });
 
@@ -120,8 +120,10 @@ describe("who sees production past the intake", () => {
 describe("a recorded value is changed only by the Warehouse Incharge or an Admin (22 Nov 2026)", () => {
   it("lets Admin and the Incharge change it, and nobody else", async () => {
     const { canChangeRecordedValue } = await import("../src/data/roles");
-    expect(["admin", "warehouse_incharge"].every((r) => canChangeRecordedValue(r as never))).toBe(true);
-    expect(["branch_manager", "qfs_officer", "production_incharge", "factory_manager"].some((r) => canChangeRecordedValue(r as never))).toBe(false);
+    const who = (stageId: string, label: string) => ROLES.filter((r) => canChangeRecordedValue(r.value, stageId, label)).map((r) => r.value);
+    expect(who("n-gate", "VEHICLE NO.")).toEqual(["admin", "warehouse_incharge"]);
+    // The price is Price Approval's own field, and only that one.
+    expect(who("n-grn", "PRICE")).toEqual(["admin", "price_approver"]);
   });
 
   it("finds only real changes: filling a blank field, or sending the same value again, is not one", async () => {
@@ -132,9 +134,10 @@ describe("a recorded value is changed only by the Warehouse Incharge or an Admin
     expect(withoutUnchanged(current, { "n-gate": { "VEHICLE NO.": "AB-123", "WH NO.": "BKE-001" } })).toEqual({ "n-gate": { "WH NO.": "BKE-001" } });
   });
 
-  it("says whom to ask: a price is an Admin's, since the Incharge never sees it", async () => {
+  it("says whom to ask: a price is Price Approval's, since the Incharge never sees it", async () => {
     const { recordedValueMessage } = await import("../src/data/roles");
-    expect(recordedValueMessage([{ stageId: "n-grn", label: "PRICE", recorded: "470" }])).toMatch(/Already recorded: PRICE \(470\).*only be changed by an Admin/);
+    expect(recordedValueMessage([{ stageId: "n-grn", label: "PRICE", recorded: "470" }])).toMatch(/Already recorded: PRICE \(470\).*only be changed by Price Approval or an Admin/);
+    expect(recordedValueMessage([{ stageId: "n-grn", label: "PRICE", recorded: "470" }, { stageId: "n-gate", label: "VEHICLE NO.", recorded: "A" }])).toMatch(/only be changed by an Admin/);
     expect(recordedValueMessage([{ stageId: "n-gate", label: "VEHICLE NO.", recorded: "AB-123" }])).toMatch(/Warehouse Incharge or an Admin/);
   });
 });

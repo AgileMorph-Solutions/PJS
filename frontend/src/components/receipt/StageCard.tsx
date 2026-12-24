@@ -68,7 +68,7 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
   const differences = receipt.transfer ? stageDifferences({ ...receipt, transfer: receipt.transfer }, stage.id) : [];
   const branchOptions = decisionBranchesFor(stage.id, siteType);
   const chosen = receipt.branches[stage.id];
-  // A Branch Manager / QFS Officer types their form's fields here, into a draft submitted for approval, never saved one by
+  // A QFS Officer types their form's fields here, into a draft submitted for approval, never saved one by
   // one: the card reads their draft (or what they submitted) over the truck's values, and KOR follows what they type.
   const mine = !canEdit && submission.covers(stage.id);
   const values = mine ? submission.values[stage.id] ?? {} : rules.valuesOf(stage.id);
@@ -109,7 +109,7 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
     for (const [label, v] of Object.entries(followingTotals(before, after)[stage.id] ?? {})) rules.change(stage.id, label, v);
   };
   // Once submitted, the person's own values say what they are waiting for; everything else reads as everyone sees it.
-  // A value already recorded on their form is locked, and says whom to ask: only the Incharge or an Admin changes it.
+  // A value already recorded on their form is locked, and says whom to ask (contract whoChangesRecorded).
   const sentNotes = mine
     ? Object.fromEntries(stage.fields.flatMap((f) => {
       const st = submission.sentStatus(stage.id, f.n);
@@ -298,9 +298,9 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
               A Bin can only be allocated once this truck has a Lot Number. The Lot is issued when the truck passes the quality check (QFS).
             </p>
           )}
-          {/* The Branch Manager sets the price here directly; an Admin edits it in the form above like any field. */}
+          {/* Price Approval sets the price here directly; an Admin edits it in the form above like any field. */}
           {stage.id === "n-grn" && canSetPrice(me.role) && !canEdit && (
-            <PricePanel receipt={receipt} onSaved={() => void refresh()} />
+            <PricePanel receipt={receipt} waiting={gate.open ? undefined : gate.message} onSaved={() => void refresh()} />
           )}
           {stage.id === "n-bin" && canEdit && !binFinalised && !receipt.lockedAt && Boolean(receipt.lotNo && receipt.stageData["n-bin"]?.["Bin Number"]) && (
             <div className="mt-4 flex flex-wrap items-center gap-3">

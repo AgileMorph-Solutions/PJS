@@ -26,7 +26,7 @@ export function useFieldRules(receipt: ReceiptRecord | undefined, save: (stageId
     valuesOf: (stageId: string) => receipt?.stageData[stageId] ?? {},
     issuesOf: (stageId: string) => issuesByLabel(issues, stageId),
     /**
-     * The same rules on values not saved yet: a Branch Manager's or QFS Officer's form, judged as they type it (14 Dec 2026,
+     * The same rules on values not saved yet: a QFS Officer's form, judged as they type it (14 Dec 2026,
      * user: their forms showed no range warnings, because only the saved truck was judged).
      */
     issuesOfValues: (stageData: Record<string, Record<string, string>>, stageId: string) => issuesByLabel(recordIssues(stageData, ctx), stageId),

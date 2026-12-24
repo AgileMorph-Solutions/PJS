@@ -24,7 +24,6 @@ import { approveException, getReceiptPlanInfo, linkReceiptToPlan, listReceiptPla
 import { warningsForReceipt } from "../domain/dataQuality/index.js";
 import { scopedSite, scopedWarehouse, assertWarehouseAccess } from "../auth/scope.js";
 import { currentUser, requireRole } from "../auth/plugin.js";
-import { assertReceiptVisible, filterReceiptsForUser } from "../auth/receiptAccess.js";
 
 /** Hard rules reject (422); unknown stage/field is a client bug (400). */
 export function sendError(reply: any, e: unknown) {
@@ -43,17 +42,15 @@ export async function requireReceipt(id: string, reply: FastifyReply, req: Fasti
     reply.code(404).send({ error: `Receipt ${id} not found` });
     return null;
   }
-  // Warehouse and (for Branch Managers) supplier visibility, checked in one place so no receipt
-  // route can forget it.
+  // Checked in one place so no receipt route can forget it.
   await assertWarehouseAccess(req, r.warehouse);
-  await assertReceiptVisible(currentUser(req), r);
   return r;
 }
 
 export async function receiptRoutes(app: FastifyInstance) {
   app.get("/api/receipts", async (req) => {
     const { warehouse } = req.query as { warehouse?: string };
-    return filterReceiptsForUser(currentUser(req), await listReceipts(await scopedSite(req, warehouse)));
+    return listReceipts(await scopedSite(req, warehouse));
   });
 
   /**
@@ -70,7 +67,7 @@ export async function receiptRoutes(app: FastifyInstance) {
   /**
    * Reception Type, exception flags, plan link and approval for every receipt — Reception's list
    * and the receipt page read these instead of recomputing them (services/receiptPlanInfo.ts).
-   * Warehouse Incharge / admin only: auth/policy.ts keeps the narrow roles off it.
+   * For the roles that read the warehouse's feeds (auth/policy.ts): not the QFS Officer.
    */
   app.get("/api/receipts/plan-info", async (req) => {
     const { warehouse } = req.query as { warehouse?: string };
@@ -189,7 +186,7 @@ export async function receiptRoutes(app: FastifyInstance) {
     } catch (e) { return sendError(reply, e); }
   });
 
-  /** The Branch Manager's price, set directly (services/receipts.ts setPrice). */
+  /** Price Approval's price, set directly (services/receipts.ts setPrice). */
   app.put("/api/receipts/:id/price", async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!(await requireReceipt(id, reply, req))) return;

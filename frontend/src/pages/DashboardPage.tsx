@@ -10,7 +10,7 @@ import { RcnClosingStockSection } from "../components/dashboard/RcnClosingStockS
 import { JuteBalanceTrendChart, parseLedgerDate } from "../components/dashboard/JuteBalanceTrendChart";
 import { useDeliveryPlans, useTracking } from "../state/TrackingContext";
 import { useActiveSite, useSites } from "../state/SiteContext";
-import { useHasRole } from "../state/AuthContext";
+import { useCanEditDirectly } from "../state/AuthContext";
 import { siteForWarehouse } from "../config/sites";
 import { computeDashboardCounts, deriveStatus } from "../domain/receiptStatus";
 import { lastBalance } from "../domain/jute";
@@ -99,7 +99,9 @@ export function DashboardPage() {
   // warehouse; an admin sees every site, so the tile opens whichever site actually has overdue plans,
   // preferring the one they were last looking at — and counts only that site's, so the number matches the list
   // it opens. When several sites have late plans the tile names the one it counts.
-  const canSeePlans = useHasRole("admin", "warehouse_incharge");
+  // The Branch Manager reads this page too (24 Dec 2026): trucks, plans and supplier totals. The RCN closing stock and the jute
+  // bags are the Warehouse Incharge's records, which the server keeps from them.
+  const runsWarehouse = useCanEditDirectly();
   const activeSite = useActiveSite();
   const { plans, loading: plansLoading } = useDeliveryPlans();
   const overduePlans = useMemo(() => plans.filter((p) => p.overdue), [plans]);
@@ -123,23 +125,21 @@ export function DashboardPage() {
 
       <DateRangeFilter value={range} onChange={setRange} />
 
-      <div className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 ${canSeePlans ? "xl:grid-cols-7" : "xl:grid-cols-6"}`}>
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 xl:grid-cols-7">
         <KpiTile icon={icon("local_shipping")} label="Trucks arrived" value={counts.totalReceived} to="/procurement/receipts" />
         <KpiTile icon={icon("package_2")} label="Accepted & unloaded" value={counts.acceptedUnloaded} to="/procurement/receipts?status=unloaded" />
         <KpiTile icon={icon("fact_check")} label="GRN completed" value={counts.grnCompleted} to="/procurement/receipts?status=grn_completed" />
         <KpiTile icon={icon("schedule")} label="Pending QA" value={counts.pendingQa} to="/procurement/receipts?status=pending_qa" />
         <KpiTile icon={icon("inventory_2")} label="Pending unload after QA" value={counts.pendingUnload} to="/procurement/receipts?status=pending_unload" />
         <KpiTile icon={icon("cancel")} label="Rejected" value={counts.rejected} to="/procurement/receipts?status=rejected" tone="gap" />
-        {canSeePlans && (
-          <KpiTile
-            icon={icon("event_busy")} label={overdueLabel} value={plansLoading ? "…" : overdueAtSite}
-            tone={overdueAtSite > 0 ? "gap" : "default"} to={overdueSite ? `/${overdueSite}/delivery-plans?overdue` : undefined}
-          />
-        )}
+        <KpiTile
+          icon={icon("event_busy")} label={overdueLabel} value={plansLoading ? "…" : overdueAtSite}
+          tone={overdueAtSite > 0 ? "gap" : "default"} to={overdueSite ? `/${overdueSite}/delivery-plans?overdue` : undefined}
+        />
       </div>
 
       {/* The closing stock (client, 14 Dec 2026): inward is above; what is left after each transfer to production is here. */}
-      {canSeePlans && <RcnClosingStockSection range={range} />}
+      {runsWarehouse && <RcnClosingStockSection range={range} />}
 
       <ChartCard
         icon="bar_chart"
@@ -151,7 +151,7 @@ export function DashboardPage() {
 
       <SupplierAnalyticsSection range={range} />
 
-      <ChartCard
+      {runsWarehouse && <ChartCard
         icon="warehouse"
         title="Jute bag warehouse stock"
         note="Running balance computed from Jute Bags movement, continued by anything entered in this app."
@@ -164,7 +164,7 @@ export function DashboardPage() {
           <h4 className="text-[14px] font-bold text-warmstone-900">Balance over time</h4>
         </div>
         <JuteBalanceTrendChart rows={filteredWarehouseRows} />
-      </ChartCard>
+      </ChartCard>}
 
       <div className="bg-white border border-warmstone-200 rounded-2xl p-5 shadow-xs">
         <div className="flex items-center justify-between mb-3">

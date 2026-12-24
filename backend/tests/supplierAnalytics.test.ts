@@ -147,10 +147,10 @@ describe("a known set of trucks (one site)", () => {
 });
 
 describe("who may read it", () => {
-  it("is for Warehouse Incharge and admin only", async () => {
+  it("is for the Warehouse Incharge, the Branch Manager (24 Dec 2026) and admin, not the QFS Officer", async () => {
     expect((await get("/api/dashboard/suppliers", "wi")).statusCode).toBe(200);
     expect((await get("/api/dashboard/suppliers", "admin")).statusCode).toBe(200);
-    expect((await get("/api/dashboard/suppliers", "bm")).statusCode).toBe(403);
+    expect((await get("/api/dashboard/suppliers", "bm")).statusCode).toBe(200);
     expect((await get("/api/dashboard/suppliers", "qfs")).statusCode).toBe(403);
     expect((await app.inject({ method: "GET", url: "/api/dashboard/suppliers" })).statusCode).toBe(401);
   });

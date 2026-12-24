@@ -12,11 +12,14 @@ import { useReceptionSources } from "../../state/useReceptionSources";
 import { useTracking, useDownstreamStatus, useReceiptPlanInfo } from "../../state/TrackingContext";
 import { useSite, useSiteNameOf, useSwitchSite } from "../../state/SiteContext";
 import { AllWarehousesNote } from "../../components/AllWarehousesNote";
-import { useCanEditDirectly } from "../../state/AuthContext";
+import { useCanEditDirectly, useMe } from "../../state/AuthContext";
+import { canReadWarehouseFeeds, canSetPrice } from "@anagroci/contract/data/roles";
+import { isWaitingForPrice } from "@anagroci/contract/domain/recordLock";
 import { deriveStatus, computeDashboardCounts, ALL_STATUSES, STATUS_LABELS } from "../../domain/receiptStatus";
 import { receiptColumns, fiche, storeCode } from "./columns";
 import { MODULE_STATUSES, type ReceivingModule } from "@anagroci/contract/data/modules";
 
+const WAITING_PRICE = "waiting_price";
 const icon = (name: string) => <span className="material-symbols-outlined">{name}</span>;
 
 /** Reception for one warehouse (BOUAKE, YAKRO FACTORY) — one component for every warehouse's /<warehouse>/receipts (see
@@ -25,16 +28,19 @@ export function ReceiptsListPage() {
   const { refresh } = useTracking();
   const site = useSite();
   const canEdit = useCanEditDirectly();
+  const role = useMe().role;
+  const setsPrice = canSetPrice(role);
   const siteNameOf = useSiteNameOf();
   const switchSite = useSwitchSite();
   const { status: downstreamStatus, refetch: refetchDownstream } = useDownstreamStatus(site.warehouseName);
-  const { info: planInfo } = useReceiptPlanInfo(site.warehouseName, canEdit);
+  const { info: planInfo } = useReceiptPlanInfo(site.warehouseName, canReadWarehouseFeeds(role));
   const [params, setParams] = useSearchParams();
   // Reads an initial ?q= from the global header search so a search there lands here pre-filled.
   const [q, setQ] = useState(() => params.get("q") ?? "");
   const [dialogMode, setDialogMode] = useState<"upload" | "export" | null>(null);
   const navigate = useNavigate();
 
+  // "waiting_price" = accepted trucks with a GRN weight and no price yet, for whoever sets it (contract isWaitingForPrice).
   // "" = every truck; "reception" / "offloading" = the trucks in that part of receiving (contract data/modules.ts);
   // anything else = that one status. Offloading is a filter here, not a page of its own.
   const status = params.get("status") ?? "";
@@ -50,7 +56,7 @@ export function ReceiptsListPage() {
 
   const rows = useMemo(() => {
     return siteReceipts
-      .filter((r) => (part ? MODULE_STATUSES[part].includes(deriveStatus(r)) : !status || status === "all" || deriveStatus(r) === status))
+      .filter((r) => (part ? MODULE_STATUSES[part].includes(deriveStatus(r)) : status === WAITING_PRICE ? isWaitingForPrice(r) : !status || status === "all" || deriveStatus(r) === status))
       .filter((r) => !dateRange.from || r.arrivalDate >= dateRange.from)
       .filter((r) => !dateRange.to || r.arrivalDate <= dateRange.to)
       .filter((r) => {
@@ -79,8 +85,7 @@ export function ReceiptsListPage() {
         actions={
           <div className="flex items-center gap-3">
             <SiteSwitcher value={site.slug} onChange={(s) => s && switchSite(s)} />
-            {/* Direct writes and workbook imports are Warehouse Incharge/admin only; a Branch
-                Manager or QFS Officer submits a form from the receipt page instead. */}
+            {/* Direct writes and workbook imports are Warehouse Incharge/admin only. */}
             {/* All warehouses: read only (14 Dec 2026). The note below the header says where these went. */}
             {canEdit && !site.all && (
               <>
@@ -151,6 +156,7 @@ export function ReceiptsListPage() {
           <option value="">All statuses</option>
           <option value="reception">Reception (gate to quality result)</option>
           <option value="offloading">Offloading (accepted, unload to GRN)</option>
+          {setsPrice && <option value={WAITING_PRICE}>Waiting for price</option>}
           {ALL_STATUSES.map((s) => (
             <option key={s} value={s}>
               {STATUS_LABELS[s]}
@@ -166,7 +172,7 @@ export function ReceiptsListPage() {
       </FilterBar>
 
       <DataTable
-        columns={receiptColumns(site.stores.length > 1, downstreamStatus, canEdit ? planInfo : undefined, false, site.all ? siteNameOf : undefined)}
+        columns={receiptColumns(site.stores.length > 1, downstreamStatus, canReadWarehouseFeeds(role) ? planInfo : undefined, false, site.all ? siteNameOf : undefined, setsPrice)}
         rows={rows}
         keyFn={(r) => r.id}
         rowHref={(r) => `/${site.slug}/receipts/${r.id}`}

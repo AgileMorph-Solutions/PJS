@@ -27,7 +27,7 @@ import { FieldHistory } from "../../components/receipt/FieldHistory";
 import { StageAuthor } from "../../components/receipt/StageAuthor";
 import { StageCard } from "../../components/receipt/StageCard";
 import { useStageCards } from "../../components/receipt/useStageCards";
-import { canCorrectRecords, canSeeField } from "@anagroci/contract/data/roles";
+import { canReadWarehouseFeeds, canCorrectRecords, canSeeField } from "@anagroci/contract/data/roles";
 import { formatDate } from "@anagroci/contract/domain/dateFormat";
 import { useOpenPanels } from "../../components/ui/useOpenPanels";
 import { buttonClass } from "../../components/ui/Button";
@@ -48,11 +48,13 @@ export function ReceiptDetailPage() {
   const ctx = useStageCards(receipt, { withFiche: true });
   const { me, canEdit, fieldLog, changesByStage, plans, links, linksLoading, siteType } = ctx;
   const submissions = useSubmissions({ receiptId: id });
-  const { info: planInfo, refetch: refetchPlanInfo } = useOneReceiptPlanInfo(id, canEdit);
+  const readsFeeds = canReadWarehouseFeeds(me.role);
+  const { info: planInfo, refetch: refetchPlanInfo } = useOneReceiptPlanInfo(id, readsFeeds);
   const [copied, setCopied] = useState(false);
   // ?stage=<id> (e.g. Transfers' "Add Bin" on a Lot with no Bin) opens straight on that stage, expanded and in view.
   const [params] = useSearchParams();
-  const focusStage = params.get("stage") ?? undefined;
+  // Price Approval comes for one thing, so a supplier's truck opens on its price (a truck from the Unit warehouse has none).
+  const focusStage = params.get("stage") ?? (me.role === "price_approver" && receipt && !receipt.transfer ? "n-grn" : undefined);
   const [tab, setTab] = useState<"overview" | "stages" | "history">(focusStage ? "stages" : "overview");
   const [lockError, setLockError] = useState<string | null>(null);
   const [lockBusy, setLockBusy] = useState(false);
@@ -254,7 +256,7 @@ export function ReceiptDetailPage() {
           <TruckSummaryCard receipt={receipt} />
           {canEdit && <UploadIssuesCard receiptId={receipt.id} />}
           {/* A delivery plan is a supplier's: a truck from the Unit warehouse has none. */}
-          {canEdit && !receipt.transfer && (
+          {readsFeeds && !receipt.transfer && (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               <ReceiptPlanCard receiptId={receipt.id} info={planInfo} plans={plans} siteSlug={site.slug} canEdit={canEdit} onChanged={() => void refetchPlanInfo()} />
             </div>

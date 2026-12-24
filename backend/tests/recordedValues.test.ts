@@ -33,7 +33,7 @@ async function login(key: string, role: string, warehouse: string | null) {
   const res = await app.inject({ method: "POST", url: "/api/auth/login", payload: { username: `rvx-${key}`, password: PW } });
   cookies[key] = String(res.headers["set-cookie"]).split(";")[0]!;
 }
-const call = (who: string, method: "GET" | "POST" | "PUT", url: string, payload?: unknown) =>
+const call = (who: string, method: "GET" | "POST" | "PUT" | "PATCH", url: string, payload?: unknown) =>
   app.inject({ method, url, payload: payload as object | undefined, headers: { cookie: cookies[who]!, ...(payload ? { "content-type": "application/json" } : {}) } });
 
 /**
@@ -65,9 +65,8 @@ beforeAll(async () => {
   await prisma.supplier.create({ data: { code: SUPPLIER, name: "RVX A" } });
   await login("admin", "admin", null);
   await login("wi", "warehouse_incharge", SITE);
-  await login("bm", "branch_manager", SITE);
+  await login("pa", "price_approver", SITE);
   await login("qfs", "qfs_officer", SITE);
-  await prisma.branchManagerSupplier.create({ data: { userId: ids.bm!, supplierCode: SUPPLIER, assignedById: ids.admin! } });
 });
 afterAll(async () => {
   await cleanup();
@@ -75,22 +74,22 @@ afterAll(async () => {
   await app.close();
 });
 
-describe("the Branch Manager's price", () => {
-  it("is set once; changing or clearing it afterwards is an Admin's, and the same price again changes nothing", async () => {
+describe("the price", () => {
+  it("is Price Approval's to set and to correct while the record is open (24 Dec 2026); the Admin's too", async () => {
     const id = await truck();
     // The GRN, where the price is, opens once the final quality readings are in too.
     await setStageFields(id, "n-qfs", {
       "Final moisture (%)": "8.5", "Final nut count": "180", "Final – Good Kernel (g)": "270", "Final – Immature (g)": "30", "Final – Spotted (g)": "20",
     }, { bypassValidation: true });
-    const first = await call("bm", "PUT", `/api/receipts/${id}/price`, { price: "470" });
+    const first = await call("pa", "PUT", `/api/receipts/${id}/price`, { price: "470" });
     expect(first.statusCode, first.body).toBe(200);
-    const change = await call("bm", "PUT", `/api/receipts/${id}/price`, { price: "500" });
-    expect(change.statusCode).toBe(422);
-    expect(change.json().error).toMatch(/Already recorded: PRICE \(470\).*only be changed by an Admin/);
-    expect((await call("bm", "PUT", `/api/receipts/${id}/price`, { price: "" })).statusCode).toBe(422);
-    expect((await call("bm", "PUT", `/api/receipts/${id}/price`, { price: "470" })).statusCode).toBe(200);
-    expect((await call("admin", "PUT", `/api/receipts/${id}/price`, { price: "500" })).statusCode).toBe(200);
-    expect((await stageOf("admin", id, "n-grn")).PRICE).toBe("500");
+    const change = await call("pa", "PUT", `/api/receipts/${id}/price`, { price: "500" });
+    expect(change.statusCode, change.body).toBe(200);
+    expect((await stageOf("pa", id, "n-grn")).PRICE).toBe("500");
+    // Theirs is the price alone: no other field of the truck.
+    expect((await call("pa", "PATCH", `/api/receipts/${id}/stages/n-gate`, { fields: { "VEHICLE NO.": "X" } })).statusCode).toBe(403);
+    expect((await call("admin", "PUT", `/api/receipts/${id}/price`, { price: "510" })).statusCode).toBe(200);
+    expect((await stageOf("admin", id, "n-grn")).PRICE).toBe("510");
   });
 });
 

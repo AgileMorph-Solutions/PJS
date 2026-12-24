@@ -14,7 +14,7 @@ describe("demo users", () => {
   it("gives every site one of each warehouse role, every Central one the two factory roles too, plus one admin", () => {
     const users = demoUsersFor([{ name: "NORTH HUB", type: "UNIT" }, { name: "MAIN PLANT", type: "CENTRAL" }]);
     expect(users.filter((u) => u.role === "admin")).toHaveLength(1);
-    for (const role of ["branch_manager", "qfs_officer", "warehouse_incharge"]) {
+    for (const role of ["branch_manager", "price_approver", "qfs_officer", "warehouse_incharge"]) {
       expect(users.filter((u) => u.role === role).map((u) => u.warehouse).sort(), role).toEqual(["MAIN PLANT", "NORTH HUB"]);
     }
     // The factory roles work only at a Central warehouse (services/users.ts refuses any other).

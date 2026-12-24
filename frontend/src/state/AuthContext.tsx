@@ -131,11 +131,11 @@ export function useProductionPermissions() {
   };
 }
 
-/** Where this user lands: admin sees the dashboard; the factory's roles go to Production; everyone else goes to their own
- * warehouse's Reception (a Branch Manager / QFS Officer has no dashboard access). */
+/** Where this user lands: Admin and the Branch Manager, who monitors, on the dashboard; the factory's roles in Production;
+ * everyone else on their own warehouse's Reception. */
 export function homePathFor(me: UserView): string {
   const site = me.site ?? me.warehouse;
-  if (me.role === "admin" || !site) return "/";
+  if (me.role === "admin" || me.role === "branch_manager" || !site) return "/";
   if (CENTRAL_ONLY_ROLES.includes(me.role)) return "/production/runs";
   // The QFS Officer starts from their list of quality checks, every section's (26 Nov 2026).
   if (me.role === "qfs_officer") return `/${warehouseSlug(site)}/quality-checks`;

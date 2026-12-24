@@ -22,7 +22,7 @@ function goTo(stageId: string) {
 }
 
 /**
- * The Branch Manager / QFS Officer's form, as a short checklist above the stage cards (team, 23 Nov 2026: the long list of
+ * The QFS Officer's form, as a short checklist above the stage cards (team, 23 Nov 2026: the long list of
  * every empty field read as noise). They type their fields in the same cards everyone uses (useSubmissionDraft); this says
  * how far along they are, which step still has boxes to fill (with a jump to it), and submits for the Warehouse Incharge
  * to approve. After an approval what is still empty can be sent again; one waiting holds it; a rejection is final.

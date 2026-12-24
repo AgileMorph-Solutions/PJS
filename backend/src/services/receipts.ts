@@ -235,10 +235,11 @@ export async function applyStageFields(
     const inApp = opts.actor?.via === "direct" || opts.actor?.via === "approval";
     const current = await assertCallerMayWrite(tx, id, stageId, fields, opts.actor?.role, inApp ? "app" : "upload");
     before = current;
-    // Once a value is recorded, only the Incharge or an Admin changes it (22 Nov 2026): a lower role writing directly — the
-    // Branch Manager's price — may fill an empty field, never rewrite one.
-    if (opts.actor?.via === "direct" && opts.actor.role && !canChangeRecordedValue(opts.actor.role)) {
-      const conflicts = changesToRecorded(current, { [stageId]: fields });
+    // Once a value is recorded, only its owner changes it (22 Nov 2026; contract canChangeRecordedValue): the Incharge or an
+    // Admin, and for a price Price Approval or an Admin.
+    if (opts.actor?.via === "direct" && opts.actor.role) {
+      const role = opts.actor.role;
+      const conflicts = changesToRecorded(current, { [stageId]: fields }).filter((c) => !canChangeRecordedValue(role, c.stageId, c.label));
       if (conflicts.length) throw new ValidationError(recordedValueMessage(conflicts));
     }
     const meta = await tx.receipt.findUnique({ where: { id }, select: { arrivalDate: true, lockedAt: true, warehouse: true, source: true, transferLineId: true } });
@@ -391,7 +392,7 @@ async function lockIfGrnComplete(tx: Tx, id: string, opts: WriteOpts) {
   // A truck from the Unit warehouse has no price: its GRN is complete with the quantity (contract recordLock).
   if (!row || row.lockedAt || !isGrnComplete(assembleStageData(row as Record<string, unknown>), !row.transferLineId)) return;
   // The truck goes into stock with its GRN (contract stockFillOnGrn): written as part of the same save, by the same person,
-  // straight to the stock step — whoever completed the GRN (the Branch Manager's price can) needn't be able to edit that step.
+  // straight to the stock step — whoever completed the GRN (Price Approval's price can) needn't be able to edit that step.
   const stock = stockFillOnGrn(assembleStageData(row as Record<string, unknown>), true);
   if (Object.keys(stock).length) {
     await writeStageFields(tx, id, "n-stock", stock, opts);
@@ -576,11 +577,11 @@ async function writeStageFields(
   }
 }
 
-export const PRICE_NOT_YOURS_MESSAGE = "The price is recorded by the Branch Manager (or an Admin); it isn't shown to the Warehouse Incharge.";
+export const PRICE_NOT_YOURS_MESSAGE = "The price is recorded by Price Approval (or an Admin).";
 
 /**
- * The negotiated price per kg, set directly by the Branch Manager who negotiated it (or an Admin), with no approval step: the
- * Warehouse Incharge, who approves the other reception details, may no longer see prices (Oct 2026). The amount follows by
+ * The negotiated price per kg, set directly by Price Approval (or an Admin), with no approval step: the Warehouse Incharge,
+ * who approves the QFS Officer's form, may not see prices (Oct 2026). The amount follows by
  * itself (price × paid weight), and a price that completes the GRN locks the record, exactly as any other GRN write.
  */
 export async function setPrice(id: string, price: unknown, actor: { id: string; role: Role }) {

@@ -379,12 +379,13 @@ describe("each warehouse writes only its own half", () => {
     expect((await as("stranger", "GET", "/api/transfers")).json()).toEqual([]);
   });
 
-  it("an admin can do either half, and a Branch Manager can't touch transfers at all", async () => {
+  it("an admin can do either half, and a Branch Manager only reads which trucks are on the road", async () => {
     const r = await as("admin", "POST", "/api/transfers", { transferDate: D, fromWarehouse: A, toWarehouse: B, lines: [{ receiptId: await lot(), bags: 5 }] });
     const t = r.json().id;
     expect((await as("admin", "POST", `/api/transfers/${t}/dispatch`, { whReceiptNo: "9001", truckNo: "ADMIN-RIG", dispatchedGrossKg: 5, ...CREW })).statusCode).toBe(200);
     expect((await as("admin", "POST", `/api/transfers/${t}/receive`, { whReceiptNo: "8001", bagsReceived: 5, receivedGrossKg: 5, lines: await bins(t) })).statusCode).toBe(200);
-    expect((await as("bm", "GET", "/api/transfers")).statusCode).toBe(403);
+    expect((await as("bm", "GET", "/api/transfers")).statusCode).toBe(200);
+    expect((await as("bm", "GET", `/api/transfers/${t}`)).statusCode).toBe(403);
     expect((await as("bm", "POST", `/api/transfers/${t}/dispatch`, { whReceiptNo: "9001", truckNo: "X" })).statusCode).toBe(403);
   });
 

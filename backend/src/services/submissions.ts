@@ -1,5 +1,5 @@
 /**
- * Branch Manager / QFS Officer submit-for-approval flow.
+ * QFS Officer submit-for-approval flow (the Branch Manager's own form was retired on 24 Dec 2026; one still waiting can be decided).
  *
  * A submission is a staged copy of what the submitter typed. It touches nothing until the Warehouse
  * Incharge approves it, at which point the values go through the same stage-write code every other
@@ -21,7 +21,6 @@ import { derivedRuleInForce } from "@anagroci/contract/domain/receiptMath";
 import { loadReceiptRow, applyStageFields } from "./receipts.js";
 import { assembleStageData } from "../stageStore.js";
 import { toReceiptRecord } from "../serialize.js";
-import { assignedSupplierCodes } from "../auth/receiptAccess.js";
 
 export type SubmissionValues = Record<string, Record<string, string>>;
 
@@ -49,18 +48,8 @@ function cleanValues(role: Role, raw: unknown) {
 export async function submitForm(user: User & { role: Role }, receiptId: string, raw: unknown) {
   const { form, values } = cleanValues(user.role, raw);
 
-  const receipt = await prisma.receipt.findUnique({ where: { id: receiptId }, select: { id: true, lbaCode: true } });
+  const receipt = await prisma.receipt.findUnique({ where: { id: receiptId }, select: { id: true } });
   if (!receipt) throw Object.assign(new Error("Receipt not found"), { code: "P2025" });
-
-  if (user.role === "branch_manager") {
-    // A Branch Manager reports for their own suppliers only. The LBA code is the supplier's key,
-    // taken from this submission if it names one, otherwise from the receipt.
-    const lba = values["n-verify"]?.["LBA CODE"] ?? receipt.lbaCode;
-    if (!lba) throw new ValidationError("LBA CODE is required so the supplier can be checked against your assignments.");
-    if (!(await assignedSupplierCodes(user.id)).has(lba)) {
-      throw new ForbiddenError(`Supplier ${lba} isn't assigned to you.`);
-    }
-  }
 
   // A value the cut-test grams already decide (KOR) can't also be typed: refuse it here, where the
   // submitter can fix it, rather than at approval where the Incharge can only see it fail. The form

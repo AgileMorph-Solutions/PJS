@@ -113,16 +113,27 @@ describe("delivery plan routes", () => {
     expect((await as("wi", "POST", `/api/receipts/${truck}/exception-approval`, {})).statusCode).toBe(422);
   });
 
-  it("the whole-warehouse plan view is closed to Branch Manager and QFS Officer, whatever they could read otherwise", async () => {
-    for (const u of ["bm", "qfs"]) {
-      expect((await as(u, "GET", "/api/receipts/plan-info")).statusCode, `${u} plan-info`).toBe(403);
-      expect((await as(u, "GET", `/api/receipts/${truck}/plan-info`)).statusCode, `${u} one plan-info`).toBe(403);
+  it("the plan view is closed to the QFS Officer; the Branch Manager reads it, and approves no exception", async () => {
+    for (const [u, status] of [["bm", 200], ["qfs", 403]] as const) {
+      expect((await as(u, "GET", "/api/receipts/plan-info")).statusCode, `${u} plan-info`).toBe(status);
+      expect((await as(u, "GET", `/api/receipts/${truck}/plan-info`)).statusCode, `${u} one plan-info`).toBe(status);
       expect((await as(u, "POST", `/api/receipts/${truck}/exception-approval`, {})).statusCode, `${u} approve`).toBe(403);
-      expect((await as(u, "POST", "/api/delivery-plans", { supplierName: "x" })).statusCode, `${u} create plan`).toBe(403);
     }
+    expect((await as("qfs", "POST", "/api/delivery-plans", { supplierName: "x" })).statusCode).toBe(403);
     const list = await as("wi", "GET", `/api/receipts/plan-info?warehouse=${encodeURIComponent(SITE)}`);
     expect(list.statusCode).toBe(200);
     expect(list.json().map((r: any) => r.receiptId)).toContain(truck);
+  });
+
+  it("the Branch Manager makes and changes plans, at their own warehouse only (24 Dec 2026)", async () => {
+    const plan = { supplierName: "BM planned", expectedArrivalDate: "2031-05-20", expectedQuantityKg: 30000 };
+    const made = await as("bm", "POST", "/api/delivery-plans", plan);
+    expect(made.statusCode, made.body).toBe(201);
+    expect(made.json().destinationWarehouse).toBe(SITE);
+    const changed = await as("bm", "PATCH", `/api/delivery-plans/${made.json().id}`, { remarks: "Two trucks" });
+    expect(changed.statusCode, changed.body).toBe(200);
+    expect((await as("bm", "POST", "/api/delivery-plans", { ...plan, destinationWarehouse: "YAKRO FACTORY" })).statusCode).toBe(403);
+    await prisma.deliveryPlan.delete({ where: { id: made.json().id } });
   });
 
   it("cancelling over HTTP needs a reason and records who did it", async () => {

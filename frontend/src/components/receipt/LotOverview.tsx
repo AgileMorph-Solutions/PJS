@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { useCanEditDirectly } from "../../state/AuthContext";
 import type { ReceiptRecord } from "../../types/receipt";
 import type { ReceiptLinks } from "../../repository/api";
 import { deriveStatus } from "../../domain/receiptStatus";
@@ -55,6 +56,8 @@ export function LotOverview({
   const dry = dryingSummary(receipt, links);
   const qfs = receipt.branches["n-qfs"];
   const plan = receipt.deliveryPlanId;
+  // The Bin's own page is in Masters, which only the Incharge and Admin have.
+  const opensBin = useCanEditDirectly();
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -83,7 +86,7 @@ export function LotOverview({
         <InfoRow
           label="Bin"
           strong
-          value={receipt.binNo ? <Link to={`/masters/bins/${receipt.binNo}`} className="text-brand-700 hover:text-brand-800">{receipt.binNo}</Link> : undefined}
+          value={receipt.binNo && !opensBin ? receipt.binNo : receipt.binNo ? <Link to={`/masters/bins/${receipt.binNo}`} className="text-brand-700 hover:text-brand-800">{receipt.binNo}</Link> : undefined}
         />
         <InfoRow label="Bin allocated for" value={v(receipt, "n-bin", "Basis for allocation (moisture / quality / KOR / space)")} />
         <InfoRow label="Warehouse" value={receipt.warehouse} />

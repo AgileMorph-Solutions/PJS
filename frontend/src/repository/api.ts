@@ -375,7 +375,7 @@ export const api = {
   /** A round's quality check: into a new Bin, back out as the next round, or straight to production. */
   checkDrying: (batchId: string, body: DryingCheckPayload) =>
     request<unknown>(`/drying-batches/${encodeURIComponent(batchId)}/check`, { method: "POST", body: JSON.stringify(body) }),
-  /** The negotiated price per kg: set directly by the Branch Manager (or an Admin). Returns the updated receipt. */
+  /** The negotiated price per kg: set directly by Price Approval (or an Admin). Returns the updated receipt. */
   setPrice: (receiptId: string, price: string) =>
     request<ReceiptRecord>(`/receipts/${encodeURIComponent(receiptId)}/price`, { method: "PUT", body: JSON.stringify({ price }) }),
   /** Closes the bin allocation: stamps today's date and who. Returns the updated receipt. */

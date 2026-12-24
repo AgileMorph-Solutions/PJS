@@ -104,7 +104,7 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      // Branch Managers and QFS Officers aren't allowed the jute ledgers (403). That's "no access", not
+      // Branch Managers, Price Approval and QFS Officers aren't allowed the jute ledgers (403). That's "no access", not
       // a failed load, so it must not blank the receipts they CAN see.
       const ledgersOrNone = api.listLedgers().catch((e) => {
         if (e instanceof ApiError && e.status === 403) return {} as LedgerEntries;
@@ -312,7 +312,7 @@ export function useDryingJobs(warehouse?: string) {
 export function useDeliveryPlans(warehouse?: string) {
   const [plans, setPlans] = useState<import("@anagroci/contract/types/receipt").DeliveryPlan[]>([]);
   const [loading, setLoading] = useState(true);
-  // A role that may not read plans (Branch Manager, QFS Officer) doesn't ask: the answer would only be a 403.
+  // A role that may not read plans (QFS Officer) doesn't ask: the answer would only be a 403.
   const allowed = canReadWarehouseFeeds(useMe().role);
   const refetch = useCallback(() => (allowed ? api.listDeliveryPlans(warehouse).then(setPlans).catch(() => {}) : Promise.resolve()), [warehouse, allowed]);
   useEffect(() => {

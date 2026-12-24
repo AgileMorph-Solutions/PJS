@@ -9,7 +9,7 @@ import { FilterBar } from "../ui/FilterBar";
 import { KpiTile } from "../ui/KpiTile";
 import { useTableSearch } from "../ui/useTableSearch";
 import { useSupplierAnalytics } from "../../state/TrackingContext";
-import { useMe } from "../../state/AuthContext";
+import { useCanEditDirectly, useMe } from "../../state/AuthContext";
 import { useSites } from "../../state/SiteContext";
 import type { DateRange } from "./DateRangeFilter";
 
@@ -29,6 +29,8 @@ const TOP = 10;
  */
 export function SupplierAnalyticsSection({ range }: { range: DateRange }) {
   const me = useMe();
+  // The supplier's own page is in Masters, which the Branch Manager doesn't have.
+  const opensSupplier = useCanEditDirectly();
   const sites = useSites();
   // Only an admin can look at another site; an incharge is pinned to their own warehouse by the server.
   const [site, setSite] = useState("");
@@ -45,7 +47,7 @@ export function SupplierAnalyticsSection({ range }: { range: DateRange }) {
       label: "Supplier", nowrap: true,
       render: (r) => (
         <span>
-          {r.code ? <Link to={`/masters/suppliers/${encodeURIComponent(r.code)}`} className="font-semibold text-brand-700 hover:text-brand-800">{r.name}</Link> : <span className="text-warmstone-500 italic">{r.name}</span>}
+          {r.code && opensSupplier ? <Link to={`/masters/suppliers/${encodeURIComponent(r.code)}`} className="font-semibold text-brand-700 hover:text-brand-800">{r.name}</Link> : <span className={r.code ? "font-semibold text-warmstone-900" : "text-warmstone-500 italic"}>{r.name}</span>}
           {r.code && <span className="block text-[11px] text-warmstone-400 font-mono">{r.code}{r.status && r.status !== "active" ? ` · ${r.status}` : ""}</span>}
         </span>
       ),

@@ -13,8 +13,7 @@ export async function dashboardRoutes(app: FastifyInstance) {
     return dashboardCounts({ from, to, site: await scopedSite(req, warehouse) });
   });
 
-  // Per-supplier figures for the same period and site. Not in policy.ts's narrow-role allow-list, so a QFS officer or
-  // Branch Manager is refused: this is Warehouse Incharge / admin reading, as the supplier page is.
+  // Per-supplier figures for the same period and site: Admin, Warehouse Incharge and Branch Manager (policy.ts, contract canReadDashboard).
   app.get("/api/dashboard/suppliers", async (req) => {
     const { from, to, warehouse } = req.query as { from?: string; to?: string; warehouse?: string };
     return supplierAnalytics({ from, to, site: await scopedSite(req, warehouse) });

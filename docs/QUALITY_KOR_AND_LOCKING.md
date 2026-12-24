@@ -30,7 +30,7 @@ The **Pass / Fail** decision is **not** part of this form: the Warehouse Incharg
 2. The **Warehouse Incharge** reviews it and approves (or rejects) the submission. Until it is approved, nothing is written to the truck.
 3. On approval the values are written to the truck's quality step, with who submitted, who approved, and when.
 4. The Warehouse Incharge records **Pass** (the truck gets its Lot Number automatically) or **Fail** (with a reason).
-5. The **Branch Manager's** separate form ("Branch Manager — reception details") covers VEHICLE NO., SUPPLIERS NAME, LBA CODE, FICHE, and is approved the same way.
+5. The **Branch Manager** has no form (24 Dec 2026): they read these results on *Quality checks*. The Warehouse Incharge enters the reception details, and **Price Approval** sets the price.
 
 ## 4. Record locking
 

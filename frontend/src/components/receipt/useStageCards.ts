@@ -24,7 +24,7 @@ export function useStageCards(receipt: ReceiptRecord | undefined, { withFiche }:
   const tracking = useTracking();
   const { masters, setStageField, refresh } = tracking;
   const me = useMe();
-  // Warehouse Incharge/admin edit stages directly; a Branch Manager / QFS Officer sees them read-only.
+  // Warehouse Incharge/admin edit stages directly; everyone else sees them read-only.
   const canEdit = useCanEditDirectly();
   // Read once for the History tab and every stage card's "who / when". The change log is Warehouse Incharge / admin only
   // (backend auth/policy.ts keeps it from the narrow roles), so the others don't ask for it.

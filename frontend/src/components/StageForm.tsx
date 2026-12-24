@@ -20,7 +20,7 @@ interface Props {
   /** Called when a field loses focus, so the caller can flush its coalesced writes. */
   onFieldBlur?: () => void;
   readOnly?: boolean;
-  /** On a read-only form, the fields that stay editable: a Branch Manager's / QFS Officer's own fields still to fill. */
+  /** On a read-only form, the fields that stay editable: a QFS Officer's own fields still to fill. */
   editable?: readonly string[];
   /** A note per field label, in place of the field's usual one (what a submitted value is waiting for). */
   notes?: Record<string, string>;

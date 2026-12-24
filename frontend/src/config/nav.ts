@@ -1,4 +1,4 @@
-import { CENTRAL_ONLY_ROLES, QUALITY_CHECK_VIEWERS, canOpenProductionPages, canReadProductionLogs, canSeeFactory, type Role } from "../data/roles";
+import { CENTRAL_ONLY_ROLES, QUALITY_CHECK_VIEWERS, canReadDashboard, canReadWarehouseFeeds, canOpenProductionPages, canReadProductionLogs, canSeeFactory, type Role } from "../data/roles";
 import type { UserView } from "../types/user";
 import { runWordsFor } from "./runWords";
 
@@ -42,7 +42,7 @@ export interface NavSection {
 export const NAV: NavSection[] = [
   {
     label: "Overview",
-    items: [{ label: "Dashboard", to: "/", icon: "dashboard", end: true, roles: ["admin", "warehouse_incharge"] }],
+    items: [{ label: "Dashboard", to: "/", icon: "dashboard", end: true, allow: (me) => canReadDashboard(me.role) }],
   },
   {
     // One section for both sites — which warehouse a `sitePath` leaf actually points at is
@@ -58,10 +58,10 @@ export const NAV: NavSection[] = [
     // one back, add its leaf here again. Transfers is linked again: see its entry below.
     label: "Warehouse",
     items: [
-      { label: "Delivery plans", sitePath: "delivery-plans", icon: "event_upcoming", roles: ["admin", "warehouse_incharge"] },
+      { label: "Delivery plans", sitePath: "delivery-plans", icon: "event_upcoming", allow: (me) => canReadWarehouseFeeds(me.role) },
       // Procurement's trucks: not the factory's roles, whom the API keeps off them (they carry prices).
       // The QFS Officer's work, every section's quality checks in one list (26 Nov 2026): first, since it is where they start.
-      // The Warehouse Incharge sees it too, read-only (contract QUALITY_CHECK_VIEWERS).
+      // The Warehouse Incharge and Branch Manager see it too, read-only (contract QUALITY_CHECK_VIEWERS).
       { label: "Quality checks", sitePath: "quality-checks", icon: "science", roles: [...QUALITY_CHECK_VIEWERS], qualityOnly: true },
       { label: "Reception", sitePath: "receipts", icon: "receipt_long", allow: (me) => !CENTRAL_ONLY_ROLES.includes(me.role) },
       // What happens inside the warehouse once Reception has put RCN in a Bin (22 Nov 2026): per Bin, since its Lots can't be
@@ -120,7 +120,7 @@ export const NAV: NavSection[] = [
     ],
   },
   {
-    // Where the approval flow lives. Warehouse Incharge approves BM/QFS submissions and assigns
+    // Where the approval flow lives. Warehouse Incharge approves QFS submissions and assigns
     // suppliers; a Branch Manager sees their own suppliers and can request new ones.
     label: "Approvals",
     items: [
@@ -128,7 +128,7 @@ export const NAV: NavSection[] = [
       { label: "Approvals", to: "/approvals", icon: "approval", count: "pendingApprovals", roles: APPROVERS },
       { label: "Supplier assignment", to: "/supplier-assignment", icon: "assignment_ind", roles: ["admin", "warehouse_incharge"] },
       { label: "My suppliers", to: "/my-suppliers", icon: "groups", roles: ["branch_manager"] },
-      { label: "My submissions", to: "/my-submissions", icon: "outbox", roles: ["branch_manager", "qfs_officer"], qualityOnly: true },
+      { label: "My submissions", to: "/my-submissions", icon: "outbox", roles: ["qfs_officer"], qualityOnly: true },
     ],
   },
   {

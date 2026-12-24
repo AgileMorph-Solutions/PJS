@@ -12,7 +12,7 @@ import { formatDateTime } from "@anagroci/contract/domain/dateFormat";
 const TONE: Record<string, string> = { submitted: "decision", approved: "entry", rejected: "gap" };
 const LABEL: Record<string, string> = { submitted: "Waiting", approved: "Approved", rejected: "Rejected" };
 
-/** Branch Manager / QFS Officer: everything they've submitted and how the Warehouse Incharge ruled. */
+/** QFS Officer: everything they've submitted and how the Warehouse Incharge ruled. */
 export function MySubmissionsPage() {
   const site = useActiveSite();
   const subs = useSubmissions();

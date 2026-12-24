@@ -12,8 +12,7 @@ import type { Role } from "@anagroci/contract/data/roles";
 type Rule = { method: string; path: RegExp };
 
 const READ_RECEIPTS: Rule[] = [
-  // `plan-info` is the whole warehouse's plan/exception view, not a receipt id: it isn't filtered by the
-  // reader's suppliers, so it stays with Warehouse Incharge / admin.
+  // `plan-info` is the plan/exception view, not a receipt id: it is one of the feeds below, not every reader's.
   { method: "GET", path: /^\/api\/receipts(\/(?!plan-info$)[^/]+)?$/ },
   { method: "GET", path: /^\/api\/receipts\/downstream$/ },
   { method: "GET", path: /^\/api\/masters$/ },
@@ -30,25 +29,47 @@ const MASTERS: Rule = { method: "GET", path: /^\/api\/masters$/ };
 const PRODUCTION_PATH = /^\/api\/production(\/.*)?$/;
 const PRODUCTION_READ: Rule = { method: "GET", path: PRODUCTION_PATH };
 
-const COMMON: Rule[] = [
-  ...SIGN_IN,
-  // A submitter sees their own submissions (filtered by author in the service).
-  { method: "GET", path: /^\/api\/submissions$/ },
-  { method: "POST", path: /^\/api\/receipts\/[^/]+\/submissions$/ },
+// A submitter sees their own submissions (filtered by author in the service).
+const OWN_SUBMISSIONS: Rule = { method: "GET", path: /^\/api\/submissions$/ };
+
+/** What a page shows beside a truck: contract canReadWarehouseFeeds names the same roles, and the tests hold the two together. */
+const WAREHOUSE_FEEDS: Rule[] = [
+  { method: "GET", path: /^\/api\/receipts\/plan-info$/ },
+  { method: "GET", path: /^\/api\/receipts\/[^/]+\/(plan-info|links)$/ },
+  { method: "GET", path: /^\/api\/delivery-plans(\/[^/]+)?$/ },
+  { method: "GET", path: /^\/api\/drying-batches$/ },
+  // The trucks on the road from the Unit warehouse, on a Central warehouse's Reception. The list only: a BKT's own page is the Incharge's.
+  { method: "GET", path: /^\/api\/transfers$/ },
 ];
 
 const ALLOWED: Partial<Record<Role, Rule[]>> = {
+  // Reads the warehouse's trucks, deliveries, quality and supplier totals, and writes one thing: delivery plans (user, 24 Dec
+  // 2026). The reception form and the price, theirs until then, are the Warehouse Incharge's and Price Approval's.
   branch_manager: [
-    ...COMMON,
+    ...SIGN_IN,
+    OWN_SUBMISSIONS,
     ...READ_RECEIPTS,
+    ...WAREHOUSE_FEEDS,
+    { method: "POST", path: /^\/api\/delivery-plans$/ },
+    { method: "PATCH", path: /^\/api\/delivery-plans\/[^/]+$/ },
+    { method: "GET", path: /^\/api\/dashboard(\/suppliers)?$/ },
+    { method: "GET", path: /^\/api\/quality-checks$/ },
     { method: "GET", path: /^\/api\/my-suppliers$/ },
     { method: "GET", path: /^\/api\/supplier-requests$/ },
     { method: "POST", path: /^\/api\/supplier-requests$/ },
-    // The price is the Branch Manager's to set directly, with no approval (Oct 2026: the Incharge who approves no longer sees prices).
+  ],
+  // The price, set directly with no approval (24 Dec 2026, theirs instead of the Branch Manager's); everything else is to read.
+  price_approver: [
+    ...SIGN_IN,
+    OWN_SUBMISSIONS,
+    ...READ_RECEIPTS,
+    ...WAREHOUSE_FEEDS,
     { method: "PUT", path: /^\/api\/receipts\/[^/]+\/price$/ },
   ],
   qfs_officer: [
-    ...COMMON,
+    ...SIGN_IN,
+    OWN_SUBMISSIONS,
+    { method: "POST", path: /^\/api\/receipts\/[^/]+\/submissions$/ },
     ...READ_RECEIPTS,
     // The QFS Officer is on the warehouse team (18 Nov 2026): each load's moisture check, which the Warehouse Incharge
     // approves. They read the run and its loads for it, and nothing after the intake.

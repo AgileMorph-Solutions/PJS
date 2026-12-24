@@ -13,7 +13,8 @@ import { CollapsibleCard } from "../../components/ui/CollapsibleCard";
 import { DeliveryPlanForm, planFormFrom } from "../../components/receipt/DeliveryPlanForm";
 import { useSite } from "../../state/SiteContext";
 import { useTracking } from "../../state/TrackingContext";
-import { useCanEditDirectly } from "../../state/AuthContext";
+import { useCanEditDirectly, useMe } from "../../state/AuthContext";
+import { canManageDeliveryPlans } from "@anagroci/contract/data/roles";
 import { api } from "../../repository/api";
 import type { DeliveryPlanDetail, DeliveryPlanTruck } from "../../types/receipt";
 import { normalizeSupplierName } from "@anagroci/contract/domain/supplierCode";
@@ -34,7 +35,9 @@ export function DeliveryPlanDetailPage() {
   const { id = "" } = useParams();
   const site = useSite();
   const navigate = useNavigate();
-  const canEdit = useCanEditDirectly();
+  const canEdit = canManageDeliveryPlans(useMe().role);
+  // Opening a truck's reception is the Warehouse Incharge's: the Branch Manager plans, and watches what arrives (24 Dec 2026).
+  const canReceive = useCanEditDirectly();
   const { createReceipt } = useTracking();
   const [plan, setPlan] = useState<DeliveryPlanDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -108,7 +111,7 @@ export function DeliveryPlanDetailPage() {
           <div className="flex flex-wrap items-center justify-end gap-2">
             <Pill tone={STATUS_TONE[plan.status]} label={PLAN_STATUS_LABELS[plan.status]} />
             {plan.overdue && <Pill tone="gap" label="Overdue" />}
-            {canEdit && plan.status !== "cancelled" && (
+            {canReceive && plan.status !== "cancelled" && (
               <button type="button" onClick={() => void recordArrival()} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand-700 hover:bg-brand-800 text-white text-[12.5px] font-bold shadow-sm">
                 <span className="material-symbols-outlined text-[17px]">add</span>Record arrival
               </button>
