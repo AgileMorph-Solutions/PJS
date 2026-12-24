@@ -15,8 +15,11 @@ import { UNLISTED_ORIGIN } from "../../components/receipt/originPicker";
 import { checkValue, isNoFutureDate } from "@anagroci/contract/domain/fieldRules";
 import { fieldChoices } from "@anagroci/contract/data/fieldChoices";
 import { SearchSelect } from "../../components/ui/SearchSelect";
+import { Input, inputClass } from "../../components/ui/Input";
+import { Button, buttonClass } from "../../components/ui/Button";
+import { IconButton } from "../../components/ui/IconButton";
 
-/** A grid row's values, keyed by the stage field label (so it maps straight onto the API payload). */
+/** A truck's values, keyed by the stage field label (so it maps straight onto the API payload). */
 type Values = Record<string, string>;
 interface Row { key: number; v: Values }
 
@@ -46,20 +49,26 @@ function withPlan(v: Values, plan: { id: string; expectedOrigin: string | null }
     [PLAN_ORIGIN]: typed ? "" : fromPlan,
   };
 }
-const COLUMNS: { key: string; label: string; type?: string; width: string }[] = [
-  { key: "DATE OF ARRIVAL", label: "Date of arrival", type: "date", width: "w-40" },
-  { key: BATCH_REQUIRED_LABEL, label: "Vehicle no.", width: "w-40" },
-  { key: SUPPLIER, label: "Supplier", width: "w-64" },
-  { key: PLAN, label: "Delivery plan", width: "w-56" },
-  { key: "CREDIT/CASH", label: "Credit / cash", width: "w-32" },
-  { key: "ORIGIN", label: "Origin", width: "w-40" },
-  { key: "REMARKS", label: "Remarks", width: "w-56" },
+const COLUMNS: { key: string; label: string }[] = [
+  { key: "DATE OF ARRIVAL", label: "Date of arrival" },
+  { key: BATCH_REQUIRED_LABEL, label: "Vehicle no." },
+  { key: SUPPLIER, label: "Supplier" },
+  { key: PLAN, label: "Delivery plan" },
+  { key: "CREDIT/CASH", label: "Credit / cash" },
+  { key: "ORIGIN", label: "Origin" },
+  { key: "REMARKS", label: "Remarks" },
 ];
 
-const cellCls =
-  "w-full px-2.5 py-1.5 rounded-lg border border-warmstone-200 bg-warmstone-50 text-[13px] text-warmstone-900 outline-none transition-all focus:border-brand-700 focus:bg-white focus:ring-1 focus:ring-brand-700";
-const btnSecondary =
-  "inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-warmstone-200 text-warmstone-700 text-[13px] font-semibold hover:bg-warmstone-50 transition-all";
+/**
+ * One truck per block, laid out by the screen: its fields under their labels, one to four across, until the screen is wide enough
+ * for every truck to be one line under shared headings. The wide layout has a minimum width per column and starts only where
+ * those fit beside the menu: as a table the columns shrank with the screen instead, until a picked supplier was hidden behind the
+ * box's own buttons (24 Dec 2026, user). The markup is the same at every size, so nothing typed is lost when a tablet is turned.
+ */
+const WIDE_ROW =
+  "min-[1680px]:grid min-[1680px]:items-start min-[1680px]:gap-x-2 min-[1680px]:gap-y-0 min-[1680px]:grid-cols-[1.5rem_9rem_8.5rem_minmax(13rem,1.4fr)_minmax(13rem,1.4fr)_8rem_minmax(9.5rem,1fr)_minmax(9rem,1fr)_4.5rem]";
+/** The id of one box, tying its label to it. */
+const boxId = (key: number, col: string) => `batch-${key}-${col.toLowerCase().replace(/[^a-z]+/g, "-")}`;
 
 const today = todayIso;
 
@@ -70,7 +79,7 @@ const cellWarning = (col: string, value: string | undefined) => {
   const stageId = STAGE_OF.get(col);
   return stageId ? checkValue(stageId, col, value)?.message : undefined;
 };
-const Warn = ({ text }: { text?: string }) => (text ? <span className="block mt-1 text-[11px] font-semibold text-ambernut-700">{text}</span> : null);
+const Warn = ({ text }: { text?: string }) => (text ? <span className="block mt-1 text-[12px] font-semibold text-ambernut-700">{text}</span> : null);
 const INITIAL_ROWS = 5;
 
 let nextKey = 1;
@@ -89,7 +98,7 @@ function toPayload(v: Values): BatchTruckRow {
 }
 
 /**
- * Warehouse Incharge: open several trucks at once. One row per truck (the fields known at the gate),
+ * Warehouse Incharge: open several trucks at once. One entry per truck (the fields known at the gate),
  * one Save creates every receipt — all or nothing. Anything further (weights, lot, bin, …) is filled
  * on each receipt afterwards, exactly as for a truck opened one at a time.
  */
@@ -109,7 +118,7 @@ export function BatchEntryPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<string[] | null>(null);
-  const tableRef = useRef<HTMLTableElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
 
   // A row whose supplier had no plan picks up the one just created — unless the person chose "unplanned" themselves.
   useEffect(() => {
@@ -171,7 +180,7 @@ export function BatchEntryPage() {
     if (e.key !== "Enter") return;
     e.preventDefault();
     const focusNext = () =>
-      tableRef.current?.querySelector<HTMLElement>(`[data-row="${rowIndex + 1}"][data-col="${colKey}"]`)?.focus();
+      gridRef.current?.querySelector<HTMLElement>(`[data-row="${rowIndex + 1}"][data-col="${colKey}"]`)?.focus();
     if (rowIndex + 1 >= rows.length) {
       addRows(1);
       setTimeout(focusNext, 0);
@@ -193,10 +202,64 @@ export function BatchEntryPage() {
       const msg = e instanceof Error ? e.message : String(e);
       const m = /^Row (\d+):/.exec(msg);
       const shown = m ? rows.indexOf(filled[Number(m[1]) - 1]) + 1 : 0;
-      setError(m && shown ? msg.replace(/^Row \d+/, `Row ${shown}`) : msg);
+      setError(m && shown ? msg.replace(/^Row \d+/, `Truck ${shown}`) : msg);
     } finally {
       setSaving(false);
     }
+  }
+
+  /** One box of one truck. */
+  function cell(r: Row, i: number, c: { key: string; label: string }) {
+    const id = boxId(r.key, c.key);
+    const value = r.v[c.key] ?? "";
+    const at = { "data-row": i, "data-col": c.key };
+    if (c.key === SUPPLIER) {
+      return (
+        <>
+          <SearchSelect
+            id={id} dataAttrs={at} value={r.v["LBA CODE"] ?? ""} onChange={(v) => setValue(r.key, SUPPLIER, v)}
+            options={masters.suppliers.filter((s) => s.active !== false).map((s) => ({ value: s.code, label: s.name, detail: `${s.code}${s.status === "suspended" ? " · suspended" : ""}` }))}
+          />
+          {/* Suspended is a warning, not a block (client decision): the truck can still be entered. */}
+          <Warn text={masters.suppliers.find((s) => s.code === r.v["LBA CODE"])?.status === "suspended" ? "Supplier is suspended" : undefined} />
+        </>
+      );
+    }
+    if (c.key === PLAN) {
+      return (
+        <PlanCell
+          id={id} at={at} supplierCode={r.v["LBA CODE"] ?? ""} value={r.v[PLAN] ?? ""} openPlans={openPlans}
+          createHref={`/${site.slug}/delivery-plans?new=1${r.v["LBA CODE"] ? `&supplier=${encodeURIComponent(r.v["LBA CODE"])}` : ""}`}
+          onChange={(v) => setValue(r.key, PLAN, v)}
+        />
+      );
+    }
+    if (c.key === "ORIGIN") {
+      // Picked from Masters › Origins, never typed (Nov 2026); a plan's town the master lacks stays listed first.
+      return (
+        <>
+          <SearchSelect id={id} dataAttrs={at} value={value} onChange={(v) => setValue(r.key, c.key, v)} options={masters.origins} />
+          <Warn text={isUnlistedOrigin(value, masters.origins) ? UNLISTED_ORIGIN : undefined} />
+        </>
+      );
+    }
+    if (c.key === "CREDIT/CASH") {
+      return <SearchSelect id={id} dataAttrs={at} value={value} onChange={(v) => setValue(r.key, c.key, v)} options={fieldChoices("n-gate", c.key) ?? []} />;
+    }
+    if (c.key === "DATE OF ARRIVAL") {
+      return (
+        <DateInput
+          id={id} {...at} value={value} onChange={(d) => setValue(r.key, c.key, d)} max={isNoFutureDate("n-gate", c.key) ? today() : undefined}
+          onKeyDown={(e) => onEnter(e, i, c.key)} className={inputClass}
+        />
+      );
+    }
+    return (
+      <>
+        <Input id={id} {...at} value={value} onChange={(e) => setValue(r.key, c.key, e.target.value)} onKeyDown={(e) => onEnter(e, i, c.key)} />
+        <Warn text={cellWarning(c.key, value)} />
+      </>
+    );
   }
 
   if (created) {
@@ -210,11 +273,9 @@ export function BatchEntryPage() {
             </Link>
           ))}
         </div>
-        <div className="flex gap-3">
-          <button className={btnSecondary} onClick={() => { setRows(Array.from({ length: INITIAL_ROWS }, () => newRow(today()))); setCreated(null); }}>
-            <span className="material-symbols-outlined text-[16px]">add</span>Add more entries
-          </button>
-          <Link to={`/${site.slug}/receipts`} className={btnSecondary}>Back to Reception</Link>
+        <div className="flex flex-wrap gap-3">
+          <Button variant="secondary" icon="add" onClick={() => { setRows(Array.from({ length: INITIAL_ROWS }, () => newRow(today()))); setCreated(null); }}>Add more entries</Button>
+          <Link to={`/${site.slug}/receipts`} className={buttonClass("secondary")}>Back to Reception</Link>
         </div>
       </div>
     );
@@ -225,119 +286,64 @@ export function BatchEntryPage() {
       <PageHeader
         kicker={`${site.label} · ${site.sublabel}`}
         title="Add entries"
-        lede="One row per truck. Picking a supplier links the truck to that supplier's latest open delivery plan (change it, or choose no plan for an unplanned truck). Save creates all of them together - if a row is wrong, none are created. Weights, lot and bin are filled on each receipt afterwards."
-        actions={<Link to={`/${site.slug}/receipts`} className={btnSecondary}>Cancel</Link>}
+        lede="One entry per truck. Picking a supplier links the truck to that supplier's latest open delivery plan (change it, or choose no plan for an unplanned truck). Save creates all of them together - if one is wrong, none are created. Weights, lot and bin are filled on each receipt afterwards."
+        actions={<Link to={`/${site.slug}/receipts`} className={buttonClass("secondary")}>Cancel</Link>}
       />
 
-      <div className="overflow-x-auto bg-white border border-warmstone-200 rounded-2xl shadow-xs">
-        <table ref={tableRef} className="w-full text-[13px] border-collapse">
-          <thead>
-            <tr className="border-b border-warmstone-200">
-              <th className="px-3 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-warmstone-500 w-10">#</th>
-              {COLUMNS.map((c) => (
-                <th key={c.key} className="px-2 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-warmstone-500 whitespace-nowrap">
-                  {c.label}{c.key === BATCH_REQUIRED_LABEL && <span className="text-danger-700"> *</span>}
-                </th>
-              ))}
-              <th className="w-20" />
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r, i) => {
-              const bad = !isBlank(r.v) && !(r.v[BATCH_REQUIRED_LABEL] ?? "").trim();
-              return (
-                <tr key={r.key} className={`border-b border-warmstone-100 last:border-0 ${bad ? "bg-danger-50" : ""}`}>
-                  <td className="px-3 py-2 text-warmstone-400 tabular-nums">{i + 1}</td>
-                  {COLUMNS.map((c) => (
-                    <td key={c.key} className={`px-2 py-1.5 ${c.width}`}>
-                      {c.key === SUPPLIER ? (
-                        <>
-                        <SearchSelect
-                          id={`batch-${r.key}-supplier`} aria-label={`Supplier, row ${i + 1}`} dataAttrs={{ "data-row": i, "data-col": c.key }}
-                          value={r.v["LBA CODE"] ?? ""} onChange={(v) => setValue(r.key, SUPPLIER, v)}
-                          options={masters.suppliers.filter((s) => s.active !== false).map((s) => ({ value: s.code, label: s.name, detail: `${s.code}${s.status === "suspended" ? " · suspended" : ""}` }))}
-                        />
-                        {/* Suspended is a warning, not a block (client decision): the truck can still be entered. */}
-                        {masters.suppliers.find((s) => s.code === r.v["LBA CODE"])?.status === "suspended" && (
-                          <span className="block mt-1 text-[11px] font-semibold text-ambernut-700">Supplier is suspended</span>
-                        )}
-                        </>
-                      ) : c.key === "ORIGIN" ? (
-                        // Picked from Masters › Origins, never typed (Nov 2026); a plan's town the master lacks stays listed first.
-                        <>
-                        <SearchSelect
-                          id={`batch-${r.key}-origin`} aria-label={`Origin, row ${i + 1}`} dataAttrs={{ "data-row": i, "data-col": c.key }}
-                          value={r.v[c.key] ?? ""} onChange={(v) => setValue(r.key, c.key, v)} options={masters.origins}
-                        />
-                        <Warn text={isUnlistedOrigin(r.v[c.key], masters.origins) ? UNLISTED_ORIGIN : undefined} />
-                        </>
-                      ) : c.key === PLAN ? (
-                        <PlanCell
-                          row={i} supplierCode={r.v["LBA CODE"] ?? ""} value={r.v[PLAN] ?? ""} openPlans={openPlans}
-                          createHref={`/${site.slug}/delivery-plans?new=1${r.v["LBA CODE"] ? `&supplier=${encodeURIComponent(r.v["LBA CODE"])}` : ""}`}
-                          onChange={(v) => setValue(r.key, PLAN, v)}
-                        />
-                      ) : (
-                        c.type === "date" ? (
-                          <DateInput
-                            aria-label={`${c.label}, row ${i + 1}`} data-row={i} data-col={c.key}
-                            value={r.v[c.key] ?? ""} onChange={(d) => setValue(r.key, c.key, d)}
-                            max={isNoFutureDate("n-gate", c.key) ? new Date().toISOString().slice(0, 10) : undefined}
-                            onKeyDown={(e) => onEnter(e, i, c.key)} className={cellCls}
-                          />
-                        ) : c.key === "CREDIT/CASH" ? (
-                          <SearchSelect
-                            id={`batch-${r.key}-credit`} aria-label={`${c.label}, row ${i + 1}`} dataAttrs={{ "data-row": i, "data-col": c.key }}
-                            value={r.v[c.key] ?? ""} onChange={(v) => setValue(r.key, c.key, v)} options={fieldChoices("n-gate", c.key) ?? []}
-                          />
-                        ) : (
-                        <>
-                        <input
-                          aria-label={`${c.label}, row ${i + 1}`} data-row={i} data-col={c.key}
-                          type={c.type ?? "text"} value={r.v[c.key] ?? ""}
-                          onChange={(e) => setValue(r.key, c.key, e.target.value)}
-                          onKeyDown={(e) => onEnter(e, i, c.key)}
-                          className={cellCls}
-                        />
-                        <Warn text={cellWarning(c.key, r.v[c.key])} />
-                        </>
-                        )
-                      )}
-                    </td>
-                  ))}
-                  <td className="px-2 py-1.5 whitespace-nowrap">
-                    <button type="button" onClick={() => duplicate(r.key)} title="Duplicate row (keeps supplier, date and the rest; clears vehicle)" aria-label={`Duplicate row ${i + 1}`} className="p-1 rounded-md text-warmstone-400 hover:text-brand-700 hover:bg-warmstone-100">
-                      <span className="material-symbols-outlined text-[18px]">content_copy</span>
-                    </button>
-                    <button type="button" onClick={() => remove(r.key)} disabled={rows.length === 1} title="Remove row" aria-label={`Remove row ${i + 1}`} className="p-1 rounded-md text-warmstone-400 hover:text-danger-700 hover:bg-warmstone-100 disabled:opacity-30">
-                      <span className="material-symbols-outlined text-[18px]">delete</span>
-                    </button>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+      <div ref={gridRef} className="space-y-3 min-[1680px]:space-y-0 min-[1680px]:bg-white min-[1680px]:border min-[1680px]:border-warmstone-200 min-[1680px]:rounded-2xl min-[1680px]:shadow-xs">
+        {/* The shared headings of the one-line layout; on smaller screens every box carries its own label instead. */}
+        <div aria-hidden="true" className={`hidden px-4 py-3 border-b border-warmstone-200 text-[11px] font-bold uppercase tracking-wider text-warmstone-500 ${WIDE_ROW}`}>
+          <span>#</span>
+          {COLUMNS.map((c) => <span key={c.key} className="px-1">{c.label}{c.key === BATCH_REQUIRED_LABEL && <span className="text-danger-700"> *</span>}</span>)}
+          <span />
+        </div>
+        {rows.map((r, i) => {
+          const bad = !isBlank(r.v) && !(r.v[BATCH_REQUIRED_LABEL] ?? "").trim();
+          return (
+            <div
+              key={r.key} role="group" aria-label={`Truck ${i + 1}`}
+              className={`border rounded-2xl shadow-xs p-4 min-[1680px]:border-0 min-[1680px]:border-b min-[1680px]:border-warmstone-100 min-[1680px]:last:border-b-0 min-[1680px]:rounded-none min-[1680px]:last:rounded-b-2xl min-[1680px]:shadow-none min-[1680px]:py-2 ${WIDE_ROW} ${bad ? "border-danger-200 bg-danger-50" : "border-warmstone-200 bg-white"}`}
+            >
+              <div className="flex items-center justify-between gap-3 mb-3 min-[1680px]:contents">
+                <span className="text-[13px] font-bold text-warmstone-900 tabular-nums min-[1680px]:pt-2 min-[1680px]:font-medium min-[1680px]:text-warmstone-500">
+                  <span className="min-[1680px]:hidden">Truck </span>{i + 1}
+                </span>
+                <span className="flex items-center gap-1 min-[1680px]:order-last min-[1680px]:justify-end min-[1680px]:pt-1">
+                  <IconButton icon="content_copy" label={`Duplicate truck ${i + 1} (keeps the supplier, date and the rest; clears the vehicle)`} onClick={() => duplicate(r.key)} />
+                  <IconButton icon="delete" label={`Remove truck ${i + 1}`} disabled={rows.length === 1} onClick={() => remove(r.key)} />
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-3 min-[1680px]:contents">
+                {COLUMNS.map((c) => (
+                  <div key={c.key} className="min-w-0">
+                    <label htmlFor={boxId(r.key, c.key)} className="block text-[12px] font-semibold text-warmstone-700 mb-1.5 min-[1680px]:sr-only">
+                      {c.label}{c.key === BATCH_REQUIRED_LABEL && <span className="text-danger-700"> *</span>}
+                    </label>
+                    {cell(r, i, c)}
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })}
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" className={btnSecondary} onClick={() => addRows(1)}><span className="material-symbols-outlined text-[16px]">add</span>Add row</button>
-        <button type="button" className={btnSecondary} onClick={() => addRows(5)}>Add 5 rows</button>
-        <span className="text-[12.5px] text-warmstone-500">
+        <Button variant="secondary" icon="add" onClick={() => addRows(1)}>Add truck</Button>
+        <Button variant="secondary" onClick={() => addRows(5)}>Add 5 trucks</Button>
+        <span className="text-[13px] text-warmstone-500">
           {filled.length} truck{filled.length === 1 ? "" : "s"} to create
           {missingVehicle.length > 0 && <span className="text-danger-700 font-semibold"> · {missingVehicle.length} missing a vehicle no.</span>}
           {tooMany && <span className="text-danger-700 font-semibold"> · at most {BATCH_MAX_ROWS} per batch</span>}
         </span>
-        <button
-          type="button" onClick={save} disabled={!canSave}
-          className="ml-auto inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-brand-700 hover:bg-brand-800 text-white text-[13px] font-bold transition-all shadow-sm disabled:opacity-40 disabled:pointer-events-none"
-        >
-          <span className="material-symbols-outlined text-[17px]">save</span>
-          {saving ? "Creating…" : `Create ${filled.length || ""} receipt${filled.length === 1 ? "" : "s"}`.replace("  ", " ")}
-        </button>
+        <span className="w-full sm:w-auto sm:ml-auto grid">
+          <Button icon="save" onClick={() => void save()} disabled={!canSave}>
+            {saving ? "Creating…" : `Create ${filled.length ? `${filled.length} ` : ""}receipt${filled.length === 1 ? "" : "s"}`}
+          </Button>
+        </span>
       </div>
       {error && <p role="alert" className="text-[13px] font-medium text-danger-700 bg-danger-100 rounded-lg px-3 py-2">{error}</p>}
-      <p className="text-xs text-warmstone-400">Tip: press Enter to jump to the same column in the next row.</p>
+      <p className="text-[12px] text-warmstone-500">Tip: in a text or date box, press Enter to jump to the same box of the next truck.</p>
     </div>
   );
 }
@@ -349,8 +355,9 @@ type OpenPlan = ReturnType<typeof useDeliveryPlans>["plans"][number];
  * supplier: only that supplier's open plans, the latest first and picked for it — or, when it has none, a plain
  * "no delivery plan for this supplier" with a link to create one; the truck can still be saved as unplanned.
  */
-function PlanCell({ row, supplierCode, value, openPlans, createHref, onChange }: {
-  row: number;
+function PlanCell({ id, at, supplierCode, value, openPlans, createHref, onChange }: {
+  id: string;
+  at: { "data-row": number; "data-col": string };
   supplierCode: string;
   value: string;
   openPlans: OpenPlan[];
@@ -363,12 +370,10 @@ function PlanCell({ row, supplierCode, value, openPlans, createHref, onChange }:
   if (supplierCode && mine.length === 0) {
     return (
       <div>
-        <select aria-label={`Delivery plan, row ${row + 1}`} data-row={row} data-col={PLAN} value="" disabled className={cellCls}>
-          <option value="">No delivery plan for this supplier</option>
-        </select>
-        <span className="block mt-1 text-[11px] text-warmstone-500">
-          <a href={createHref} target="_blank" rel="noreferrer" className="font-semibold text-brand-700 hover:underline">Create a delivery plan</a>
-          {" "}or save the truck without one.
+        <Input id={id} {...at} disabled value="No delivery plan" />
+        <span className="block mt-1 text-[12px] text-warmstone-500">
+          This supplier has none open. <a href={createHref} target="_blank" rel="noreferrer" className="font-semibold text-brand-700 hover:underline">Create one</a>
+          {" "}or save the truck without it.
         </span>
       </div>
     );
@@ -380,7 +385,7 @@ function PlanCell({ row, supplierCode, value, openPlans, createHref, onChange }:
   ];
   return (
     <SearchSelect
-      id={`batch-plan-${row}`} aria-label={`Delivery plan, row ${row + 1}`} dataAttrs={{ "data-row": row, "data-col": PLAN }}
+      id={id} dataAttrs={at}
       value={value} onChange={onChange} options={options} clearable={false}
     />
   );

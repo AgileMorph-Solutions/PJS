@@ -82,10 +82,12 @@ export function Layout({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 onClick={() => { void logout(); }}
+                aria-label="Sign out"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-warmstone-200 text-warmstone-700 text-xs font-semibold hover:bg-warmstone-50 transition-all shadow-xs"
               >
                 <span className="material-symbols-outlined text-[16px]">logout</span>
-                Sign out
+                {/* A phone has room for the icon only; the words were cut off at its edge. */}
+                <span className="hidden sm:inline">Sign out</span>
               </button>
             </div>
           )}
