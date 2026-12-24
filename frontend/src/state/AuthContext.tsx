@@ -10,6 +10,7 @@ import type { UserView } from "../types/user";
 import { api, ApiError, UNAUTHORIZED_EVENT } from "../repository/api";
 import { CENTRAL_ONLY_ROLES, canAccessProduction, canRecordIntake, canRunProduction, canWeighLoads, canSeeFactory, canTakeFactoryChecks, canReadProductionLogs, canWriteStageDirectly, type Role } from "../data/roles";
 import { warehouseSlug } from "../config/sites";
+import { clearLastSeen } from "../repository/lastSeen";
 
 type Status = "loading" | "anonymous" | "authenticated";
 
@@ -34,7 +35,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Any API call that comes back 401 (expired/revoked session) drops us back to the login form.
   useEffect(() => {
-    const onUnauthorized = () => { setMe(null); setStatus("anonymous"); };
+    const onUnauthorized = () => { setMe(null); setStatus("anonymous"); void clearLastSeen(); };
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
   }, []);
@@ -62,6 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // left is this browser: remembered site, drafts, and every cached record in memory. A full
     // reload drops the in-memory state in one go, so the next person to sign in on this machine
     // starts from nothing of the previous user's.
+    await clearLastSeen();
     try { localStorage.clear(); sessionStorage.clear(); } catch { /* storage blocked - nothing to clear */ }
     window.location.replace("/");
   }, []);

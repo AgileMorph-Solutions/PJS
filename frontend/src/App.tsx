@@ -1,6 +1,8 @@
-import { Suspense } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useParams } from "react-router-dom";
 import { AuthProvider, useAuth, homePathFor } from "./state/AuthContext";
+import { formatDateTime } from "@anagroci/contract/domain/dateFormat";
+import { Button } from "./components/ui/Button";
 import { RequireRole } from "./components/RequireRole";
 import { LoginPage } from "./pages/LoginPage";
 import { UsersPage } from "./pages/admin/UsersPage";
@@ -89,6 +91,28 @@ function HomeRoute() {
   return canReadDashboard(me.role) ? <DashboardPage /> : <Navigate to={homePathFor(me)} replace />;
 }
 
+/** Hands what others change to the trucks on screen. */
+function Live({ children }: { children: React.ReactNode }) {
+  const { reloadTrucks } = useTracking();
+  return <LiveUpdatesProvider onTrucks={reloadTrucks}>{children}</LiveUpdatesProvider>;
+}
+
+/** Says the page still shows the last visit's data: once the wait is long enough to notice, or at once when the server can't be reached. */
+function StaleNotice({ savedAt }: { savedAt: string }) {
+  const { loading, error, refresh } = useTracking();
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setSlow(true), 700); return () => clearTimeout(t); }, []);
+  const failed = !loading && error;
+  if (!slow && !failed) return null;
+  return (
+    <div role="status" className="fixed inset-x-4 bottom-4 z-40 mx-auto flex w-fit items-center lg:left-76 gap-3 rounded-xl border border-ambernut-200 bg-ambernut-50 px-4 py-2.5 text-[13px] text-ambernut-900 shadow-xl">
+      <span aria-hidden="true" className={`material-symbols-outlined text-[18px] ${failed ? "" : "animate-spin"}`}>{failed ? "cloud_off" : "progress_activity"}</span>
+      <span>{failed ? `${error} This is what you saw on ${formatDateTime(savedAt)}; it can't be changed until the server answers.` : `Updating… This is from ${formatDateTime(savedAt)}.`}</span>
+      {failed && <span className="shrink-0"><Button variant="secondary" onClick={() => void refresh()}>Try again</Button></span>}
+    </div>
+  );
+}
+
 function PageLoading() {
   return (
     <div className="p-10 space-y-4 animate-pulse" role="status" aria-label="Loading">
@@ -110,7 +134,7 @@ function PageLoading() {
  * slow or erroring procurement load has no reason to block them. */
 function LoadGate({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation();
-  const { error, mastersReady, firstLoadFailed } = useTracking();
+  const { error, mastersReady, firstLoadFailed, stale, freshStart } = useTracking();
   const page = <Suspense fallback={<PageLoading />}>{children}</Suspense>;
   if (pathname.startsWith("/production")) return page;
   if (firstLoadFailed) {
@@ -124,7 +148,15 @@ function LoadGate({ children }: { children: React.ReactNode }) {
       </div>
     );
   }
-  return mastersReady ? page : <PageLoading />;
+  if (!mastersReady) return <PageLoading />;
+  // The last visit's data can be read but not worked on until the server's is in (`inert`): nobody saves over a newer value
+  // they were never shown.
+  return (
+    <>
+      <div key={freshStart} className="contents" inert={stale !== null}>{page}</div>
+      {stale && <StaleNotice savedAt={stale} />}
+    </>
+  );
 }
 
 function AppRoutes() {
@@ -291,7 +323,7 @@ function AuthGate() {
   if (status === "anonymous" || !me) return <LoginPage />;
   return (
     <TrackingProvider key={me.id}>
-      <LiveUpdatesProvider>
+      <Live>
         <PendingApprovalsProvider>
           <Layout>
             <LoadGate>
@@ -299,7 +331,7 @@ function AuthGate() {
             </LoadGate>
           </Layout>
         </PendingApprovalsProvider>
-      </LiveUpdatesProvider>
+      </Live>
     </TrackingProvider>
   );
 }
