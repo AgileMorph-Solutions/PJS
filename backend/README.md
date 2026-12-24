@@ -154,7 +154,8 @@ the reasoning are in `../docs/usermanagement.md`.
 | POST | `/api/auth/login`, `/api/auth/logout`; GET `/api/auth/me` | anyone / signed in |
 | GET/POST/PATCH | `/api/users[/:id]` | admin — role, one warehouse (a typed site), active, password reset |
 | PATCH | `/api/masters/warehouses/:name` | admin — sets a site's Unit/Central `type` and/or the `code` printed into its IDs (frozen once an ID carries it) |
-| POST | `/api/receipts/:id/submissions` | Branch Manager (reception form) / QFS Officer (jute check) |
+| POST | `/api/receipts/:id/submissions` | QFS Officer (quality and jute check) |
+| PUT | `/api/receipts/:id/price` | Price Approval / admin |
 | GET | `/api/submissions?status=&receiptId=` | reviewers: their warehouse; submitters: their own |
 | POST | `/api/submissions/:id/approve`, `/reject` | Warehouse Incharge / admin. Reject needs `{reason}` and is final |
 | GET/PUT | `/api/branch-managers`, `/api/branch-managers/:id/suppliers` | Warehouse Incharge — assign suppliers (whole set) |
@@ -163,8 +164,8 @@ the reasoning are in `../docs/usermanagement.md`.
 
 - **Scope.** `?warehouse=` goes through `auth/scope.ts`'s `scopedSite()`, which wraps `resolveSite()`:
   admin may ask for any warehouse; everyone else is pinned to their own (naming another is 403).
-- **Default-deny for the narrow roles.** `auth/policy.ts` lists the only requests a Branch Manager or
-  QFS Officer may make; a new route is closed to them until it's listed there.
+- **Default-deny for the narrow roles.** `auth/policy.ts` lists the only requests a Branch Manager,
+  Price Approval or QFS Officer may make; a new route is closed to them until it's listed there.
 - **Submissions are staged.** A submission is stored as-is and touches no stage table, so it can't
   move derived status. Approval applies it through `applyStageFields` in one transaction with the
   status/timeline change. Every changed field (direct edit or approval) lands in `StageFieldChange`.

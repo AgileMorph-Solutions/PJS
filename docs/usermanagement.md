@@ -1,19 +1,20 @@
 # User management
 
-**Status: built.** Four roles, per-warehouse scoping, and a submit → approve flow for the two roles
-that fill forms after unloading. This replaces an earlier 12-role proposal (Gate Security, Tally
-Clerk, Drying Operator, …); the client's discussion settled on the three operational roles below
-plus an admin. Role and form definitions live in `packages/contract/src/data/roles.ts`, which both
-the API and the UI read.
+**Status: built.** Per-warehouse scoping, a submit → approve flow for the quality checks, and roles that each do one
+job. Role and form definitions live in `packages/contract/src/data/roles.ts`, which both the API and the UI read.
+
+The order (user, 24 Dec 2026): **Admin → Branch Manager → Warehouse Incharge → QFS Officer and Price Approval**, the last two
+at the same level. The Branch Manager is above the Incharge but mostly reads: being higher doesn't mean editing more.
 
 ## Roles
 
 | Role | Scope | What they do |
 |---|---|---|
 | **Admin** | all warehouses | Creates users, sets roles, assigns each person to **one warehouse**, and assigns each warehouse its Unit/Central type. Can do everything a Warehouse Incharge can, at any warehouse. |
-| **Warehouse Incharge** | one warehouse | Top of the operational hierarchy. Fills every stage that isn't a Branch Manager / QFS form (gate, quality analysis, weighbridge, bin, drying, …) **directly, with no approval**. Does not see or write the price and the amount (Oct 2026). Approves or rejects Branch Manager and QFS submissions. Can correct any entry, including approved ones — every correction is audited. Assigns suppliers to Branch Managers and decides their supplier requests. Runs imports, jute ledgers and masters. |
-| **Branch Manager** | one warehouse, plus assigned suppliers | After unloading, submits: truck no., supplier, LBA code, FICHE. Sets the **negotiated price directly** on the truck, with no approval (Oct 2026: the Warehouse Incharge no longer sees prices or amounts). (Lot number, gross weight and net weight are no longer typed — see `docs/system-ids-and-reception-flow.md`.) Only sees and reports on suppliers the Warehouse Incharge assigned. Can ask the Warehouse Incharge to add a supplier. |
-| **QFS Officer** | one warehouse | After unloading, does the quality analysis (moisture, nut count, KOR, final KOR) and checks the jute bags on the truck (total, good, damp, torn), and submits both together. |
+| **Branch Manager** | one warehouse | Creates and edits **delivery plans**, and monitors the rest, read-only: the dashboard, deliveries, trucks waiting, quality checks and supplier totals, for **every truck at their warehouse**. Sees prices, can't set them. Can ask the Warehouse Incharge to add a supplier. |
+| **Warehouse Incharge** | one warehouse | Enters the reception (gate, supplier and fiche, weighing, unloading, bin, GRN weight), and manages bins, warehouse activities, transfers and issuing RCN to production, **with no approval**. Approves or rejects QFS submissions and supplier requests. Doesn't see or write the price and the amount. Can correct any other entry at their warehouse; every correction is audited. |
+| **QFS Officer** | one warehouse | Sees what identifies each load and enters its quality results (moisture, nut count, cut test, jute bags), sent for approval. Can't edit the truck or the warehouse. |
+| **Price Approval** | one warehouse | Sets the **negotiated price** directly on the truck, with no approval, once the truck reaches its GRN step. Reads the trucks and the delivery plans; can change nothing else. May correct a price until the record locks (GRN weight and price both in); after that the Incharge or an Admin reopens it. |
 
 Assumption worth confirming with the client: "request branch manager to add suppliers" was read as
 the **Branch Manager requesting the Warehouse Incharge**.
@@ -35,8 +36,9 @@ to leave it alone.
 ## The approval flow
 
 1. The Warehouse Incharge logs the truck at gate entry, which creates the receipt (the existing flow).
-2. After unloading, the Branch Manager and the QFS Officer each open the receipt and fill **their own
-   form** (the other stage cards are read-only for them) and press *Submit for approval*.
+2. The QFS Officer opens the load and fills **their own form** (everything else is read-only for them) and presses
+   *Submit for approval*. The Branch Manager's reception form was retired on 24 Dec 2026: the Incharge enters the reception.
+   One sent before that can still be approved or rejected.
 3. The submission is stored as-is. It touches **no** stage table, so derived status doesn't move.
 4. The Warehouse Incharge sees the current → submitted diff on the receipt (or in *Approvals*) and:
    - **Approves** — the values are applied through the normal stage-write code, together with the
@@ -54,22 +56,40 @@ Every changed field — a Warehouse Incharge's direct edit or an approval — is
 
 | Form | Stage → field |
 |---|---|
-| Branch Manager | `n-gate` VEHICLE NO. · `n-verify` SUPPLIERS NAME, LBA CODE, FICHE (the price is set directly: `PUT /api/receipts/:id/price`) |
 | QFS Officer | `n-qfs` Final moisture (%), Final nut count, KOR, FINAL KOR · `n-unload` BON SACS (good bags), HUMID SACS (damp bags), Sacs déchirés (torn bags) — the total SACS is calculated from these three |
 
 The QFS **Pass / Fail** decision is not part of the form: the Warehouse Incharge records it, because a
 Fail rejects the truck. Approving the QFS form writes the four measurements only — it sets no
 decision, so it doesn't by itself move a receipt past QFS.
 
-"Fiche number" is the `FICHE` column, not `FICHE CODE`. `n-netwt` is `kind: "system"` in `stages.ts`
-("never typed"), but the client wants the Branch Manager's figure as the workbook records it today;
-the conflict is noted on that stage rather than resolved silently.
+The price isn't a form: Price Approval sets it with `PUT /api/receipts/:id/price`.
+
+"Fiche number" is the `FICHE` column, not `FICHE CODE`.
+
+### A duplicate fiche number
+
+A fiche number already on another truck or transfer, at any warehouse, is **refused** ("Invalid fiche: … It wasn't saved"),
+typed or read from an uploaded fiche (24 Dec 2026). Two cases aren't refused: a workbook upload, whose rows are kept as they
+are, and a transfer's source fiche that matches the supplier truck its RCN came from, which only warns.
+
+### Origin on a transfer
+
+A BKT has an **Origin**, picked from Masters › Origins as at reception (24 Dec 2026): set when lots are put on a truck,
+corrected with *Edit BKT*, optional. The Central warehouse sees it with everything else the Unit warehouse entered about the
+truck, above the reception steps. Its own ORIGIN comes filled in from the BKT and can be changed; a later correction of the BKT
+follows, unless Central picked another.
+
+### When a bin can be used in production
+
+A truck's RCN counts in its Bin, and the Bin can be issued to production, as soon as the **GRN weight** is recorded. It
+doesn't wait for the price or the later reception steps (24 Dec 2026).
 
 ## Adding several trucks at once (Warehouse Incharge)
 
-Reception › **Add entries** opens a grid: one row per truck (one truck or many), with the fields known at the
+Reception › **Add entries** lists the trucks to add (one or many): a labelled card per truck on phones, tablets and laptops, one line per truck on
+a wide screen, with the fields known at the
 gate — date of arrival, vehicle no. (required), supplier (a picker that fills both supplier name and
-LBA code), fiche no., credit/cash, origin, remarks. **Create** opens every row as a receipt in one
+LBA code), delivery plan, credit/cash, origin, remarks. **Create** opens every row as a receipt in one
 step, at the incharge's own warehouse.
 
 - **All or nothing.** Every row is checked first and everything is written in one transaction, so a
@@ -82,7 +102,7 @@ step, at the incharge's own warehouse.
 - Blank rows are ignored; new rows copy the previous row's date; Enter jumps to the same column in the
   next row; a row can be duplicated (keeps supplier and date, clears vehicle and fiche). At most 200
   trucks per batch.
-- Warehouse Incharge and admin only — a Branch Manager or QFS Officer can't reach it. Columns are
+- Warehouse Incharge and admin only — no other role can reach it. Columns are
   defined in `packages/contract/src/data/batchEntry.ts`.
 - For a large backlog that already exists in a workbook, the Reception *Upload* is still the better tool.
 
@@ -90,10 +110,9 @@ step, at the incharge's own warehouse.
 
 - **Sign-in:** httpOnly session cookie; every `/api/*` route except health and login is 401 without it.
 - **Warehouse scope:** non-admins are pinned to their own warehouse; asking for another is 403.
-- **Default-deny for Branch Manager / QFS Officer:** `backend/src/auth/policy.ts` lists the only
-  requests they can make. They can read receipts and submit their form; nothing else.
-- **Branch Managers** additionally only see receipts whose LBA code is one of their assigned
-  suppliers (a receipt with no LBA code yet stays visible, so they can open a freshly gated truck).
+- **Default-deny for Branch Manager / Price Approval / QFS Officer:** `backend/src/auth/policy.ts` lists the only
+  requests they can make.
+- **Supplier assignment** no longer limits what a Branch Manager sees (24 Dec 2026): it lists the suppliers they look after.
 - The UI hides what a role can't use (`config/nav.ts` `roles`, `RequireRole`, read-only stage cards),
   but the API is the actual gate.
 
@@ -120,9 +139,11 @@ password — `demo-pass-123` unless you set `DEMO_PASSWORD`:
 | `incharge.bouake` | Warehouse Incharge | BOUAKE (Unit) |
 | `manager.bouake` | Branch Manager | BOUAKE (Unit) |
 | `qfs.bouake` | QFS Officer | BOUAKE (Unit) |
-| `incharge.yakro` | Warehouse Incharge | YAKRO FACTORY (Central) |
-| `manager.yakro` | Branch Manager | YAKRO FACTORY (Central) |
-| `qfs.yakro` | QFS Officer | YAKRO FACTORY (Central) |
+| `price.bouake` | Price Approval | BOUAKE (Unit) |
+| `incharge.yakro-factory` | Warehouse Incharge | YAKRO FACTORY (Central) |
+| `manager.yakro-factory` | Branch Manager | YAKRO FACTORY (Central) |
+| `qfs.yakro-factory` | QFS Officer | YAKRO FACTORY (Central) |
+| `price.yakro-factory` | Price Approval | YAKRO FACTORY (Central) |
 
 They are created only if the username doesn't exist yet (a changed password is never reset), and the
 Branch Manager starts with **no suppliers** — sign in as `incharge.bouake` and assign some under
@@ -140,5 +161,5 @@ ADMIN_USERNAME=admin ADMIN_PASSWORD='choose-one' npm run seed -w backend
 ```
 
 Then, under Masters › Warehouses confirm each warehouse's type; under Users create a Warehouse
-Incharge, Branch Managers and QFS Officers per warehouse; the Warehouse Incharge assigns suppliers
+Incharge, Branch Manager, QFS Officer and Price Approval per warehouse; the Warehouse Incharge assigns suppliers
 under *Supplier assignment*. Set `COOKIE_SECURE=true` when serving over HTTPS.

@@ -1,8 +1,8 @@
 # End-to-end demonstration: one truck, from arrival to Yamoussoukro
 
 Follows the team's review points in order. Use the live site with the demo accounts (the password is `DEMO_PASSWORD` in `.env.prod`):
-`incharge.bouake` (Warehouse Incharge, Bouaké), `qfs.bouake` (QFS Officer), `manager.bouake` (Branch Manager),
-`incharge.yakro` (Warehouse Incharge, Yakro Factory) and `admin`. Nothing here needs special data: pick any supplier that has an open
+`incharge.bouake` (Warehouse Incharge, Bouaké), `qfs.bouake` (QFS Officer), `manager.bouake` (Branch Manager), `price.bouake` (Price Approval),
+`incharge.yakro-factory` (Warehouse Incharge, Yakro Factory) and `admin`. Nothing here needs special data: pick any supplier that has an open
 Delivery Plan. Allow about 25 minutes.
 
 ## 1. Date fills itself, and the truck arrives against a plan  (review points 1, 2)
@@ -23,8 +23,8 @@ Delivery Plan. Allow about 25 minutes.
    truck weights are both entered in the **Weight** step (gross is calculated from them, or typed from the ticket): **net weight is calculated**.
 8. **Masters → Bins → Add bin**: a new bin code, choose its **store**. Back on the truck (in the same store), **Allocate Bin**: the new bin is offered first.
    Choose it, press **Finalise bin allocation**: the **allocation date and your name are stamped**; the step closes.
-9. **GRN**: as the Incharge, enter the GRN quantity (the Incharge sees no price or amount anywhere). Sign in as `manager.bouake`, open the truck,
-   **Price you negotiated** → save: no approval needed. The record is now complete and the page shows **"This record is locked"**: try changing the truck number: refused.
+9. **GRN**: as the Incharge, enter the GRN quantity (the Incharge sees no price or amount anywhere). Sign in as `price.bouake`, open the truck,
+   **Price** → save: no approval needed. The record is now complete and the page shows **"This record is locked"**: try changing the truck number: refused.
 10. Sign in as `admin` → the same banner has **Reopen**: it asks for a reason, which then shows on the truck's **Activity** tab.
 
 ## 4. Sun drying  (point 3)
@@ -39,7 +39,7 @@ Delivery Plan. Allow about 25 minutes.
 ## 5. Dispatch with quality and the warehouse receipt number; Yamoussoukro receives  (points 5, 6)
 15. **Transfers** → create a BKT with this Lot → open it → **Dispatch truck**: the Lot's moisture, KOR and nut count are **prefilled from its
     quality check** (change one only if re-measured). Enter the **warehouse receipt number** and the truck. Dispatch.
-16. Sign in as `incharge.yakro` → **Transfers** → the BKT → record arrival. Enter **their warehouse receipt number**, bags and weights, and the
+16. Sign in as `incharge.yakro-factory` → **Transfers** → the BKT → record arrival. Enter **their warehouse receipt number**, bags and weights, and the
     **arrival quality**. If the bags or weight differ, a **"Why it differs"** box becomes required; the BKT closes or shows **Discrepancy**.
 
 ## 6. Other warehouse activities  (point 7)
