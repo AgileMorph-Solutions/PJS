@@ -51,7 +51,7 @@ async function cleanup() {
 
 /** A driver drives one truck at a time (24 Nov 2026): a fresh 10-digit phone each time it is spread. */
 let phoneSeq = 202030400;
-const CREW = { whReceiptNo: "9001", transporter: "KONE & FILS", driver: "Kone", get driverPhone() { return String(++phoneSeq).padStart(10, "0"); } };
+const CREW = { whReceiptNo: "9001", transporter: "KONE & FILS", driver: "Kone", get driverPhone() { return String(++phoneSeq).padStart(10, "0"); }, get transferFicheNo() { return String(88400000 + phoneSeq % 100000); } };
 
 /** A lot of 300 bags from BIN_A and 200 from BIN_B, weighed at 41,500 kg on the scale: 41,000 kg net. */
 async function weighedLot() {
@@ -397,7 +397,7 @@ describe("a BKT's origin, picked as at reception (24 Dec 2026)", () => {
     await editTransfer(t.id, { origin: "" });
     expect((await getTransfer(t.id))!.origin).toBeNull();
     await editTransfer(t.id, { origin: ORIGIN });
-    await dispatchTransfer(t.id, { whReceiptNo: "9077", truckNo: "ORIGINRIG", transporter: "ELS", driver: "KOFFI ORIGIN", driverPhone: "0715347099", dispatchedGrossKg: 8100 });
+    await dispatchTransfer(t.id, { whReceiptNo: "9077", truckNo: "ORIGINRIG", transporter: "ELS", driver: "KOFFI ORIGIN", driverPhone: "0715347099", dispatchedGrossKg: 8100, transferFicheNo: "88499999" });
     const [rid] = await startTransferReceptions(t.id);
     expect((await getReceipt(rid!))!.transfer).toMatchObject({
       origin: ORIGIN, truckNo: "ORIGINRIG", transporter: "ELS", driver: "KOFFI ORIGIN", dispatchWhReceiptNo: "9077", dispatchedGrossKg: 8100, remarks: "Two tarpaulins",

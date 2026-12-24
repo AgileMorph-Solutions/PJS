@@ -9,8 +9,11 @@
  * A repeat is refused and not saved (user, 24 Dec 2026: "if someone enters duplicate fiche it should not save"), except the one
  * repeat that is expected: a BKT's source fiche is the very paper its RCN first came in on, so its number is normally on that
  * supplier's truck too, and on another BKT that carries the rest of the same Lot (blockingFicheUses).
+ *
+ * The number is recorded on its own, beside the file (user, 24 Dec 2026): an upload fills it from what was read, and it can be
+ * typed when the fiche can't be scanned or was misread. The reading stays what the reader saw, never what counts.
  */
-import type { FicheDocumentRecord } from "./fiche.js";
+import type { FicheDocumentRecord, FicheReading } from "./fiche.js";
 import { normalizeFicheNumber } from "./fiche.js";
 
 export const TRANSFER_DOCUMENT_KINDS = ["source", "transfer"] as const;
@@ -32,7 +35,7 @@ export type FicheNumberUse =
 export interface TransferDocumentView {
   kind: TransferDocumentKind;
   document: FicheDocumentRecord | null;
-  /** As the workbooks write it (no leading zeros); "" until read, or when the reader couldn't read it. */
+  /** The number recorded for it, read off the file or typed; as the workbooks write it (no leading zeros). "" when there is none. */
   ficheNumber: string;
   duplicates: FicheNumberUse[];
 }
@@ -63,6 +66,30 @@ const listUses = (uses: readonly FicheNumberUse[]) => {
   const shown = uses.slice(0, 3).map(describeUse);
   return shown.join(", ") + (uses.length > shown.length ? ` and ${uses.length - shown.length} more` : "");
 };
+
+/** The number a reading gives, "" when the file isn't a fiche or its number couldn't be read. */
+export const numberOnFiche = (reading: FicheReading | null | undefined): string =>
+  reading?.isCcaTransferFiche ? normalizeFicheNumber(reading.ficheNumber) : "";
+
+/** Why a typed fiche number can't be one, or null (blank is not a problem here: whether it is needed is the form's question). */
+export function ficheNumberProblem(raw: string | null | undefined): string | null {
+  return (raw ?? "").trim() && !normalizeFicheNumber(raw) ? "Numbers only: the red number printed at the top right of the fiche." : null;
+}
+
+/** One truck's two fiches are two papers. Said while both are still being typed; the server's check finds the same clash once saved. */
+export const SAME_FICHE_TWICE = "Invalid fiche: this is the source fiche's number. The new transfer fiche is another paper, with its own number.";
+
+/** A truck doesn't leave without the number of the fiche made for it (user, 24 Dec 2026); it can always be typed. */
+export const TRANSFER_FICHE_MISSING = "Enter the number of the new transfer fiche, or upload the fiche.";
+
+/**
+ * A source fiche found on exactly one supplier truck is what should happen (it is that truck's paper), so it is confirmed rather
+ * than warned about. Null when it is on none, or on more than one.
+ */
+export function sourceFicheMatch(uses: readonly FicheNumberUse[]): string | null {
+  const [only] = uses;
+  return uses.length === 1 && only!.on === "truck" ? `The fiche of truck ${only!.receiptId} (${only!.warehouse}).` : null;
+}
 
 /** The warning shown beside a fiche number that is recorded elsewhere too; null when it isn't. */
 export function duplicateFicheWarning(number: string, uses: readonly FicheNumberUse[]): string | null {

@@ -1,8 +1,8 @@
 /**
  * A BKT's two CCA fiches (user, 23 Dec 2026): its source / reference fiche and its new transfer fiche. Uploaded at either end of
  * the truck — the Unit warehouse at dispatch, the Central warehouse on a reception of it — and kept once, on the BKT. Each is
- * checked and read exactly like a truck's fiche (services/ficheDocuments.ts); nothing it says is written into any form. Its
- * number is compared with every other fiche number (services/ficheNumbers.ts): a duplicate is refused, and the source fiche's own
+ * checked and read exactly like a truck's fiche (services/ficheDocuments.ts); its number is
+ * recorded on the BKT, where it can also be typed when the fiche can't be scanned (24 Dec 2026). That number is compared with every other fiche number (services/ficheNumbers.ts): a duplicate is refused, and the source fiche's own
  * supplier truck is only pointed out.
  */
 import { Prisma } from "@prisma/client";
@@ -11,7 +11,7 @@ import { TRANSFER_DOCUMENT_KINDS, invalidFicheMessage, type TransferDocumentKind
 import { prisma } from "../db.js";
 import { assertFicheFile, readFicheFile, type FicheActor, type FicheUpload } from "./ficheDocuments.js";
 import { readFicheWithClaude, type FicheReader } from "./ficheReader.js";
-import { ficheUsesForTransferDocument, readFicheNumber } from "./ficheNumbers.js";
+import { FICHE_COLUMN, ficheUsesForTransferDocument, readFicheNumber, setTransferFicheNumbers } from "./ficheNumbers.js";
 import { ValidationError } from "../domain/validation.js";
 
 const META = {
@@ -21,26 +21,26 @@ const META = {
 
 type MetaRow = Awaited<ReturnType<typeof prisma.transferDocument.findFirstOrThrow<{ select: typeof META }>>>;
 
-async function toView(transferId: string, kind: TransferDocumentKind, row: MetaRow | undefined): Promise<TransferDocumentView> {
-  if (!row) return { kind, document: null, ficheNumber: "", duplicates: [] };
-  const reading = (row.reading ?? null) as FicheReading | null;
-  const ficheNumber = readFicheNumber(reading);
+async function toView(transferId: string, kind: TransferDocumentKind, row: MetaRow | undefined, ficheNumber: string): Promise<TransferDocumentView> {
   return {
     kind,
-    document: {
+    document: row ? {
       fileName: row.fileName, mimeType: row.mimeType, sizeBytes: row.sizeBytes, uploadedAt: row.uploadedAt.toISOString(),
-      uploadedBy: row.uploadedBy?.displayName ?? null, reading, readAt: row.readAt?.toISOString() ?? null, readError: row.readError,
-    },
+      uploadedBy: row.uploadedBy?.displayName ?? null, reading: (row.reading ?? null) as FicheReading | null, readAt: row.readAt?.toISOString() ?? null, readError: row.readError,
+    } : null,
     ficheNumber,
     duplicates: ficheNumber ? await ficheUsesForTransferDocument(transferId, kind, ficheNumber) : [],
   };
 }
 
 export async function getTransferDocuments(transferId: string): Promise<TransferDocumentsView> {
-  const rows = await prisma.transferDocument.findMany({ where: { transferId }, select: META });
+  const [rows, t] = await Promise.all([
+    prisma.transferDocument.findMany({ where: { transferId }, select: META }),
+    prisma.transferRequest.findUniqueOrThrow({ where: { id: transferId }, select: { sourceFicheNo: true, transferFicheNo: true } }),
+  ]);
   return {
     transferId,
-    documents: await Promise.all(TRANSFER_DOCUMENT_KINDS.map((kind) => toView(transferId, kind, rows.find((r) => r.kind === kind)))),
+    documents: await Promise.all(TRANSFER_DOCUMENT_KINDS.map((kind) => toView(transferId, kind, rows.find((r) => r.kind === kind), t[FICHE_COLUMN[kind]] ?? ""))),
   };
 }
 
@@ -68,7 +68,16 @@ export async function uploadTransferDocument(
     uploadedAt: new Date(), uploadedById: actor.id,
     reading: result.reading ?? Prisma.DbNull, readModel: result.readModel, readError: result.readError, readAt: result.readAt,
   };
-  await prisma.transferDocument.upsert({ where: { transferId_kind: { transferId, kind } }, create: { transferId, kind, ...data }, update: data });
+  const where = { transferId_kind: { transferId, kind } };
+  await prisma.$transaction(async (tx) => {
+    const before = await tx.transferDocument.findUnique({ where, select: { reading: true } });
+    const { [FICHE_COLUMN[kind]]: recorded } = await tx.transferRequest.findUniqueOrThrow({ where: { id: transferId }, select: { sourceFicheNo: true, transferFicheNo: true } });
+    await tx.transferDocument.upsert({ where, create: { transferId, kind, ...data }, update: data });
+    // The number follows the fiche. One that couldn't be read leaves a typed number alone, but not one that came off the file it replaces.
+    const read = readFicheNumber(result.reading);
+    if (read) await setTransferFicheNumbers(tx, transferId, { [kind]: read });
+    else if (recorded && recorded === readFicheNumber(before?.reading)) await setTransferFicheNumbers(tx, transferId, { [kind]: null });
+  });
   return getTransferDocuments(transferId);
 }
 
@@ -83,11 +92,21 @@ export async function rereadTransferDocument(
   const refusal = await duplicateRefusal(transferId, kind, result.reading);
   if (refusal) result = { reading: undefined, readModel: null, readError: refusal, readAt: null };
   // A failed read keeps what an earlier read found and only says why this one failed.
-  await prisma.transferDocument.update({
-    where,
-    data: result.reading
-      ? { reading: result.reading, readModel: result.readModel, readError: null, readAt: result.readAt }
-      : { readError: result.readError },
+  await prisma.$transaction(async (tx) => {
+    await tx.transferDocument.update({
+      where,
+      data: result.reading
+        ? { reading: result.reading, readModel: result.readModel, readError: null, readAt: result.readAt }
+        : { readError: result.readError },
+    });
+    const read = readFicheNumber(result.reading);
+    if (read) await setTransferFicheNumbers(tx, transferId, { [kind]: read });
   });
+  return getTransferDocuments(transferId);
+}
+
+/** One fiche's number as typed, at either end of the truck: refused when it is a duplicate, blank clears it. */
+export async function saveTransferFicheNumber(transferId: string, kind: TransferDocumentKind, number: string): Promise<TransferDocumentsView> {
+  await prisma.$transaction((tx) => setTransferFicheNumbers(tx, transferId, { [kind]: number }));
   return getTransferDocuments(transferId);
 }

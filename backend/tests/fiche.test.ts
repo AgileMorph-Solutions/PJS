@@ -11,7 +11,7 @@ import { buildApp } from "../src/app.js";
 import { hashPassword } from "../src/auth/password.js";
 import { createReceipt, getReceipt, setStageFields } from "../src/services/receipts.js";
 import { getFiche, rereadFiche, uploadFiche } from "../src/services/ficheDocuments.js";
-import { FicheReadError, type FicheReader } from "../src/services/ficheReader.js";
+import { FicheReadError, refusedRequestText, type FicheReader } from "../src/services/ficheReader.js";
 
 const prisma = new PrismaClient();
 const app = buildApp();
@@ -91,6 +91,14 @@ afterAll(async () => {
   if (savedKey !== undefined) process.env.ANTHROPIC_API_KEY = savedKey;
   await cleanup();
   await prisma.$disconnect();
+});
+
+describe("a request the reader refuses", () => {
+  it("is said in plain words, never the API's own answer", () => {
+    const said = refusedRequestText('400 {"type":"error","error":{"message":"Your credit balance is too low to access the Anthropic API."},"request_id":"req_1"}');
+    expect(said).toMatch(/out of credit/);
+    expect(said + refusedRequestText("400 {\"request_id\":\"req_2\"}")).not.toMatch(/[{}]|req_/);
+  });
 });
 
 describe("fiche upload", () => {

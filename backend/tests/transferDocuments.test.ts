@@ -8,7 +8,7 @@ import { PrismaClient } from "@prisma/client";
 import { buildApp } from "../src/app.js";
 import { hashPassword } from "../src/auth/password.js";
 import { createReceipt, setStageFields } from "../src/services/receipts.js";
-import { getTransferDocuments, uploadTransferDocument } from "../src/services/transferDocuments.js";
+import { getTransferDocuments, saveTransferFicheNumber, uploadTransferDocument } from "../src/services/transferDocuments.js";
 import { ficheUsesForReceipt } from "../src/services/ficheNumbers.js";
 import type { FicheReader } from "../src/services/ficheReader.js";
 
@@ -40,7 +40,7 @@ const actor = async () => ({ id: (await prisma.user.findFirstOrThrow({ where: { 
 
 async function cleanup() {
   await prisma.receipt.deleteMany({ where: { warehouse: { in: [UNIT, CENTRAL, OUTSIDE] } } });
-  await prisma.transferRequest.deleteMany({ where: { id: { in: [BKT, OTHER_BKT] } } });
+  await prisma.transferRequest.deleteMany({ where: { id: { in: [BKT, OTHER_BKT, "BKT-TDOCTEST-3"] } } });
   await prisma.user.deleteMany({ where: { username: { startsWith: P } } });
   await prisma.warehouse.deleteMany({ where: { name: { in: [UNIT, CENTRAL, OUTSIDE] } } });
 }
@@ -101,7 +101,7 @@ describe("a BKT's two fiches", () => {
 
     // One kept before the rule still shows, with where else it is.
     await uploadTransferDocument(OTHER_BKT, "transfer", file, await actor(), reading("99970099"));
-    await prisma.transferDocument.updateMany({ where: { transferId: OTHER_BKT }, data: { reading: { isCcaTransferFiche: true, ficheNumber: "099970002" } } });
+    await prisma.transferRequest.update({ where: { id: OTHER_BKT }, data: { transferFicheNo: "99970002" } });
     view = await getTransferDocuments(BKT);
     expect(view.documents.find((d) => d.kind === "transfer")!.duplicates).toEqual([{ on: "transfer", transferId: OTHER_BKT, kind: "transfer" }]);
     // The other BKT's warning names this one's fiche and its reception, which holds the same number.
@@ -127,7 +127,53 @@ describe("a BKT's two fiches", () => {
   });
 });
 
+describe("a fiche number typed by hand (24 Dec 2026)", () => {
+  const T = "BKT-TDOCTEST-3";
+  const numbers = async () => Object.fromEntries((await getTransferDocuments(T)).documents.map((d) => [d.kind, d.ficheNumber]));
+  const unread: FicheReader = async () => ({ reading: { isCcaTransferFiche: true, ficheNumber: "", buyerCode: "", storeName: "", unclear: "" }, model: "stub" });
+  beforeAll(() => prisma.transferRequest.create({ data: { id: T, transferDate: "2031-04-01", fromWarehouse: UNIT, toWarehouse: CENTRAL } }));
+
+  it("is kept without a file, in the one way numbers are written, and blank clears it", async () => {
+    const view = await saveTransferFicheNumber(T, "transfer", " 0099970050 ");
+    expect(view.documents[1]).toMatchObject({ kind: "transfer", document: null, ficheNumber: "99970050" });
+    await saveTransferFicheNumber(T, "transfer", "");
+    expect(await numbers()).toEqual({ source: "", transfer: "" });
+  });
+
+  it("is refused, and nothing saved, when it isn't a number or is already used, typed or read", async () => {
+    await saveTransferFicheNumber(T, "transfer", "99970050");
+    await expect(saveTransferFicheNumber(T, "transfer", "76A01")).rejects.toThrow(/Numbers only/);
+    await expect(saveTransferFicheNumber(T, "transfer", "99970001")).rejects.toThrow(/Invalid fiche: 99970001/);
+    // The same paper can't be both of one truck's fiches.
+    await expect(saveTransferFicheNumber(T, "source", "99970050")).rejects.toThrow(/Invalid fiche: 99970050/);
+    // A typed number stops another truck's upload, though no file here carries it.
+    await expect(uploadTransferDocument(OTHER_BKT, "transfer", file, await actor(), reading("99970050"))).rejects.toThrow(/BKT-TDOCTEST-3/);
+    expect(await numbers()).toEqual({ source: "", transfer: "99970050" });
+  });
+
+  it("stays when the uploaded fiche can't be read, and gives way to one that can", async () => {
+    await uploadTransferDocument(T, "transfer", file, await actor(), unread);
+    expect((await numbers()).transfer).toBe("99970050");
+    await uploadTransferDocument(T, "transfer", file, await actor(), reading("99970051"));
+    expect((await numbers()).transfer).toBe("99970051");
+    // That one came off the file now replaced, so it goes with it.
+    await uploadTransferDocument(T, "transfer", file, await actor(), unread);
+    expect((await numbers()).transfer).toBe("");
+  });
+});
+
 describe("the routes", () => {
+  it("save a typed number and say where a number is used, for either end only", async () => {
+    const put = (u: string, number: string) => app.inject({ method: "PUT", url: `/api/transfers/${OTHER_BKT}/documents/transfer/number`, payload: { number }, headers: { cookie: cookies[u]! } });
+    expect((await put("central", "99970077")).json().documents[1].ficheNumber).toBe("99970077");
+    expect((await put("unit", "99970001")).statusCode).toBe(422);
+    expect((await put("outside", "99970078")).statusCode).toBe(403);
+    expect((await get("unit", `/api/transfers/${BKT}/documents/transfer/uses?number=99970077`)).json()).toEqual([{ on: "transfer", transferId: OTHER_BKT, kind: "transfer" }]);
+    expect((await get("outside", `/api/transfers/${BKT}/documents/transfer/uses?number=1`)).statusCode).toBe(403);
+    // Back to the number the tests below look for.
+    await prisma.transferRequest.update({ where: { id: OTHER_BKT }, data: { transferFicheNo: "99970002" } });
+  });
+
   const upload = (u: string, url: string) => {
     const boundary = "----tdoctest";
     const payload = Buffer.concat([

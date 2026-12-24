@@ -1,5 +1,5 @@
 /**
- * A BKT's two CCA fiches (services/transferDocuments.ts): see them, upload or replace one, read one again, get its file. Either
+ * A BKT's two CCA fiches (services/transferDocuments.ts): see them, upload or replace one, read one again, type its number, get its file. Either
  * end of the truck may — the Unit warehouse at dispatch, the Central warehouse on a reception of it. Warehouse Incharge / admin
  * only: auth/policy.ts lists none of these for the narrower roles.
  */
@@ -7,7 +7,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { isTransferDocumentKind, type TransferDocumentKind } from "@anagroci/contract/domain/transferDocuments";
 import { currentUser } from "../auth/plugin.js";
 import { getTransfer } from "../services/transfers.js";
-import { getTransferDocumentFile, getTransferDocuments, rereadTransferDocument, uploadTransferDocument } from "../services/transferDocuments.js";
+import { getTransferDocumentFile, getTransferDocuments, rereadTransferDocument, saveTransferFicheNumber, uploadTransferDocument } from "../services/transferDocuments.js";
+import { ficheUsesForTransferDocument } from "../services/ficheNumbers.js";
 import { assertTransferAccess } from "./transfers.js";
 import { sendFicheFile } from "./fiche.js";
 
@@ -51,6 +52,22 @@ export async function transferDocumentRoutes(app: FastifyInstance) {
     if (!file) return reply.code(400).send({ error: 'No file uploaded — expected multipart field "file".' });
     const u = currentUser(req);
     return uploadTransferDocument(id, kind, { fileName: file.filename, mimeType: file.mimetype, data: await file.toBuffer() }, { id: u.id, role: u.role });
+  });
+
+  /** Its number typed by hand, for a fiche that can't be scanned or was misread. */
+  app.put("/api/transfers/:id/documents/:kind/number", async (req, reply) => {
+    const kind = kindOf(req, reply);
+    const id = kind && (await requireTransfer(req, reply));
+    if (!id || !kind) return;
+    return saveTransferFicheNumber(id, kind, String((req.body as { number?: unknown } | null)?.number ?? ""));
+  });
+
+  /** Where else a number being typed is recorded, so a duplicate is said before the form is sent. */
+  app.get("/api/transfers/:id/documents/:kind/uses", async (req, reply) => {
+    const kind = kindOf(req, reply);
+    const id = kind && (await requireTransfer(req, reply));
+    if (!id || !kind) return;
+    return ficheUsesForTransferDocument(id, kind, (req.query as { number?: string }).number ?? "");
   });
 
   app.post("/api/transfers/:id/documents/:kind/read", async (req, reply) => {

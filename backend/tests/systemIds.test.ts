@@ -450,7 +450,7 @@ describe("Transfer Request", () => {
     await expect(receiveTransfer(id, { whReceiptNo: "8001", bagsReceived: 478, receivedGrossKg: 41300 })).rejects.toThrow(/hasn't been dispatched/);
     // Nut count is required at dispatch; this truck's quality check didn't record one.
     const nuts = (await getTransfer(id))!.lines.map((l) => ({ receiptId: l.receiptId, nutCount: 170 }));
-    expect((await dispatchTransfer(id, { whReceiptNo: "9001", truckNo: "STEP-1", dispatchedGrossKg: 41300, transporter: "T", driver: "D", driverPhone: "0700000901", lines: nuts })).status).toBe("dispatched");
+    expect((await dispatchTransfer(id, { whReceiptNo: "9001", truckNo: "STEP-1", dispatchedGrossKg: 41300, transporter: "T", driver: "D", driverPhone: "0700000901", transferFicheNo: "88600001", lines: nuts })).status).toBe("dispatched");
     await expect(dispatchTransfer(id, { whReceiptNo: "9001", truckNo: "STEP-1" })).rejects.toThrow(/already dispatched/);
     await prisma.bin.upsert({ where: { code: "SYSIDS-TEST-BIN" }, create: { code: "SYSIDS-TEST-BIN", source: "test", warehouseName: "YAKRO FACTORY" }, update: { warehouseName: "YAKRO FACTORY" } }); // a Bin of the receiving warehouse: one with no warehouse is refused
     try {

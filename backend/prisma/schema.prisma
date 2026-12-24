@@ -343,6 +343,10 @@ model TransferRequest {
   remarks       String?
   /// The town its RCN comes from, picked from Masters > Origins as at reception (24 Dec 2026). Null when not given.
   origin        String?
+  /// The numbers of its two CCA fiches (contract domain/transferDocuments.ts), without leading zeros: filled from an uploaded
+  /// fiche, or typed when it can't be scanned (24 Dec 2026). Recorded here, not in TransferDocument, as there may be no file.
+  sourceFicheNo   String?
+  transferFicheNo String?
   lines         TransferRequestLine[]
   /// Its source / reference fiche and its new transfer fiche (TransferDocument), uploaded at either end.
   documents     TransferDocument[]

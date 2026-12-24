@@ -78,7 +78,7 @@ beforeAll(async () => {
   await setBranch(onTruck, "n-xferdec", "transfer");
   const t = await createTransfer({ transferDate: "2035-05-20", fromWarehouse: A, toWarehouse: B, lines: [{ receiptId: onTruck, bags: 590 }] });
   bkt = t.id;
-  await dispatchTransfer(bkt, { whReceiptNo: "9001", truckNo: "WBCF-RIG-1", dispatchedGrossKg: 48880, transporter: "T", driver: "D", driverPhone: "0700000902", lines: [{ receiptId: onTruck, nutCount: 170 }] });
+  await dispatchTransfer(bkt, { whReceiptNo: "9001", truckNo: "WBCF-RIG-1", dispatchedGrossKg: 48880, transporter: "T", driver: "D", driverPhone: "0700000902", transferFicheNo: "88600003", lines: [{ receiptId: onTruck, nutCount: 170 }] });
   await receiveTransfer(bkt, { whReceiptNo: "8001", bagsReceived: 574, receivedGrossKg: 48820, receivedComment: "16 bags short on the road", lines: [{ receiptId: onTruck, binCode: "WBCF-BIN-B" }] });
 });
 afterAll(async () => {

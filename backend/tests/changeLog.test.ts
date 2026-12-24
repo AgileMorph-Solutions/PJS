@@ -92,7 +92,7 @@ describe("a save through the app is logged against whoever made it", () => {
   });
 
   it("logs each field a dispatch changed: old → new", async () => {
-    const res = await as("sender", "POST", `/api/transfers/${bkt}/dispatch`, { whReceiptNo: "9011", truckNo: "CL-RIG", transporter: "T", driver: "Kone", driverPhone: "01", dispatchedGrossKg: 30150 });
+    const res = await as("sender", "POST", `/api/transfers/${bkt}/dispatch`, { whReceiptNo: "9011", truckNo: "CL-RIG", transporter: "T", driver: "Kone", driverPhone: "01", transferFicheNo: "88600002", dispatchedGrossKg: 30150 });
     expect(res.statusCode).toBe(200);
     const header = await logOf("TransferRequest", bkt);
     const updates = header.filter((r) => r.action === "update");

@@ -1,15 +1,19 @@
 /**
  * Where else a fiche number is recorded (user, 23 Dec 2026): on a truck's FICHE (Verify documents), or as one of a BKT's two
- * fiches (TransferDocument). Every fiche number is checked against every other, at every warehouse; a duplicate isn't saved
+ * fiches (TransferRequest's sourceFicheNo / transferFicheNo). Every fiche number is checked against every other, at every warehouse; a duplicate isn't saved
  * (user, 24 Dec 2026), except where two records share one paper by design (contract blockingFicheUses), which only warns.
  */
-import { ficheKey, invalidFicheMessage, isTransferDocumentKind, sameFicheNumber, type FicheNumberUse, type TransferDocumentKind } from "@anagroci/contract/domain/transferDocuments";
+import { ficheKey, ficheNumberProblem, invalidFicheMessage, numberOnFiche, sameFicheNumber, TRANSFER_DOCUMENT_TEXT, type FicheNumberUse, type TransferDocumentKind } from "@anagroci/contract/domain/transferDocuments";
 import { normalizeFicheNumber, type FicheReading } from "@anagroci/contract/domain/fiche";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { ValidationError } from "../domain/validation.js";
 
 type Db = Prisma.TransactionClient | typeof prisma;
+
+/** Where each of a BKT's two fiche numbers is recorded on it. */
+export const FICHE_COLUMN = { source: "sourceFicheNo", transfer: "transferFicheNo" } as const satisfies Record<TransferDocumentKind, string>;
+type FicheColumn = (typeof FICHE_COLUMN)[TransferDocumentKind];
 
 /**
  * What isn't a repeat: the record being checked itself, and the receptions of the same truck, which carry its transfer fiche
@@ -27,14 +31,14 @@ export interface FicheUseExclusions {
 export async function ficheNumberUses(raw: string | null | undefined, ex: FicheUseExclusions = {}, db: Db = prisma): Promise<FicheNumberUse[]> {
   const key = ficheKey(raw);
   if (!key) return [];
-  const [trucks, documents] = await Promise.all([
+  const [trucks, transfers] = await Promise.all([
     // Stored as typed: "00076601" and "76601" are the same fiche, so the match is narrowed in the database and decided here.
     db.stageVerifyDocs.findMany({
       where: { fiche: { contains: key, mode: "insensitive" }, ...(ex.receiptId ? { receiptId: { not: ex.receiptId } } : {}) },
       select: { receiptId: true, fiche: true, receipt: { select: { warehouse: true, transferLine: { select: { transferId: true } } } } },
     }),
-    // A handful per BKT, and the number lives in the reading's JSON: read them all and compare here.
-    db.transferDocument.findMany({ select: { transferId: true, kind: true, reading: true } }),
+    // Always stored without leading zeros (setTransferFicheNumbers), which is what the key is.
+    db.transferRequest.findMany({ where: { OR: [{ sourceFicheNo: key }, { transferFicheNo: key }] }, select: { id: true, sourceFicheNo: true, transferFicheNo: true } }),
   ]);
   const uses: FicheNumberUse[] = [];
   for (const t of trucks) {
@@ -42,12 +46,11 @@ export async function ficheNumberUses(raw: string | null | undefined, ex: FicheU
     if (ex.transferId && ex.skipReceptions !== false && t.receipt.transferLine?.transferId === ex.transferId) continue;
     uses.push({ on: "truck", receiptId: t.receiptId, warehouse: t.receipt.warehouse });
   }
-  for (const d of documents) {
-    if (!isTransferDocumentKind(d.kind)) continue;
-    const reading = d.reading as FicheReading | null;
-    if (!reading?.isCcaTransferFiche || ficheKey(reading.ficheNumber) !== key) continue;
-    if (d.transferId === ex.transferId && (ex.transferKinds ?? []).includes(d.kind)) continue;
-    uses.push({ on: "transfer", transferId: d.transferId, kind: d.kind });
+  for (const t of transfers) {
+    for (const [kind, column] of Object.entries(FICHE_COLUMN) as [TransferDocumentKind, FicheColumn][]) {
+      if (t[column] !== key || (t.id === ex.transferId && (ex.transferKinds ?? []).includes(kind))) continue;
+      uses.push({ on: "transfer", transferId: t.id, kind });
+    }
   }
   return uses;
 }
@@ -69,12 +72,29 @@ export async function assertFicheNotDuplicate(db: Db, receiptId: string, number:
   if (message) throw new ValidationError(message);
 }
 
-/** The number a reading gives, "" when the file isn't a fiche or its number couldn't be read. */
-export const readFicheNumber = (reading: unknown): string => {
-  const r = (reading ?? null) as FicheReading | null;
-  return r?.isCcaTransferFiche ? normalizeFicheNumber(r.ficheNumber) : "";
-};
+/** The number a stored reading (JSON) gives; "" when there is none. */
+export const readFicheNumber = (reading: unknown): string => numberOnFiche((reading ?? null) as FicheReading | null);
 
 /** Where else one of a BKT's two fiches is. Its own receptions carry its transfer fiche, so they aren't a repeat of that one. */
-export const ficheUsesForTransferDocument = (transferId: string, kind: TransferDocumentKind, number: string) =>
-  ficheNumberUses(number, { transferId, transferKinds: [kind], skipReceptions: kind === "transfer" });
+export const ficheUsesForTransferDocument = (transferId: string, kind: TransferDocumentKind, number: string, db: Db = prisma) =>
+  ficheNumberUses(number, { transferId, transferKinds: [kind], skipReceptions: kind === "transfer" }, db);
+
+/**
+ * Records the numbers of a BKT's fiches (a kind left out stays as it is, blank clears it), refusing one that isn't a number or is a
+ * duplicate. Written first and checked after, so two numbers corrected together are checked against each other as they will be;
+ * the caller's transaction undoes both on a refusal.
+ */
+export async function setTransferFicheNumbers(tx: Prisma.TransactionClient, transferId: string, numbers: Partial<Record<TransferDocumentKind, string | null>>): Promise<void> {
+  const given = (Object.entries(numbers) as [TransferDocumentKind, string | null | undefined][]).filter(([, raw]) => raw !== undefined);
+  if (!given.length) return;
+  for (const [kind, raw] of given) {
+    const problem = ficheNumberProblem(raw);
+    if (problem) throw new ValidationError(`${TRANSFER_DOCUMENT_TEXT[kind].title} "${raw}": ${problem}`);
+  }
+  await tx.transferRequest.update({ where: { id: transferId }, data: Object.fromEntries(given.map(([kind, raw]) => [FICHE_COLUMN[kind], normalizeFicheNumber(raw) || null])) });
+  for (const [kind, raw] of given) {
+    const number = normalizeFicheNumber(raw);
+    const refusal = number && invalidFicheMessage(kind, number, await ficheUsesForTransferDocument(transferId, kind, number, tx));
+    if (refusal) throw new ValidationError(refusal);
+  }
+}

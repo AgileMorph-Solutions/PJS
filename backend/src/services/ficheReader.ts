@@ -50,6 +50,12 @@ Return these values exactly as written on the document:
 
 If a value is missing, crossed out or not clearly legible, return "" for it. Never guess a digit. If the document is not a Fiche de Transfert, return "" for every value.`;
 
+/** Why the reader refused a request, in words for the warehouse: an account out of credit is nothing to do with the file. */
+export const refusedRequestText = (apiMessage: string): string =>
+  /credit balance/i.test(apiMessage)
+    ? "Fiches can't be read right now: the reader's account is out of credit. The file is kept; type the number by hand."
+    : "The fiche reader couldn't take this file. The file is kept; type the number by hand, or upload a clearer photo.";
+
 export interface FicheFile { data: Buffer; mimeType: string }
 
 export interface FicheReadResult { reading: FicheReading; model: string }
@@ -85,7 +91,11 @@ export const readFicheWithClaude: FicheReader = async ({ data, mimeType }) => {
   } catch (e) {
     if (e instanceof Anthropic.AuthenticationError) throw new FicheReadError("The fiche reader's API key was refused. The file is kept; fill in the fields by hand.");
     if (e instanceof Anthropic.RateLimitError) throw new FicheReadError("The fiche reader is busy. The file is kept; try reading it again in a minute.");
-    if (e instanceof Anthropic.BadRequestError) throw new FicheReadError(`The fiche reader couldn't take this file (${e.message}). The file is kept.`);
+    if (e instanceof Anthropic.BadRequestError) {
+      // The API's own words are for whoever runs the server, not the warehouse.
+      console.error("Fiche reader refused the request:", e.message);
+      throw new FicheReadError(refusedRequestText(e.message));
+    }
     if (e instanceof Anthropic.APIError) throw new FicheReadError(`The fiche reader failed (${e.status ?? "no response"}). The file is kept; try reading it again.`);
     throw e;
   }

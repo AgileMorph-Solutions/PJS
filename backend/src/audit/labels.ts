@@ -99,6 +99,7 @@ const FIELDS: Record<string, Record<string, string>> = {
     bagsReceived: "Bags received", receivedGrossKg: "Gross weight received (kg)", korReceived: "KOR received", moistureReceived: "Moisture received (%)",
     nutCountReceived: "Nut count received", receivedComment: "Comment on arrival", receivedLotNoRaw: "Their Lot number", dispatchedAt: "Dispatched at",
     receivedAt: "Received at", dispatchedBy: "Dispatched by", receivedBy: "Received by",
+    sourceFicheNo: "Source / reference fiche number", transferFicheNo: "New transfer fiche number",
   },
   BinMove: { warehouse: "Warehouse", fromBin: "From Bin", toBin: "To Bin", kg: "Kg moved", bags: "Bags moved", date: "Date", createdById: "Recorded by" },
   ProductionBatch: { name: "Name", startDate: "Start date", proposedBy: "Proposed by", warehouse: "Factory" },
