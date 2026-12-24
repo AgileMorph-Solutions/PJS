@@ -8,10 +8,12 @@
  * bags on trucks than it holds, one truck and one driver on the road at a time…). What is worked out from the BKT — the Bins'
  * stock, a lot's "left to load", the variance and state — follows by itself. What another record COPIED from it follows too:
  * the truck number on each lot's reception at the receiving warehouse, unless that reception is closed (its GRN complete),
- * which refuses the change and names it. The change log records every field changed (db.ts's query hook).
+ * which refuses the change and names it. The origin follows the same way (24 Dec 2026). The change log records every field changed (db.ts's query hook).
  */
 import { Prisma } from "@prisma/client";
 import { yearOf } from "@anagroci/contract/domain/ids";
+import { normalizeOriginName } from "@anagroci/contract/domain/origin";
+import { assertKnownOrigin } from "./masters.js";
 import { driverPhoneProblem, lotPieceProblem, normalizeName, normalizePhone, normalizeTruckNo } from "@anagroci/contract/domain/transfers";
 import { lotLeft, lotNetKg, lotPieceProblem as transferLotPieceProblem, pieceNetKg, pieceWeightProblem, readNumber } from "@anagroci/contract/domain/transferLot";
 import { parseQty } from "@anagroci/contract/domain/receiptMath";
@@ -30,6 +32,8 @@ type Tx = Prisma.TransactionClient;
 export interface TransferEdit {
   transferDate?: string;
   remarks?: string | null;
+  /** One of Masters › Origins, or blank to clear it. */
+  origin?: string | null;
   /** The receiving warehouse (or one of its stores), while no lot on it has started its reception there. */
   toWarehouse?: string;
   /** The dispatch, once the truck has left. */
@@ -87,7 +91,7 @@ const EDIT_INCLUDE = {
     include: {
       transferLot: { include: { bins: { select: { bags: true } }, lines: { select: { id: true, bags: true } }, returns: { select: { bags: true } } } },
       receipt: { select: { lot: { select: { lotNumber: true } }, unload: { select: { sacs: true } }, netwt: { select: { netWtKgs: true } } } },
-      reception: { select: { id: true, lockedAt: true, vehicleNo: true } },
+      reception: { select: { id: true, lockedAt: true, vehicleNo: true, verify: { select: { origin: true } } } },
     },
   },
 } as const;
@@ -186,6 +190,10 @@ export async function editTransfer(id: string, input: TransferEdit, opts: WriteO
       data.transferDate = date;
     }
     if (has(input, "remarks")) data.remarks = text(input.remarks);
+    if (has(input, "origin")) {
+      await assertKnownOrigin(tx, input.origin);
+      data.origin = normalizeOriginName(input.origin) || null;
+    }
 
     if (has(input, "toWarehouse")) {
       const name = (input.toWarehouse ?? "").trim();
@@ -309,6 +317,15 @@ export async function editTransfer(id: string, input: TransferEdit, opts: WriteO
         if (!r || r.vehicleNo !== (oldTruck ?? "")) continue;
         if (r.lockedAt) throw new ValidationError(`${r.id} at ${t.toStore ?? t.toWarehouse} took truck ${oldTruck} and its GRN is complete. Reopen it first, then change the truck.`);
         await applyStageFields(tx, r.id, "n-gate", { "VEHICLE NO.": newTruck }, opts);
+      }
+    }
+    // So does the origin it was filled in with. One picked there instead stands, and a BKT's origin cleared here blanks nothing there.
+    if (data.origin && data.origin !== t.origin) {
+      for (const { reception: r } of t.lines) {
+        const theirs = r?.verify?.origin?.trim() ?? "";
+        if (!r || (theirs && theirs !== t.origin)) continue;
+        if (r.lockedAt) throw new ValidationError(`${r.id} at ${t.toStore ?? t.toWarehouse} took origin ${t.origin ?? "blank"} and its GRN is complete. Reopen it first, then change the origin.`);
+        await applyStageFields(tx, r.id, "n-verify", { ORIGIN: data.origin as string }, opts);
       }
     }
     return tx.transferRequest.findUniqueOrThrow({ where: { id }, include: INCLUDE });

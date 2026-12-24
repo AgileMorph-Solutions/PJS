@@ -122,6 +122,7 @@ export function TransferPanel({
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <InfoCard icon="local_shipping" title={`${t.id} · what left`} badge={<Pill tone={TRANSFER_TONE[t.state]} label={transferStateLabel(t, siteWarehouse)} />}>
         <InfoRow label="From → To" value={`${t.fromWarehouse} → ${transferDestinationLabel(t)}`} />
+        <InfoRow label="Origin" value={t.origin} />
         <InfoRow label="Truck" strong value={t.truckNo} />
         <InfoRow label="Warehouse receipt no." value={t.dispatchWhReceiptNo} />
         <InfoRow label="Transporter" value={t.transporter} />

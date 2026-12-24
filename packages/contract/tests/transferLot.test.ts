@@ -167,7 +167,7 @@ describe("the loaded weight at dispatch", () => {
 describe("a truck from the Unit warehouse goes through the same reception, without the supplier", () => {
   const transfer = {
     transferId: "BKT-2026-001", lineId: 1, fromWarehouse: "BOUAKE", sentAs: "LOT-BKE-2026-0007", truckNo: "399BH01", transporter: "ELS", driver: "Daniel", driverPhone: "1",
-    dispatchedAt: null, sent: { bags: 50, netKg: 4000, moisture: 10, kor: 47.8, nutCount: 200 },
+    dispatchedAt: null, origin: "DIANRA", dispatchWhReceiptNo: "9001", dispatchedGrossKg: 4050, remarks: null, sent: { bags: 50, netKg: 4000, moisture: 10, kor: 47.8, nutCount: 200 },
   };
   it("leaves out only the supplier's and the payment's fields", () => {
     expect(fieldApplies({ transfer }, "n-verify", "SUPPLIERS NAME")).toBe(false);
@@ -209,6 +209,8 @@ describe("a truck from the Unit warehouse goes through the same reception, witho
   });
   it("shows what was dispatched under each received reading, and the differences in their step", () => {
     expect(dispatchedNotes(transfer, "n-qfs")).toEqual({ "Sample moisture (%)": "Dispatched from BOUAKE: 10 %", "Sample nut count": "Dispatched from BOUAKE: 200 nuts/kg", KOR: "Dispatched from BOUAKE: 47.8 lbs" });
+    expect(dispatchedNotes(transfer, "n-verify")).toEqual({ ORIGIN: "Dispatched from BOUAKE: DIANRA" });
+    expect(dispatchedNotes({ ...transfer, origin: null }, "n-verify")).toEqual({});
     expect(stageDifferences({ transfer, stageData: { "n-unload": { "SACS (bags)": "48" } } }, "n-unload").map((r) => r.diff)).toEqual([-2]);
   });
   it("reads as being received until every lot's reception is done", () => {

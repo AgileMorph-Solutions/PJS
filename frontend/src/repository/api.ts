@@ -410,7 +410,7 @@ export const api = {
   /** Where a BKT from `from` may go. Its own read: /api/masters shows a non-admin only their own warehouse. */
   transferDestinations: (from: string) => request<TransferDestination[]>(`/transfers/destinations?from=${encodeURIComponent(from)}`),
   createTransfer: (t: {
-    transferDate: string; fromWarehouse: string; toWarehouse: string; remarks?: string;
+    transferDate: string; fromWarehouse: string; toWarehouse: string; remarks?: string; origin?: string;
     lines: TransferLinePayload[];
   }) => request<TransferRequest>("/transfers", { method: "POST", body: JSON.stringify(t) }),
   addTransferLines: (id: string, lines: TransferLinePayload[]) =>
@@ -841,6 +841,7 @@ export interface SiteBinSummary {
 export interface TransferEditPayload {
   transferDate?: string;
   remarks?: string;
+  origin?: string;
   truckNo?: string;
   transporter?: string;
   driver?: string;

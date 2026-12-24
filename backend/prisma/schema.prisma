@@ -341,11 +341,13 @@ model TransferRequest {
   /// discrepancy) is derived with the variance (contract's domain/transfers.ts), never stored.
   status        String                @default("requested")
   remarks       String?
+  /// The town its RCN comes from, picked from Masters > Origins as at reception (24 Dec 2026). Null when not given.
+  origin        String?
   lines         TransferRequestLine[]
-
-  /// One BKT is one truck / voyage (client, Oct 2026): the truck is on the header, and a truck loading
   /// Its source / reference fiche and its new transfer fiche (TransferDocument), uploaded at either end.
   documents     TransferDocument[]
+
+  /// One BKT is one truck / voyage (client, Oct 2026): the truck is on the header, and a truck loading
   /// from several Bins is several LINES under the one BKT. The workbook's own 2026 data breaks this in
   /// places (one voyage on two trucks); that is reported by the audit, not corrected.
   truckNo             String?
@@ -3078,9 +3080,9 @@ model User {
   machinePeelingDays      MachinePeelingDay[]            @relation("MachinePeelingDayAuthor")
   workbookUploads         ProductionWorkbookUpload[]     @relation("WorkbookUploader")
   ficheUploads            FicheDocument[]                @relation("FicheUploader")
+  transferDocumentUploads TransferDocument[]             @relation("TransferDocumentUploader")
 
   @@index([role])
-  transferDocumentUploads TransferDocument[]             @relation("TransferDocumentUploader")
   @@index([warehouse])
 }
 
@@ -3336,8 +3338,6 @@ model FicheDocument {
   replaced  Json?
 }
 
-/// A Bin's own "Other warehouse activities" and "Activity ledger (sequence of record)" (stages.ts n-otheract, n-ledger), as
-/// forms on the Bin's Warehouse activities page (team, 23 Nov 2026). Until 22 Nov 2026 they were steps of each truck's Lot;
 /// One of the two CCA fiches a BKT travels with (user, 23 Dec 2026): its source / reference fiche (the one the RCN first came
 /// in on) and the new transfer fiche made for this Unit -> Central truck. Kept once, on the BKT: the Unit warehouse uploads them
 /// at dispatch, the Central warehouse sees the same two on each reception of the truck and may upload or replace one. Stored
@@ -3363,6 +3363,8 @@ model TransferDocument {
   @@id([transferId, kind])
 }
 
+/// A Bin's own "Other warehouse activities" and "Activity ledger (sequence of record)" (stages.ts n-otheract, n-ledger), as
+/// forms on the Bin's Warehouse activities page (team, 23 Nov 2026). Until 22 Nov 2026 they were steps of each truck's Lot;
 /// once RCN is in a Bin its Lots can't be told apart, so they are filled in for the Bin. The two are independent of each
 /// other. `values` holds the stage's fields by their stages.ts label, every value a string as on the wire, so the forms
 /// read and write them exactly like a truck's step.

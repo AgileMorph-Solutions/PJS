@@ -4,7 +4,7 @@
  * two lots is two receptions. Each record links to its BKT line (Receipt.transferLineId), which is how it knows what was sent
  * and that it has no supplier or price (contract domain/transferReception.ts).
  *
- * Starting the reception creates those records with what the truck already says: the day it arrived and its number. The
+ * Starting the reception creates those records with what the truck already says: the day it arrived, its number and its origin. The
  * gate step's own automatic fields (the warehouse) fill as they do for any truck. Everything else is entered step by step.
  */
 import { Prisma } from "@prisma/client";
@@ -38,12 +38,12 @@ export async function startTransferReceptions(transferId: string, opts: WriteOpt
 
 /**
  * One lot's reception: a record at the store the truck was sent to (else the site), linked to its BKT line, with the day it
- * arrived and the truck's number. Used here and by the workbook upload (a Truck Reception row naming its BKT and lot), so a
+ * arrived, the truck's number and its origin. Used here and by the workbook upload (a Truck Reception row naming its BKT and lot), so a
  * reception made either way is the same record. The caller has checked the line is dispatched and not received yet.
  */
 export async function createLineReception(
   tx: Prisma.TransactionClient,
-  t: { id: string; fromWarehouse: string; toWarehouse: string; toStore: string | null; truckNo: string | null },
+  t: { id: string; fromWarehouse: string; toWarehouse: string; toStore: string | null; truckNo: string | null; origin: string | null },
   lineId: number, arrivalDate: string, opts: WriteOpts = {},
 ): Promise<string> {
   const warehouse = t.toStore ?? t.toWarehouse;
@@ -56,5 +56,7 @@ export async function createLineReception(
     },
   });
   await applyStageFields(tx, id, "n-gate", { "DATE OF ARRIVAL": arrivalDate, ...(t.truckNo ? { "VEHICLE NO.": t.truckNo } : {}) }, opts);
+  // Its origin comes filled in from the BKT and can be changed here like any other value (user, 24 Dec 2026).
+  if (t.origin) await applyStageFields(tx, id, "n-verify", { ORIGIN: t.origin }, opts);
   return id;
 }

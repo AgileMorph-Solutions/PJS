@@ -20,10 +20,14 @@ export function TransferSentCard({ receipt, transfer, bktHref }: { receipt: Pick
       <InfoCard icon="local_shipping" title={`Sent from ${transfer.fromWarehouse}`}>
         <InfoRow label="BKT" strong value={bktHref ? <Link to={bktHref} className="text-brand-700 hover:text-brand-800">{transfer.transferId}</Link> : transfer.transferId} />
         <InfoRow label="Sent as" value={transfer.sentAs} />
+        <InfoRow label="Origin" value={transfer.origin} />
         <InfoRow label="Truck" value={transfer.truckNo} />
         <InfoRow label="Transporter" value={transfer.transporter} />
         <InfoRow label="Driver" value={[transfer.driver, transfer.driverPhone].filter(Boolean).join(" · ") || undefined} />
         <InfoRow label="Dispatched" value={transfer.dispatchedAt ? formatDate(transfer.dispatchedAt) : undefined} />
+        <InfoRow label="Warehouse receipt no." value={transfer.dispatchWhReceiptNo} />
+        <InfoRow label="Loaded weight (whole truck)" value={transfer.dispatchedGrossKg === null ? undefined : `${fmt(transfer.dispatchedGrossKg)} kg`} />
+        <InfoRow label="Remarks" value={transfer.remarks} />
       </InfoCard>
       <InfoCard
         icon="compare_arrows"

@@ -248,11 +248,13 @@ export function ReceiptDetailPage() {
         ))}
       </div>
 
+      {/* Everything the Unit warehouse entered about the truck, in sight while its reception is filled in too (user, 24 Dec 2026). */}
+      {receipt.transfer && tab !== "history" && (
+        <TransferSentCard receipt={receipt} transfer={receipt.transfer} bktHref={canEdit ? `/${site.slug}/transfers/${encodeURIComponent(receipt.transfer.transferId)}` : undefined} />
+      )}
+
       {tab === "overview" && (
         <div className="space-y-6">
-          {receipt.transfer && (
-            <TransferSentCard receipt={receipt} transfer={receipt.transfer} bktHref={canEdit ? `/${site.slug}/transfers/${encodeURIComponent(receipt.transfer.transferId)}` : undefined} />
-          )}
           <TruckSummaryCard receipt={receipt} />
           {canEdit && <UploadIssuesCard receiptId={receipt.id} />}
           {/* A delivery plan is a supplier's: a truck from the Unit warehouse has none. */}

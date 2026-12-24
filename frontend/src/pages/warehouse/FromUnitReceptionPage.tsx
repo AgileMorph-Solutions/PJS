@@ -81,19 +81,21 @@ export function FromUnitReceptionPage() {
 
   // Every column filters (26 Nov 2026, user), as in the receptions below.
   const roadColumns: Column<TransferRequest>[] = [
-    { label: "BKT", filter: { value: (t) => t.id, kind: "select" }, nowrap: true, render: (t) => <span className="font-mono text-[12px]">{t.id}</span> },
-    { label: "Dispatched", filter: { value: (t) => t.dispatchedAt, kind: "date" }, nowrap: true, render: (t) => (t.dispatchedAt ? formatDate(t.dispatchedAt) : "-") },
-    { label: "From", filter: { value: (t) => t.fromWarehouse, kind: "select" }, render: (t) => t.fromWarehouse },
-    ...(site.all ? [{ label: "To", filter: { value: (t: TransferRequest) => siteNameOf(t.toWarehouse), kind: "select" as const }, render: (t: TransferRequest) => siteNameOf(t.toWarehouse) }] : []),
-    { label: "Truck", filter: { value: (t) => t.truckNo, kind: "select" }, nowrap: true, render: (t) => t.truckNo ?? "-" },
-    { label: "Driver", filter: { value: (t) => t.driver, kind: "select" }, render: (t) => [t.driver, t.driverPhone].filter(Boolean).join(" · ") || "-" },
-    { label: "Lots on it", filter: { value: (t) => t.lines.map(lineLabel).join(", "), kind: "select" }, render: (t) => `${t.lines.map(lineLabel).join(", ")} (${t.lines.length === 1 ? "1 reception" : `${t.lines.length} receptions`})` },
-    { label: "Bags sent", filter: { value: (t) => t.variance.bagsDispatched, kind: "number" }, align: "right", nowrap: true, render: (t) => n(t.variance.bagsDispatched) },
-    { label: "Net sent", filter: { value: (t) => t.variance.netDispatchedKg, kind: "number" }, align: "right", nowrap: true, render: (t) => (t.variance.netDispatchedKg === null ? "-" : formatKg(t.variance.netDispatchedKg)) },
+    // First, so it is in sight on every screen however many columns follow.
     ...(canEdit ? [{
       label: "", nowrap: true,
       render: (t: TransferRequest) => <Button icon="inventory_2" disabled={starting !== null} onClick={() => void receive(t)}>{starting === t.id ? "Starting…" : "Receive truck"}</Button>,
     }] : []),
+    { label: "BKT", filter: { value: (t) => t.id, kind: "select" }, nowrap: true, render: (t) => canEdit ? <Link to={`/${site.slug}/transfers/${encodeURIComponent(t.id)}`} className="font-semibold text-brand-700 hover:text-brand-800">{t.id}</Link> : t.id },
+    { label: "Dispatched", filter: { value: (t) => t.dispatchedAt, kind: "date" }, nowrap: true, render: (t) => (t.dispatchedAt ? formatDate(t.dispatchedAt) : "-") },
+    { label: "From", filter: { value: (t) => t.fromWarehouse, kind: "select" }, render: (t) => t.fromWarehouse },
+    ...(site.all ? [{ label: "To", filter: { value: (t: TransferRequest) => siteNameOf(t.toWarehouse), kind: "select" as const }, render: (t: TransferRequest) => siteNameOf(t.toWarehouse) }] : []),
+    { label: "Truck", filter: { value: (t) => t.truckNo, kind: "select" }, nowrap: true, render: (t) => t.truckNo ?? "-" },
+    { label: "Origin", filter: { value: (t) => t.origin, kind: "select" }, render: (t) => t.origin ?? "-" },
+    { label: "Driver", filter: { value: (t) => t.driver, kind: "select" }, render: (t) => [t.driver, t.driverPhone].filter(Boolean).join(" · ") || "-" },
+    { label: "Lots on it", filter: { value: (t) => t.lines.map(lineLabel).join(", "), kind: "select" }, render: (t) => `${t.lines.map(lineLabel).join(", ")} (${t.lines.length === 1 ? "1 reception" : `${t.lines.length} receptions`})` },
+    { label: "Bags sent", filter: { value: (t) => t.variance.bagsDispatched, kind: "number" }, align: "right", nowrap: true, render: (t) => n(t.variance.bagsDispatched) },
+    { label: "Net sent", filter: { value: (t) => t.variance.netDispatchedKg, kind: "number" }, align: "right", nowrap: true, render: (t) => (t.variance.netDispatchedKg === null ? "-" : formatKg(t.variance.netDispatchedKg)) },
   ];
 
   return (

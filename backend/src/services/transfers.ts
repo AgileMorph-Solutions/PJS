@@ -23,6 +23,8 @@
 import { Prisma } from "@prisma/client";
 import { yearOf } from "@anagroci/contract/domain/ids";
 import type { ReceiptRecord, TransferRequest, TransferStatus } from "@anagroci/contract/types/receipt";
+import { normalizeOriginName } from "@anagroci/contract/domain/origin";
+import { assertKnownOrigin } from "./masters.js";
 import { canTransferBetween, driverPhoneProblem, normalizeName, normalizePhone, normalizeTruckNo, sameDriver, transferFieldProblem, formatLotPiece, lotPieceProblem, pieceChanged, suggestedPiece, TRANSFER_DIRECTION_MESSAGE, transferDestinationGroups, transferState, transferVariance, type TransferDestination, type TransferValueKind } from "@anagroci/contract/domain/transfers";
 import { parseQty } from "@anagroci/contract/domain/receiptMath";
 import { lotLeft, lotNetKg, lotPieceProblem as transferLotPieceProblem, pieceNetKg, pieceWeightProblem, readNumber } from "@anagroci/contract/domain/transferLot";
@@ -64,6 +66,8 @@ export interface TransferInput {
   fromWarehouse?: string;
   toWarehouse?: string;
   remarks?: string | null;
+  /** One of Masters › Origins, or blank. */
+  origin?: string | null;
   lines?: TransferLineInput[];
 }
 
@@ -205,6 +209,7 @@ export function toWire(t: TransferRow): TransferRequest {
     toStore: t.toStore,
     status: facts.status,
     remarks: t.remarks,
+    origin: t.origin,
     lines,
     dispatchWhReceiptNo: t.dispatchWhReceiptNo,
     receiveWhReceiptNo: t.receiveWhReceiptNo,
@@ -424,9 +429,10 @@ export async function createTransferIn(tx: Tx, input: TransferInput, opts: Write
   const named = await tx.warehouse.findUnique({ where: { name: input.toWarehouse!.trim() }, select: { name: true, site: true } });
   const toStore = named?.site ? named.name : null;
 
+  await assertKnownOrigin(tx, input.origin);
   const id = await nextTransferId(tx, date);
   await tx.transferRequest.create({
-    data: { id, transferDate: date, fromWarehouse: from, toWarehouse: to, toStore, remarks: input.remarks?.trim() || null },
+    data: { id, transferDate: date, fromWarehouse: from, toWarehouse: to, toStore, remarks: input.remarks?.trim() || null, origin: normalizeOriginName(input.origin) || null },
   });
   await addLines(tx, id, from, input.lines!, opts);
   return id;

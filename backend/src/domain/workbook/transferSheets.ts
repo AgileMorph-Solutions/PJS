@@ -16,6 +16,7 @@
  *
  * The Central warehouse receives such a truck on its Truck Reception sheet (receiptSheet.ts: From BKT / Transfer Lot No).
  */
+import { normalizeOriginName } from "@anagroci/contract/domain/origin";
 import { normalizeLotNo, readNumber, TRANSFER_CUT_GRAMS, TRANSFER_LOT_STATUS_LABELS, type LotWeighingDraft, type TransferCutGram } from "@anagroci/contract/domain/transferLot";
 import { normalizeTransferId, yearOf } from "@anagroci/contract/domain/ids";
 import { normalizeTruckNo, TRANSFER_STATE_LABELS } from "@anagroci/contract/domain/transfers";
@@ -201,7 +202,7 @@ export async function bktLoadingRows(site?: string[]): Promise<Record<string, un
     // What was typed for the line, never the share worked out from its lot: that one follows the lot by itself.
     netWeightKg: l.netWeightKg === null ? null : Number(l.netWeightKg),
     truckNo: t.truckNo, transporter: t.transporter, driver: t.driver, driverPhone: t.driverPhone,
-    dispatchedGrossKg: t.dispatchedGrossKg === null ? null : Number(t.dispatchedGrossKg), whReceiptNo: t.dispatchWhReceiptNo, remarks: t.remarks,
+    dispatchedGrossKg: t.dispatchedGrossKg === null ? null : Number(t.dispatchedGrossKg), whReceiptNo: t.dispatchWhReceiptNo, remarks: t.remarks, origin: t.origin,
     state: states.get(t.id) ? TRANSFER_STATE_LABELS[states.get(t.id)!.state] : null,
   })));
 }
@@ -221,6 +222,7 @@ interface BktOpData {
   transferDate: string;
   toWarehouse: string;
   remarks: string;
+  origin: string;
   /** Lots to put on the truck: by Lot No, looked up when written (a lot may be made by the same upload). */
   add: { lotNo: string; bags: number; netWeightKg: string; row: number }[];
   dispatch?: Record<(typeof DISPATCH_FIELDS)[number][0], string>;
@@ -247,13 +249,14 @@ export async function planBktLoading(ctx: Ctx, sheet: ParsedSheet, fileKeys: Fil
   const lotNos = [...new Set(rows.map((r) => normalizeLotNo(cell(r.cells, "lotNo"))).filter(Boolean))];
   const lotsHere = new Set((await ctx.db.transferLot.findMany({ where: { warehouse: { in: ctx.site }, lotNo: { in: lotNos } }, select: { lotNo: true } })).map((l) => l.lotNo));
   const lotsInFile = fileKeys.get("TransferLots.lotNo") ?? new Set<string>();
+  const origins = new Set((await ctx.db.origin.findMany({ select: { name: true } })).map((o) => o.name));
   let destinations: string[] | undefined;
 
   for (const [key, group] of groups) {
     const errs: RowError[] = [];
     const first = group[0]!.rowNumber;
     const v = (k: string) => groupValue(group, k, "BKT", errs);
-    const header = { transferDate: v("transferDate"), toWarehouse: v("toWarehouse"), remarks: v("remarks") };
+    const header = { transferDate: v("transferDate"), toWarehouse: v("toWarehouse"), remarks: v("remarks"), origin: normalizeOriginName(v("origin")) };
     const given = Object.fromEntries(DISPATCH_FIELDS.map(([k]) => [k, v(k)])) as Record<(typeof DISPATCH_FIELDS)[number][0], string>;
     const existing = key.startsWith("new|") ? undefined : stored.get(key);
     if (!key.startsWith("new|") && !existing) {
@@ -305,12 +308,14 @@ export async function planBktLoading(ctx: Ctx, sheet: ParsedSheet, fileKeys: Fil
     }
 
     if (existing) {
+      if (header.origin && header.origin !== (existing.origin ?? "")) errs.push({ row: first, column: "origin", message: `Origin of ${existing.id} is ${existing.origin ?? "blank"} — change it in the app (Edit BKT)` });
       if (header.transferDate && header.transferDate !== existing.transferDate) errs.push({ row: first, column: "transferDate", message: `${existing.id} is dated ${existing.transferDate} — change it in the app (Edit BKT)` });
       const to = existing.toStore ?? existing.toWarehouse;
       if (header.toWarehouse && canonical(header.toWarehouse) !== canonical(to) && canonical(header.toWarehouse) !== canonical(existing.toWarehouse)) {
         errs.push({ row: first, column: "toWarehouse", message: `${existing.id} goes to ${to} — change it in the app (Edit BKT)` });
       }
     } else {
+      if (header.origin && !origins.has(header.origin)) errs.push({ row: first, column: "origin", message: `Origin "${header.origin}" isn't in Masters › Origins — add the town there first` });
       if (!header.transferDate) errs.push({ row: first, column: "transferDate", message: "Enter the date of the transfer" });
       else if (yearOf(header.transferDate) === undefined) errs.push({ row: first, column: "transferDate", message: `"${header.transferDate}" isn't a date` });
       if (!header.toWarehouse) {
@@ -345,7 +350,7 @@ export async function applyBktLoading(ctx: Ctx, ops: TableOp[], title: string): 
       }
       let id = d.id;
       if (op.kind === "create") {
-        id = await createTransferIn(ctx.db, { transferDate: d.transferDate, fromWarehouse: ctx.warehouse, toWarehouse: d.toWarehouse, remarks: d.remarks || null, lines }, opts(ctx));
+        id = await createTransferIn(ctx.db, { transferDate: d.transferDate, fromWarehouse: ctx.warehouse, toWarehouse: d.toWarehouse, remarks: d.remarks || null, origin: d.origin || null, lines }, opts(ctx));
       } else if (lines.length) {
         await addTransferLinesIn(ctx.db, id!, lines, opts(ctx));
       }

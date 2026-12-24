@@ -227,7 +227,7 @@ describe("Lots that arrived on a BKT", () => {
   });
   const bkt = (id: string, status: TransferRequest["status"], lines: TransferRequest["lines"]): TransferRequest => ({
     id, transferDate: "2026-07-01", fromWarehouse: "BOUAKE", toWarehouse: "YAKRO FACTORY", toStore: null, status, remarks: null, lines,
-    dispatchWhReceiptNo: "D", receiveWhReceiptNo: "R", truckNo: "T", transporter: null, driver: null, driverPhone: null,
+    origin: null, dispatchWhReceiptNo: "D", receiveWhReceiptNo: "R", truckNo: "T", transporter: null, driver: null, driverPhone: null,
     dispatchedGrossKg: 10100 * lines.length, dispatchedAt: null, dispatchedBy: null,
     bagsReceived: 100 * lines.length, damagedBags: null, receivedGrossKg: 10050 * lines.length, korReceived: null, moistureReceived: null,
     nutCountReceived: null, receivedComment: null, receivedLotNoRaw: null, receivedAt: "2026-07-03T09:00:00.000Z", receivedBy: null,
