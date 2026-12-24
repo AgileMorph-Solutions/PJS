@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useParams } from "react-router-dom";
 import { AuthProvider, useAuth, homePathFor } from "./state/AuthContext";
 import { RequireRole } from "./components/RequireRole";
@@ -88,38 +89,42 @@ function HomeRoute() {
   return canReadDashboard(me.role) ? <DashboardPage /> : <Navigate to={homePathFor(me)} replace />;
 }
 
-/** Holds the first render until the initial load finishes, so pages never flash an empty dataset.
- * /production/* is exempted: those pages fetch their own data independently (useBtmIntakes,
- * useProductionBins, ...), so a slow or erroring procurement load has no reason to block them. */
+function PageLoading() {
+  return (
+    <div className="p-10 space-y-4 animate-pulse" role="status" aria-label="Loading">
+      <div className="h-8 w-64 bg-warmstone-200 rounded-lg" />
+      <div className="h-4 w-96 max-w-full bg-warmstone-100 rounded-lg" />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 pt-4">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="h-24 bg-warmstone-100 rounded-2xl" />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Holds a page only for what it needs, so none flashes an empty dataset: every address needs the masters (the warehouse
+ * sections are built from them), and a page that reads the trucks or the jute ledgers waits for those by itself — it
+ * suspends (state/TrackingContext.tsx) and the Suspense here shows the loading page. The rest open at once.
+ * /production/* waits for nothing here: those pages fetch their own data (useBtmIntakes, useProductionBins, ...), so a
+ * slow or erroring procurement load has no reason to block them. */
 function LoadGate({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation();
-  const { loading, error, receipts } = useTracking();
-  if (pathname.startsWith("/production")) return <>{children}</>;
-  if (loading && receipts.length === 0) {
-    return (
-      <div className="p-10 space-y-4 animate-pulse">
-        <div className="h-8 w-64 bg-warmstone-200 rounded-lg" />
-        <div className="h-4 w-96 bg-warmstone-100 rounded-lg" />
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 pt-4">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-24 bg-warmstone-100 rounded-2xl" />
-          ))}
-        </div>
-      </div>
-    );
-  }
-  if (error && receipts.length === 0) {
+  const { error, mastersReady, firstLoadFailed } = useTracking();
+  const page = <Suspense fallback={<PageLoading />}>{children}</Suspense>;
+  if (pathname.startsWith("/production")) return page;
+  if (firstLoadFailed) {
     return (
       <div className="p-10 max-w-md">
         <div className="w-11 h-11 rounded-2xl bg-danger-100 text-danger-700 flex items-center justify-center mb-4">
           <span className="material-symbols-outlined">cloud_off</span>
         </div>
-        <h2 className="text-lg font-bold text-warmstone-900 mb-1.5">Can't reach the server</h2>
+        <h2 className="text-[17px] font-bold text-warmstone-900 mb-1.5">Can't reach the server</h2>
         <p className="text-sm text-warmstone-500 leading-relaxed">{error}</p>
       </div>
     );
   }
-  return <>{children}</>;
+  return mastersReady ? page : <PageLoading />;
 }
 
 function AppRoutes() {

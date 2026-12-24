@@ -19,6 +19,11 @@ import type { Masters, Supplier } from "../repository/mastersRepo";
  * pages had to change. Mutations apply optimistically and reconcile with the server's response —
  * which matters because the server owns the derived status and the timeline.
  *
+ * The trucks, the jute ledgers and the masters each arrive on their own (24 Dec 2026: every page used to wait for all three).
+ * A component that reads `receipts` / `getReceipt` / `ledgerEntries` before their first load has finished SUSPENDS there
+ * (it throws the promise, which React's Suspense waits for), and App.tsx's LoadGate shows the loading page; one that doesn't read them opens at once. So no page can
+ * show an unloaded list as an empty one, and none has to say what it waits for.
+ *
  * Only `createReceipt` had to become async: it returns a server-assigned id that both call sites
  * immediately navigate to, and a provisional client-side id would 404 on reload.
  *
@@ -57,6 +62,10 @@ interface TrackingApi {
   /** Sends a step's unsaved edits now; resolves once the server has them (callers that don't need to wait ignore it). */
   flushStage: (id: string, stageId: string) => Promise<void>;
   loading: boolean;
+  /** The masters' first load has finished: the warehouse sections, and so every address in the app, come from them. */
+  mastersReady: boolean;
+  /** Something in the first load didn't arrive and hasn't since: there is no page to show, only `error`. */
+  firstLoadFailed: boolean;
   error: string | null;
   /** Data-quality warnings from the most recent write, if any. */
   warnings: string[];
@@ -67,9 +76,18 @@ interface TrackingApi {
   resetAll: () => void;
 }
 
-const TrackingCtx = createContext<TrackingApi | null>(null);
+/** Handed down as a function: React's dev tools read every field of an object they are given, and reading `receipts` before it
+ * has loaded throws (see the header). */
+const TrackingCtx = createContext<(() => TrackingApi) | null>(null);
 const EMPTY_MASTERS: Masters = { suppliers: [], warehouses: [], bins: [], origins: [] };
 const FLUSH_MS = 400;
+/** Settles once, when the first load of one part has finished, whether or not it worked (`error` says so). */
+function firstLoad() {
+  let settle!: () => void;
+  const promise = new Promise<void>((resolve) => { settle = resolve; });
+  return { promise, settle };
+}
+
 /** The least time between two masters re-reads: opening several dropdowns in a row costs one request, not one each. */
 const MASTERS_FRESH_MS = 5000;
 
@@ -78,6 +96,13 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
   const [ledgerEntries, setLedgerEntries] = useState<LedgerEntries>({});
   const [masters, setMasters] = useState<Masters>(EMPTY_MASTERS);
   const [loading, setLoading] = useState(true);
+  const [mastersReady, setMastersReady] = useState(false);
+  const [receiptsReady, setReceiptsReady] = useState(false);
+  const [ledgersReady, setLedgersReady] = useState(false);
+  const [firstLoadFailed, setFirstLoadFailed] = useState(false);
+  const everLoaded = useRef(false);
+  const [firstReceipts] = useState(firstLoad);
+  const [firstLedgers] = useState(firstLoad);
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [savedRevision, setSavedRevision] = useState(0);
@@ -115,19 +140,24 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
         if (e instanceof ApiError && e.status === 403) return [];
         throw e;
       });
-      const [rs, ls, ms] = await Promise.all([receiptsOrNone, ledgersOrNone, api.masters()]);
-      setReceipts(rs);
-      setSavedRevision((n) => n + 1);
-      setLedgerEntries(ls);
-      setMasters(ms);
-      mastersReadAt.current = Date.now();
+      // Each is shown as soon as it is here; the error is only cleared once all three are.
+      await Promise.all([
+        receiptsOrNone.then((rs) => { setReceipts(rs); setSavedRevision((n) => n + 1); })
+          .finally(() => { setReceiptsReady(true); firstReceipts.settle(); }),
+        ledgersOrNone.then(setLedgerEntries)
+          .finally(() => { setLedgersReady(true); firstLedgers.settle(); }),
+        api.masters().then((ms) => { setMasters(ms); setMastersReady(true); mastersReadAt.current = Date.now(); }),
+      ]);
+      everLoaded.current = true;
+      setFirstLoadFailed(false);
       setError(null);
     } catch (e) {
+      if (!everLoaded.current) setFirstLoadFailed(true);
       fail(e);
     } finally {
       setLoading(false);
     }
-  }, [fail]);
+  }, [fail, firstReceipts, firstLedgers]);
 
   const refreshMasters = useCallback(() => {
     const now = Date.now();
@@ -190,8 +220,16 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
 
   const api_: TrackingApi = useMemo(
     () => ({
-      receipts,
-      getReceipt: (id) => receipts.find((r) => r.id === id) ?? receipts.find((r) => r.legacyId === id),
+      // Getters, so that only what reads them waits (see the header). Not React's `use`: it must run on every render once it
+      // has run on one, and hot reload turns a getter that calls a hook into a plain function.
+      get receipts() {
+        if (!receiptsReady) throw firstReceipts.promise;
+        return receipts;
+      },
+      getReceipt: (id) => {
+        if (!receiptsReady) throw firstReceipts.promise;
+        return receipts.find((r) => r.id === id) ?? receipts.find((r) => r.legacyId === id);
+      },
 
       createReceipt: async (warehouse, opts) => {
         const created = await api.createReceipt(warehouse, opts);
@@ -238,7 +276,10 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
           .catch((e) => { fail(e); void refresh(); });
       },
 
-      ledgerEntries,
+      get ledgerEntries() {
+        if (!ledgersReady) throw firstLedgers.promise;
+        return ledgerEntries;
+      },
       addLedgerEntry: async (ledgerId, row) => {
         const { data, warnings: w } = await api.addLedgerEntry(ledgerId, row);
         // The server assigns the serial number and computes the running balance, so the row it
@@ -262,22 +303,26 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
 
       flushStage: (id, stageId) => flushKey(`${id}\u0000${stageId}`),
       loading,
+      mastersReady,
+      firstLoadFailed,
       error,
       warnings,
       savedRevision,
       refresh,
       resetAll: () => void refresh(),
     }),
-    [receipts, ledgerEntries, masters, loading, error, warnings, savedRevision, mergeReceipt, fail, refresh, refreshMasters, flushKey]
+    [receipts, receiptsReady, firstReceipts, ledgerEntries, ledgersReady, firstLedgers, masters, mastersReady, firstLoadFailed, loading, error, warnings, savedRevision, mergeReceipt, fail, refresh, refreshMasters, flushKey]
   );
 
-  return <TrackingCtx.Provider value={api_}>{children}</TrackingCtx.Provider>;
+  const read = useCallback(() => api_, [api_]);
+
+  return <TrackingCtx.Provider value={read}>{children}</TrackingCtx.Provider>;
 }
 
 export function useTracking(): TrackingApi {
-  const ctx = useContext(TrackingCtx);
-  if (!ctx) throw new Error("useTracking must be used within a TrackingProvider");
-  return ctx;
+  const read = useContext(TrackingCtx);
+  if (!read) throw new Error("useTracking must be used within a TrackingProvider");
+  return read();
 }
 
 /**
