@@ -4,6 +4,8 @@ import { useTracking, useReceiptLinks, useDeliveryPlans, useDryingBatches, useFi
 import { useSite } from "../../state/SiteContext";
 import { useCanEditDirectly, useMe } from "../../state/AuthContext";
 import { useFiche } from "../../state/useFiche";
+import { useTransferDocuments } from "../../state/useTransferDocuments";
+import { useFicheField } from "../../state/useFicheField";
 import { computeDerivedFields } from "../../domain/receiptMath";
 import { binsAtSite } from "@anagroci/contract/domain/binNumber";
 import { siteTypeOf } from "@anagroci/contract/domain/siteType";
@@ -61,14 +63,18 @@ export function useStageCards(receipt: ReceiptRecord | undefined, { withFiche }:
   const rules = useFieldRules(receipt, (stageId, label, value) => { if (receipt) setStageField(receipt.id, stageId, label, value); }, { straightToProduction, onDryingYard: yard });
   // The truck's CCA fiche (Verify supplier documents): Warehouse Incharge / admin only, like the routes behind it.
   const fiche = useFiche(receipt?.id, canEdit && withFiche, refresh);
-  // A Branch Manager / QFS Officer fills their form in these same cards, as a draft submitted for approval.
+  // A truck from the Unit warehouse: its BKT's two fiches, the same ones its BKT page shows (23 Dec 2026).
+  const transferDocs = useTransferDocuments(receipt?.transfer?.transferId, canEdit && withFiche);
+  // The FICHE box: a number already used elsewhere is held back and marked invalid (24 Dec 2026).
+  const ficheField = useFicheField(receipt?.id, receipt?.stageData["n-verify"]?.["FICHE"], canEdit && withFiche, (id, value) => setStageField(id, "n-verify", "FICHE", value));
+  // A QFS Officer fills their form in these same cards, as a draft submitted for approval.
   const submission = useSubmissionDraft(receipt, me.role, !canEdit);
   // The receipt's own site decides its last question, whichever section it is viewed from.
   const siteType = siteTypeOf(masters.warehouses, masters.aliases, receipt?.warehouse ?? "");
 
   return {
     tracking, me, canEdit, fieldLog, changesByStage, plans, plan, derived, links, linksLoading, refetchLinks,
-    dryTypes, storeNames, binOptions, rules, fiche, siteType, straightToProduction, submission,
+    dryTypes, storeNames, binOptions, rules, fiche, transferDocs, ficheField, siteType, straightToProduction, submission,
   };
 }
 

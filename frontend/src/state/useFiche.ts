@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FicheView } from "@anagroci/contract/domain/fiche";
 import { FICHE_FILE_TYPES, FICHE_MAX_BYTES } from "@anagroci/contract/domain/fiche";
-import { api } from "../repository/api";
+import { api, ApiError } from "../repository/api";
 import { shrinkPhoto } from "../components/receipt/shrinkPhoto";
 
 export type FicheBusy = "upload" | "read" | null;
@@ -52,7 +52,7 @@ export function useFiche(receiptId: string | undefined, enabled: boolean, onFill
       setView(v);
       if (v.filled?.length) onFilled?.();
     } catch (e) {
-      setError({ message: messageOf(e), retry: kind });
+      setError({ message: messageOf(e), retry: retryFor(e, kind) });
     } finally {
       setBusy(null); setProgress(null);
     }
@@ -61,15 +61,11 @@ export function useFiche(receiptId: string | undefined, enabled: boolean, onFill
   const upload = useCallback(async (file: File) => {
     if (!receiptId) return;
     lastFile.current = file;
-    // Said here at once rather than after a slow upload the server would refuse anyway. Another file is the fix, not a retry.
-    if (!FICHE_FILE_TYPES[file.type]) {
-      setError({ message: `"${file.name}" can't be a fiche: choose a ${Object.values(FICHE_FILE_TYPES).join(", ")} file.`, retry: null });
-      return;
-    }
+    const wrongType = ficheFileProblem(file);
+    if (wrongType) { setError({ message: wrongType, retry: null }); return; }
     await run("upload", async () => {
       setProgress({ phase: "preparing" });
-      const { blob, name } = await shrinkPhoto(file).catch(() => { throw new Error(`"${file.name}" couldn't be opened as a picture. Take the photo again, or choose another file.`); });
-      if (blob.size > FICHE_MAX_BYTES) throw new Error(`The file is over ${FICHE_MAX_BYTES / 1024 / 1024} MB. Scan it as a PDF at a lower resolution.`);
+      const { blob, name } = await prepareFicheFile(file);
       setProgress({ phase: "sending", sent: 0 });
       return api.uploadFiche(receiptId, blob, name, (sent) => setProgress(sent >= 1 ? { phase: "reading" } : { phase: "sending", sent }));
     });
@@ -96,4 +92,22 @@ export function useFiche(receiptId: string | undefined, enabled: boolean, onFill
   return { view, loaded, busy, progress, error, upload, reread, retry, refreshView, dismissError: () => setError(null) };
 }
 
-const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** What "Try again" can do about it: nothing when the server refused the file itself (a duplicate fiche, a locked record). */
+export const retryFor = <K extends "upload" | "read">(e: unknown, kind: K): K | null => (e instanceof ApiError && e.status === 422 ? null : kind);
+
+export const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/**
+ * Why a file can't be a fiche at all, said at once rather than after a slow upload the server would refuse anyway. Another file
+ * is the fix, not a retry. Null when it can be one.
+ */
+export function ficheFileProblem(file: File): string | null {
+  return FICHE_FILE_TYPES[file.type] ? null : `"${file.name}" can't be a fiche: choose a ${Object.values(FICHE_FILE_TYPES).join(", ")} file.`;
+}
+
+/** A phone photo made smaller before it is sent; refused when it is still over the size the server keeps. */
+export async function prepareFicheFile(file: File): Promise<{ blob: Blob; name: string }> {
+  const { blob, name } = await shrinkPhoto(file).catch(() => { throw new Error(`"${file.name}" couldn't be opened as a picture. Take the photo again, or choose another file.`); });
+  if (blob.size > FICHE_MAX_BYTES) throw new Error(`The file is over ${FICHE_MAX_BYTES / 1024 / 1024} MB. Scan it as a PDF at a lower resolution.`);
+  return { blob, name };
+}

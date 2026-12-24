@@ -7,6 +7,8 @@ import { useTracking, useTransfers } from "../../state/TrackingContext";
 import { useSite, useSites } from "../../state/SiteContext";
 import { useCanEditDirectly, useMe } from "../../state/AuthContext";
 import { EditTransferForm } from "../../components/transfers/EditTransferForm";
+import { TransferDocumentsCard } from "../../components/transfers/TransferDocumentsCard";
+import { useTransferDocuments } from "../../state/useTransferDocuments";
 import { Button } from "../../components/ui/Button";
 import { api, ApiError } from "../../repository/api";
 import type { TransferRequest } from "../../types/receipt";
@@ -38,6 +40,8 @@ export function TransferDetailPage() {
   useEffect(() => { setError(null); setEditing(false); }, [id]);
 
   const t = transfers.find((x) => x.id === id);
+  // Its two CCA fiches (23 Dec 2026): uploaded here by the Unit warehouse at dispatch, seen by both ends.
+  const docs = useTransferDocuments(t?.id, canEdit);
   // The receipts this site can open; a Lot on an incoming BKT belongs to the OTHER site, so it is shown as text.
   const visible = useMemo(() => new Set(receipts.map((r) => r.id)), [receipts]);
 
@@ -104,6 +108,7 @@ export function TransferDetailPage() {
         // A refusal shows by the box or button it is about, and goes once the form is changed.
         error={error} onEdit={() => setError(null)}
       />
+      <TransferDocumentsCard docs={docs} canEdit={canEdit && !site.all} fileUrl={(kind, v) => api.transferDocumentFileUrl(t.id, kind, v)} />
     </div>
   );
 }

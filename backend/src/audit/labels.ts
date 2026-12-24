@@ -76,6 +76,7 @@ const ENTITIES: Record<string, { label: string; area: LogArea }> = {
   TransferLotBin: { label: "Bin of a transfer lot", area: "Transfers" },
   IssuedToProduction: { label: "Issued to production", area: "Procurement" },
   FicheDocument: { label: "Fiche", area: "Procurement" },
+  TransferDocument: { label: "Transfer fiche", area: "Transfers" },
   BinStageEntry: { label: "Bin step", area: "Warehouse activities" },
   BinActivityEntry: { label: "Bin activity", area: "Warehouse activities" },
   BinMove: { label: "RCN moved between Bins", area: "Warehouse activities" },

@@ -22,7 +22,7 @@ async function canSeeTransfer(req: FastifyRequest, t: TransferEnds): Promise<boo
   return mine.includes(t.fromWarehouse) || mine.includes(t.toStore ?? t.toWarehouse);
 }
 
-async function assertTransferAccess(req: FastifyRequest, t: TransferEnds) {
+export async function assertTransferAccess(req: FastifyRequest, t: TransferEnds) {
   if (!(await canSeeTransfer(req, t))) throw new ForbiddenError("That transfer isn't to or from your warehouse.");
 }
 

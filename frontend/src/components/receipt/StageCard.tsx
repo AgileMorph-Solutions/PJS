@@ -22,6 +22,7 @@ import { Pill } from "../ui/Pill";
 import { Button } from "../ui/Button";
 import { DryingPanel } from "./DryingPanel";
 import { FichePanel } from "./FichePanel";
+import { TransferDocumentsCard } from "../transfers/TransferDocumentsCard";
 import { PricePanel } from "./PricePanel";
 import { StageAuthor } from "./StageAuthor";
 import { binFieldWarning } from "./binPicker";
@@ -51,7 +52,7 @@ interface Props {
  * draw their stages with it, so a stage looks and behaves the same wherever it is filled in.
  */
 export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open, onToggle, readOnly = false }: Props) {
-  const { tracking, me, canEdit: mayEdit, rules, derived: savedDerived, links, refetchLinks, dryTypes, binOptions, storeNames, fiche, plan, siteType, changesByStage, straightToProduction, submission } = ctx;
+  const { tracking, me, canEdit: mayEdit, rules, derived: savedDerived, links, refetchLinks, dryTypes, binOptions, storeNames, fiche, transferDocs, ficheField, plan, siteType, changesByStage, straightToProduction, submission } = ctx;
   const { setBranch, flushStage, masters, refresh, refreshMasters } = tracking;
   const canEdit = mayEdit && !readOnly;
   const [finaliseBusy, setFinaliseBusy] = useState(false);
@@ -72,6 +73,10 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
   const mine = !canEdit && submission.covers(stage.id);
   const values = mine ? submission.values[stage.id] ?? {} : rules.valuesOf(stage.id);
   const derived = mine ? submission.derived : savedDerived;
+  // The form shows the fiche number being typed; everything else about the step goes by what is recorded.
+  const holdsFiche = canEdit && stage.id === FICHE_STAGE;
+  const formValues = holdsFiche ? { ...values, FICHE: ficheField.value } : values;
+  const saveStep = () => (holdsFiche ? ficheField.commit() : Promise.resolve()).then(() => flushStage(receipt.id, stage.id));
   // Why Pass can't be chosen yet: from the truck for the Incharge, from what the QFS Officer has typed for them — the same
   // message, so the person measuring sees what the decision still waits for, and it clears as they fill it in (23 Nov 2026).
   const passReason = mine ? passBlocked(submission.values) : rules.passBlocked;
@@ -93,6 +98,8 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
   const binWarning = stage.id === "n-bin" ? binFieldWarning(receipt.stageData["n-bin"]?.["Bin Number"], binOptions, storeNames) : undefined;
   const onFieldChange = (fieldName: string, value: string) => {
     if (mine) return submission.setField(stage.id, fieldName, value);
+    // Held until its number is known to be free (useFicheField), then saved like the rest.
+    if (stage.id === FICHE_STAGE && fieldName === "FICHE") return ficheField.change(value);
     rules.change(stage.id, fieldName, value);
     // A count changed: the bag totals that follow it change with it, in the same save, so they move as it is typed. A change
     // to a total itself doesn't refill it, so it can be emptied and retyped (the server refills an empty one on save).
@@ -113,6 +120,7 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
     : undefined;
   const yardBin = [...(links?.dryingBatches ?? [])].filter((b) => b.source === "entered" && dryingPhase(b.status) === "passed" && b.destinationBinNo).sort((a, b) => a.sn - b.sn).at(-1)?.destinationBinNo ?? undefined;
 
+  const transferFiche = receipt.transfer ? transferDocs.view?.documents.find((d) => d.kind === "transfer")?.ficheNumber : undefined;
   // What is already known elsewhere — the plan the truck arrived against, the net weight, the Lot — offered
   // beside the empty field. Nothing is written until the person takes it.
   const suggestions = {
@@ -120,6 +128,8 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
     ...planPrefill(plan, receipt.stageData, stage.id),
     // Last, so the paper the truck actually arrived with wins over what the plan expected.
     ...(stage.id === FICHE_STAGE ? fiche.view?.suggestions : {}),
+    // A truck from the Unit warehouse: its FICHE is the BKT's new transfer fiche, offered once it has been read.
+    ...(stage.id === FICHE_STAGE && transferFiche ? { FICHE: { value: transferFiche, from: "the new transfer fiche" } } : {}),
     ...(stage.id === "n-bin" && receipt.lotNo && !(values["Linked Lot Number(s)"] ?? "").trim()
       ? { "Linked Lot Number(s)": { value: receipt.lotNo, from: "this receipt's Lot" } }
       : {}),
@@ -210,7 +220,17 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
             />
           ) : (
             <>
-            {stage.id === FICHE_STAGE && (
+            {/* A truck from the Unit warehouse travels with its BKT's two fiches (23 Dec 2026), kept on the BKT; a fiche put on
+                the reception itself before then still shows below. */}
+            {stage.id === FICHE_STAGE && receipt.transfer && canEdit && (
+              <div className="mb-4">
+                <TransferDocumentsCard
+                  docs={transferDocs} canEdit={canEdit}
+                  fileUrl={(kind, v) => api.transferDocumentFileUrl(receipt.transfer!.transferId, kind, v)}
+                />
+              </div>
+            )}
+            {stage.id === FICHE_STAGE && (!receipt.transfer || fiche.view?.document) && (
               <FichePanel
                 view={fiche.view}
                 fileUrl={fiche.view?.document ? api.ficheFileUrl(receipt.id, fiche.view.document.uploadedAt) : undefined}
@@ -223,7 +243,7 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
                 canEdit={canEdit && !receipt.lockedAt && !lockedMessage}
                 values={values}
                 // What was typed but not yet sent is saved first, so what the fiche replaces is what the person really had.
-                onUpload={(file) => void flushStage(receipt.id, stage.id).then(() => fiche.upload(file))}
+                onUpload={(file) => void saveStep().then(() => fiche.upload(file))}
                 onReread={() => void fiche.reread()}
                 onUse={(picked) => {
                   for (const [label, s] of Object.entries(picked)) onFieldChange(label, s.value);
@@ -242,16 +262,21 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
             )}
             <StageForm
               stage={stage}
-              values={values}
+              values={formValues}
               derived={derived[stage.id]}
               suggestions={suggestions}
               choices={{ ...(stage.id === "n-bin" ? { "Bin Number": binOptions } : {}), ...warehouseFieldChoices(stage.id, masters.warehouses), ...stockFieldChoices(stage.id, receipt.warehouse, masters), ...otherActivityChoices(stage.id, binOptions, masters.warehouses), ...arrivalFieldChoices(stage.id, values, masters), ...originFieldProps(stage.id, values, masters.origins).choices }}
               onChoicesOpen={refreshMasters}
               issues={rules.issuesOf(stage.id)}
               lockedMessage={lockedMessage}
-              warnings={stage.id === "n-bin" ? (binWarning ? { "Bin Number": binWarning } : undefined) : originFieldProps(stage.id, values, masters.origins).warnings}
+              warnings={stage.id === "n-bin"
+                ? (binWarning ? { "Bin Number": binWarning } : undefined)
+                : holdsFiche && ficheField.warning
+                  ? { ...originFieldProps(stage.id, values, masters.origins).warnings, FICHE: ficheField.warning }
+                  : originFieldProps(stage.id, values, masters.origins).warnings}
+              errors={holdsFiche && ficheField.error ? { FICHE: ficheField.error } : undefined}
               onFieldChange={onFieldChange}
-              onFieldBlur={mine ? undefined : () => flushStage(receipt.id, stage.id)}
+              onFieldBlur={mine ? undefined : () => void saveStep()}
               readOnly={!canEdit || (Boolean(receipt.lockedAt) && LOCKED_STAGES.has(stage.id)) || (stage.id === "n-bin" && (binFinalised || !receipt.lotNo))}
               editable={mine ? submission.editableIn(stage.id) : undefined}
               notes={transferNotes || sentNotes ? { ...transferNotes, ...sentNotes } : undefined}

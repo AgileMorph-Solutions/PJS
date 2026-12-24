@@ -208,7 +208,7 @@ export function FichePanel({ view, fileUrl, busy, progress, loaded, error, onRet
 }
 
 /** The uploaded file itself: a photo shown whole, a PDF in the browser's own viewer. Click to open it full size. */
-function FilePreview({ url, mimeType, fileName }: { url?: string; mimeType: string; fileName: string }) {
+export function FilePreview({ url, mimeType, fileName }: { url?: string; mimeType: string; fileName: string }) {
   if (!url) return null;
   return (
     <div className="space-y-1.5">
@@ -341,7 +341,7 @@ function OriginRow({ hint, inForm, canFix, was, onUse, onPutBack, onAdd }: {
   );
 }
 
-function Notice({ text, action }: { text: string; action?: ReactNode }) {
+export function Notice({ text, action }: { text: string; action?: ReactNode }) {
   return (
     <div className="space-y-2">
       <p className="flex items-start gap-1.5 text-[12px] font-semibold text-ambernut-700">
@@ -360,7 +360,7 @@ const PROGRESS_STEPS: Record<FicheProgress["phase"], { label: string; from: numb
 };
 
 /** The upload's progress bar (26 Nov 2026, user): measured while the file is sent, then held while the server reads it. */
-function UploadProgress({ progress }: { progress: FicheProgress }) {
+export function UploadProgress({ progress }: { progress: FicheProgress }) {
   const step = PROGRESS_STEPS[progress.phase];
   const sent = progress.phase === "sending" ? progress.sent : 0;
   const pct = Math.round(step.from + (step.to - step.from) * sent);
@@ -379,7 +379,7 @@ function UploadProgress({ progress }: { progress: FicheProgress }) {
 }
 
 /** What went wrong, with "Try again" when doing it again can help (not for a file of the wrong kind: another file is the fix). */
-function ErrorNotice({ error, canRetry, busy, onRetry, onDismiss }: { error: FicheError; canRetry: boolean; busy: boolean; onRetry: () => void; onDismiss: () => void }) {
+export function ErrorNotice({ error, canRetry, busy, onRetry, onDismiss }: { error: FicheError; canRetry: boolean; busy: boolean; onRetry: () => void; onDismiss: () => void }) {
   return (
     <div role="alert" className="flex flex-wrap items-start gap-3 rounded-xl border border-danger-200 bg-danger-50 px-3 py-2.5">
       <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-danger-700">error</span>

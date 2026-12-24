@@ -1,6 +1,6 @@
 /**
  * What a person may type into a truck's stages: a field with a fixed list takes one of its answers, and a FICHE belongs to
- * one truck at a warehouse. Both showed up in QA: "cach" was saved as the way a truck was paid, and two trucks with the same
+ * one truck. Both showed up in QA: "cach" was saved as the way a truck was paid, and two trucks with the same
  * fiche each showed the other's drying and transfer records. Runs on throwaway sites.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
@@ -70,22 +70,25 @@ describe("a field picked from a fixed list", () => {
 });
 
 describe("a FICHE", () => {
-  it("can't be on two trucks at the same warehouse, however it is spelled, and the message says which truck has it", async () => {
+  it("can't be on two trucks, at any warehouse (24 Dec 2026), however it is spelled, and the message says which truck has it", async () => {
     const first = (await createReceipt(SITE, D)).id;
-    const second = (await createReceipt(SITE, D)).id;
     await setStageFields(first, "n-verify", { FICHE: "SVR-F-1" }, person());
+    for (const site of [SITE, OTHER]) {
+    const second = (await createReceipt(site, D)).id;
     const err = await setStageFields(second, "n-verify", { FICHE: " svr-f-1 " }, person()).catch((e) => e);
     expect(err).toBeInstanceOf(ValidationError);
     expect(err.message).toContain(`already on truck ${first}`);
     expect((await getReceipt(second))!.stageData["n-verify"]?.["FICHE"]).toBeUndefined();
+    }
   });
 
-  it("can be saved again on its own truck, and is free to use at another warehouse", async () => {
+  it("can be saved again on its own truck; a duplicate a workbook brought in is kept, and doesn't stop that truck's other fields", async () => {
     const mine = (await createReceipt(SITE, D)).id;
     await setStageFields(mine, "n-verify", { FICHE: "SVR-F-2" }, person());
     await setStageFields(mine, "n-verify", { FICHE: "SVR-F-2", "FICHE CODE": "x" }, person());
     const elsewhere = (await createReceipt(OTHER, D)).id;
-    await setStageFields(elsewhere, "n-verify", { FICHE: "SVR-F-2" }, person());
+    await setStageFields(elsewhere, "n-verify", { FICHE: "SVR-F-2" }, { actor: { id: userId, via: "import" } });
+    await setStageFields(elsewhere, "n-verify", { FICHE: "SVR-F-2", "REF.": "7" }, person());
     expect((await getReceipt(elsewhere))!.stageData["n-verify"]["FICHE"]).toBe("SVR-F-2");
   });
 });

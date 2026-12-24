@@ -15,6 +15,8 @@ import { originFieldProps } from "../../../components/receipt/originPicker";
 import { warehouseFieldChoices } from "../../../components/receipt/warehousePicker";
 import { arrivalFieldChoices } from "../../../components/receipt/arrivalPickers";
 import { useFieldRules } from "../../../components/receipt/useFieldRules";
+import { useFicheField } from "../../../state/useFicheField";
+import { FICHE_STAGE } from "@anagroci/contract/domain/fiche";
 
 const btnPrimary =
   "inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-brand-700 hover:bg-brand-800 text-white text-[13px] font-bold transition-all shadow-sm disabled:opacity-40 disabled:pointer-events-none";
@@ -38,6 +40,10 @@ export function IntakeWizardPage() {
   const rules = useFieldRules(receipt, (s, label, value) => setStageField(id, s, label, value));
   // The Lot's drying rounds: "Ready for production" waits for what came back from drying, which the rounds record.
   const { links } = useReceiptLinks(stageId === "n-xferdec" ? id : undefined);
+
+  const holdsFiche = stageId === FICHE_STAGE;
+  // As on the truck's page: a duplicate fiche number is marked invalid and never saved.
+  const ficheField = useFicheField(receipt?.id, receipt?.stageData[FICHE_STAGE]?.["FICHE"], holdsFiche, (rid, value) => setStageField(rid, FICHE_STAGE, "FICHE", value));
 
   const base = `/${site.slug}/receipts`;
 
@@ -121,14 +127,15 @@ export function IntakeWizardPage() {
       <div className="bg-white border border-warmstone-200 rounded-2xl p-5 shadow-xs">
         <StageForm
           stage={stage}
-          values={values}
+          values={holdsFiche ? { ...values, FICHE: ficheField.value } : values}
+          errors={holdsFiche && ficheField.error ? { FICHE: ficheField.error } : undefined}
           derived={derived}
-          warnings={originFieldProps(stageId, values, masters.origins).warnings}
+          warnings={{ ...originFieldProps(stageId, values, masters.origins).warnings, ...(holdsFiche && ficheField.warning ? { FICHE: ficheField.warning } : {}) }}
           choices={{ ...warehouseFieldChoices(stageId, masters.warehouses), ...arrivalFieldChoices(stageId, values, masters), ...originFieldProps(stageId, values, masters.origins).choices }}
           issues={rules.issuesOf(stageId)}
           lockedMessage={gate.open ? undefined : gate.message}
-          onFieldChange={(fieldName, value) => rules.change(stageId, fieldName, value)}
-          onFieldBlur={() => flushStage(id, stageId)}
+          onFieldChange={(fieldName, value) => (holdsFiche && fieldName === "FICHE" ? ficheField.change(value) : rules.change(stageId, fieldName, value))}
+          onFieldBlur={() => void (holdsFiche ? ficheField.commit() : Promise.resolve()).then(() => flushStage(id, stageId))}
           hidden={[...stage.fields.filter((f) => !canSeeField(me.role, stageId, f.n)).map((f) => f.n), ...hiddenOnRecord({}, stageId)]}
         />
         {branchOptions && (

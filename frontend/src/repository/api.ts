@@ -12,6 +12,7 @@ import type {
 } from "@anagroci/contract/types/receipt";
 import type { ChangeLogRecord } from "@anagroci/contract/types/changeLog";
 import type { FicheView } from "@anagroci/contract/domain/fiche";
+import type { FicheNumberUse, TransferDocumentKind, TransferDocumentsView } from "@anagroci/contract/domain/transferDocuments";
 import type {
   UserView, SubmissionView, BranchManagerView, SupplierRequestView,
 } from "@anagroci/contract/types/user";
@@ -181,6 +182,13 @@ async function postFicheFile(receiptId: string, file: Blob, fileName: string, on
   const form = new FormData();
   form.append("file", file, fileName);
   return uploadWithProgress<FicheView>(`/receipts/${encodeURIComponent(receiptId)}/fiche`, form, onSent);
+}
+
+/** One of a BKT's two fiches (multipart field "file"): kept on the BKT and read; answers with both of its fiches. */
+async function postTransferDocument(transferId: string, kind: TransferDocumentKind, file: Blob, fileName: string, onSent?: (fraction: number) => void): Promise<TransferDocumentsView> {
+  const form = new FormData();
+  form.append("file", file, fileName);
+  return uploadWithProgress<TransferDocumentsView>(`/transfers/${encodeURIComponent(transferId)}/documents/${kind}`, form, onSent);
 }
 
 /** The factory an admin chose on Production (state/productionFactory.tsx); undefined = the caller's own. */
@@ -455,6 +463,13 @@ export const api = {
   rereadFiche: (id: string) => request<FicheView>(`/receipts/${encodeURIComponent(id)}/fiche/read`, { method: "POST" }),
   /** For an <img>/<a>: same-origin, so the session cookie goes with it. `v` changes per upload so a replaced fiche isn't served from cache. */
   ficheFileUrl: (id: string, v: string) => `${BASE}/receipts/${encodeURIComponent(id)}/fiche/file?v=${encodeURIComponent(v)}`,
+  /** Where else this FICHE is recorded: other trucks and BKT fiches, for the warning beside the field. */
+  ficheUses: (id: string, number: string) => request<FicheNumberUse[]>(`/receipts/${encodeURIComponent(id)}/fiche-uses?number=${encodeURIComponent(number)}`),
+  /** A BKT's source / reference fiche and its new transfer fiche, with where else each one's number is recorded. */
+  transferDocuments: (id: string) => request<TransferDocumentsView>(`/transfers/${encodeURIComponent(id)}/documents`),
+  uploadTransferDocument: postTransferDocument,
+  rereadTransferDocument: (id: string, kind: TransferDocumentKind) => request<TransferDocumentsView>(`/transfers/${encodeURIComponent(id)}/documents/${kind}/read`, { method: "POST" }),
+  transferDocumentFileUrl: (id: string, kind: TransferDocumentKind, v: string) => `${BASE}/transfers/${encodeURIComponent(id)}/documents/${kind}/file?v=${encodeURIComponent(v)}`,
   listDownstreamStatus: (warehouse?: string) =>
     request<DownstreamStatus[]>(withWarehouse("/receipts/downstream", warehouse)),
 

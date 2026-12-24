@@ -26,6 +26,8 @@ interface Props {
   suggestion?: { value: string; from: string };
   /** A caution under an editable field (a value the master doesn't have) — it warns, it doesn't block. */
   warning?: string;
+  /** The value typed is refused and was not saved: the box goes red and this says why, in place of any warning. */
+  error?: string;
   /** A number field: phones and tablets open the number keyboard. */
   numeric?: boolean;
   /** The latest day a date field's calendar offers (ISO): later days are greyed out. */
@@ -43,12 +45,12 @@ interface Props {
  * value always comes from the record itself via `value`, never from the generic sample (`field.v`)
  * in the field dictionary, so one receipt's blank field can't show another receipt's sample data.
  * Purely presentational — the caller owns where the value lives. */
-export function FieldInput({ field, value, onChange, onBlur, idPrefix, readOnly, system, note, suggestion, warning, numeric, choices, onChoicesOpen, maxDate, lead }: Props) {
+export function FieldInput({ field, value, onChange, onBlur, idPrefix, readOnly, system, note, suggestion, warning, error, numeric, choices, onChoicesOpen, maxDate, lead }: Props) {
   const locked = readOnly || Boolean(system);
   const [typing, setTyping] = useState(false);
   const id = `field-${idPrefix ?? ""}-${field.col}`.replace(/\s+/g, "-");
   // A locked box gets no focus ring: the orange "typing here" border on a calculated value made people think they could change it.
-  const inputClass = `w-full px-3 py-2 rounded-xl border border-warmstone-200 text-[13px] placeholder-warmstone-400 outline-none transition-all ${
+  const inputClass = `w-full px-3 py-2 rounded-xl border ${error && !locked ? "border-danger-700 ring-1 ring-danger-700" : "border-warmstone-200"} text-[13px] placeholder-warmstone-400 outline-none transition-all ${
     locked ? "bg-warmstone-100 text-warmstone-600 cursor-not-allowed" : "bg-warmstone-50 text-warmstone-900 focus:border-brand-700 focus:bg-white focus:ring-1 focus:ring-brand-700"
   }${lead ? " pl-12" : ""}`;
 
@@ -83,7 +85,8 @@ export function FieldInput({ field, value, onChange, onBlur, idPrefix, readOnly,
         onBlur={() => { setTyping(false); onBlur?.(); }}
         readOnly={locked}
         inputMode={numeric ? "decimal" : undefined}
-        aria-describedby={system ? `${id}-hint` : undefined}
+        aria-invalid={(error && !locked) || undefined}
+        aria-describedby={system ? `${id}-hint` : error && !locked ? `${id}-error` : undefined}
         placeholder={value ? "" : system ? (system.kind === "calculated" ? "Calculated automatically" : "Issued automatically") : "Not recorded yet"}
         className={inputClass}
       />
@@ -95,7 +98,8 @@ export function FieldInput({ field, value, onChange, onBlur, idPrefix, readOnly,
         </p>
       )}
       {note && !system && <p className="mt-1 text-[12px] text-warmstone-500">{note}</p>}
-      {warning && !locked && <p className="mt-1 text-[12px] font-semibold text-ambernut-700">{warning}</p>}
+      {error && !locked && <p id={`${id}-error`} role="alert" className="mt-1 text-[12px] font-semibold text-danger-700">{error}</p>}
+      {warning && !error && !locked && <p className="mt-1 text-[12px] font-semibold text-ambernut-700">{warning}</p>}
       {suggestion && !locked && !value.trim() && (
         <button
           type="button"

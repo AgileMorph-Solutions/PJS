@@ -344,6 +344,8 @@ model TransferRequest {
   lines         TransferRequestLine[]
 
   /// One BKT is one truck / voyage (client, Oct 2026): the truck is on the header, and a truck loading
+  /// Its source / reference fiche and its new transfer fiche (TransferDocument), uploaded at either end.
+  documents     TransferDocument[]
   /// from several Bins is several LINES under the one BKT. The workbook's own 2026 data breaks this in
   /// places (one voyage on two trucks); that is reported by the audit, not corrected.
   truckNo             String?
@@ -2474,15 +2476,15 @@ model ProductionBatch {
   createdBy    User      @relation("BatchCreator", fields: [createdById], references: [id])
   createdAt    DateTime  @default(now())
 
-  bins         ProductionBatchBin[]
-  rcnReceipts  RcnReceipt[]
-  sizingChecks SizingCheck[]
-  lots         FactoryLot[]
-  dayEnds      DayEndWeight[]
-  takeOuts     ProductionBinTakeOut[]
-  peelingDays  PeelingDay[]
+  bins               ProductionBatchBin[]
+  rcnReceipts        RcnReceipt[]
+  sizingChecks       SizingCheck[]
+  lots               FactoryLot[]
+  dayEnds            DayEndWeight[]
+  takeOuts           ProductionBinTakeOut[]
+  peelingDays        PeelingDay[]
   machinePeelingDays MachinePeelingDay[]
-  packedLines  PackedLine[]
+  packedLines        PackedLine[]
 
   @@unique([warehouse, name])
   @@index([warehouse])
@@ -2957,23 +2959,23 @@ model PeelingDay {
 /// Pouches packed (stage 7, 21 Dec 2026): a line of the client's Packing Traceability. Recorded in a
 /// run, by production bin as his lines are. Kg, stock left and age are worked out (contract domain/packing.ts), never stored.
 model PackedLine {
-  id           Int         @id @default(autoincrement())
-  batchCode    String
-  batch        ProductionBatch @relation(fields: [batchCode], references: [code], onDelete: Restrict)
-  date         String
+  id          Int             @id @default(autoincrement())
+  batchCode   String
+  batch       ProductionBatch @relation(fields: [batchCode], references: [code], onDelete: Restrict)
+  date        String
   /// The material code of contract data/packingProducts.ts.
-  productCode  String
+  productCode String
   /// A contract PackingSource: where the kernels came from.
-  source       String
-  factoryBin   String
+  source      String
+  factoryBin  String
   /// Null when the pouches mix several Lots.
-  lotCode      String?
-  lot          FactoryLot? @relation(fields: [lotCode], references: [code], onDelete: Restrict)
-  pouches      Int
-  createdById  String
-  createdBy    User        @relation("PackedLineAuthor", fields: [createdById], references: [id])
-  createdAt    DateTime    @default(now())
-  outs         PackedOut[]
+  lotCode     String?
+  lot         FactoryLot?     @relation(fields: [lotCode], references: [code], onDelete: Restrict)
+  pouches     Int
+  createdById String
+  createdBy   User            @relation("PackedLineAuthor", fields: [createdById], references: [id])
+  createdAt   DateTime        @default(now())
+  outs        PackedOut[]
 
   @@index([batchCode])
   @@index([lotCode])
@@ -3078,6 +3080,7 @@ model User {
   ficheUploads            FicheDocument[]                @relation("FicheUploader")
 
   @@index([role])
+  transferDocumentUploads TransferDocument[]             @relation("TransferDocumentUploader")
   @@index([warehouse])
 }
 
@@ -3335,6 +3338,31 @@ model FicheDocument {
 
 /// A Bin's own "Other warehouse activities" and "Activity ledger (sequence of record)" (stages.ts n-otheract, n-ledger), as
 /// forms on the Bin's Warehouse activities page (team, 23 Nov 2026). Until 22 Nov 2026 they were steps of each truck's Lot;
+/// One of the two CCA fiches a BKT travels with (user, 23 Dec 2026): its source / reference fiche (the one the RCN first came
+/// in on) and the new transfer fiche made for this Unit -> Central truck. Kept once, on the BKT: the Unit warehouse uploads them
+/// at dispatch, the Central warehouse sees the same two on each reception of the truck and may upload or replace one. Stored
+/// and read like a truck's FicheDocument; the number read off it is checked against every other fiche number (a duplicate is refused).
+model TransferDocument {
+  transferId   String
+  transfer     TransferRequest @relation(fields: [transferId], references: [id], onDelete: Cascade)
+  /// "source" | "transfer" (contract domain/transferDocuments.ts TRANSFER_DOCUMENT_KINDS).
+  kind         String
+  fileName     String
+  mimeType     String
+  sizeBytes    Int
+  data         Bytes
+  uploadedAt   DateTime        @default(now())
+  uploadedById String?
+  uploadedBy   User?           @relation("TransferDocumentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  /// What the reader returned (contract FicheReading). Null until read, and when reading failed (readError says why).
+  reading      Json?
+  readAt       DateTime?
+  readModel    String?
+  readError    String?
+
+  @@id([transferId, kind])
+}
+
 /// once RCN is in a Bin its Lots can't be told apart, so they are filled in for the Bin. The two are independent of each
 /// other. `values` holds the stage's fields by their stages.ts label, every value a string as on the wire, so the forms
 /// read and write them exactly like a truck's step.

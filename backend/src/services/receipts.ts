@@ -34,7 +34,7 @@ import { canChangeRecordedValue, canSeeField, canSetPrice, changesToRecorded, re
 import { lotNumberInUse, nextLotNumber, nextReceiptId, siteOf, siteTypeOf } from "./ids.js";
 import { planFitProblem } from "./receiptPlanInfo.js";
 import { assertKnownOrigin } from "./masters.js";
-import { assertFicheNotOnAnotherTruck, withChoiceValues } from "./stageValueRules.js";
+import { assertFicheNotDuplicate } from "./ficheNumbers.js";
 import { resolveSite } from "../domain/site.js";
 import { dayClosingStockAt, withDayStockOne } from "./dayStock.js";
 import { DAY_CLOSING_STOCK_LABEL, isDayClosingStock, withDayClosingStock } from "@anagroci/contract/domain/dayClosingStock";
@@ -253,7 +253,12 @@ export async function applyStageFields(
     // A field the step carries but the person left blank fills itself (contract data/autoFields.ts), whatever route the write came by.
     if (AUTO_FIELDS[stageId]) fields = { ...fields, ...autoFill(stageId, fields, current[stageId], await autoFillContext(tx, meta, current, opts, stageId, fields)) };
     if (stageId === "n-gate") fields = await withWarehouseType(tx, fields, current["n-gate"]);
-    if (stageId === "n-verify") fields = await withLbaCode(tx, fields, current["n-verify"]);
+    if (stageId === "n-verify") {
+      fields = await withLbaCode(tx, fields, current["n-verify"]);
+      // One fiche, one truck (user, 24 Dec 2026): a number already used elsewhere isn't saved. A person's entry only; a
+      // workbook upload is reported, never refused.
+      if (opts.actor && opts.actor.via !== "import") await assertFicheNotDuplicate(tx, id, fields["FICHE"], current["n-verify"]?.["FICHE"]);
+    }
   }
   await writeStageFields(tx, id, stageId, fields, opts);
   if (!opts.bypassValidation) await syncReceiptColumns(tx, id, stageId, fields);

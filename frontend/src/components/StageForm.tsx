@@ -37,6 +37,8 @@ interface Props {
   onChoicesOpen?: () => void;
   /** A caution per field label, shown under the field while it is editable. */
   warnings?: Record<string, string>;
+  /** A value per field label that was refused and not saved: shown in red under the box, which keeps what was typed. */
+  errors?: Record<string, string>;
   /** What the field rules say about each value (contract domain/fieldRules.ts): shown as a warning under the field; the value is saved either way. */
   issues?: Record<string, FieldIssue>;
   /** Set when the phase before this one isn't complete (contract domain/phaseGate.ts): shown above the fields, which are read-only. */
@@ -75,7 +77,7 @@ const isSystemField = (stageId: string, label: string): boolean =>
 /** Generic renderer driven entirely by a Stage's data — adding a stage later is a data change.
  * Presentational: `values` and `onFieldChange` let the same component back either a receipt record
  * field (ReceiptDetailPage) or a scratch draft (the intake wizard). */
-export function StageForm({ stage, values, derived, onFieldChange, onFieldBlur, readOnly: readOnlyProp, editable, notes, only, hidden, suggestions, warnings, choices, onChoicesOpen, issues, lockedMessage }: Props) {
+export function StageForm({ stage, values, derived, onFieldChange, onFieldBlur, readOnly: readOnlyProp, editable, notes, only, hidden, suggestions, warnings, errors, choices, onChoicesOpen, issues, lockedMessage }: Props) {
   const readOnly = readOnlyProp || Boolean(lockedMessage);
   const shown = stage.fields.filter((f) => (!only || only.includes(f.n)) && !hidden?.includes(f.n));
   const { single: spec, pairs } = pairSampleFinal(shown);
@@ -127,6 +129,7 @@ export function StageForm({ stage, values, derived, onFieldChange, onFieldBlur, 
         choices={choices?.[f.n] ?? fieldChoices(stage.id, f.n)}
         onChoicesOpen={onChoicesOpen}
         warning={warnings?.[f.n] ?? issues?.[f.n]?.message}
+        error={errors?.[f.n]}
         numeric={isNumericField(stage.id, f.n)}
         lead={isMoneyField(stage.id, f.n) ? CURRENCY : undefined}
         maxDate={isNoFutureDate(stage.id, f.n) ? new Date().toISOString().slice(0, 10) : undefined}
