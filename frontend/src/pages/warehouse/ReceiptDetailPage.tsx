@@ -16,7 +16,7 @@ import { LotJourney } from "../../components/receipt/LotJourney.tsx"; // explici
 import { LotOverview } from "../../components/receipt/LotOverview";
 import { ReceiptPlanCard } from "../../components/receipt/ReceiptPlanCard";
 import { TruckSummaryCard } from "../../components/receipt/TruckSummaryCard";
-import { TransferSentCard } from "../../components/receipt/TransferSentCard";
+import { SentAndReceived, SentTruckCard } from "../../components/receipt/TransferSentCard";
 import { UploadIssuesCard } from "../../components/receipt/UploadIssuesCard";
 import { DownstreamRecords } from "../../components/receipt/DownstreamRecords";
 import { buildJourney } from "../../components/receipt/lotJourney.ts";
@@ -107,6 +107,9 @@ export function ReceiptDetailPage() {
   // linked/cross-site view is by design (see this page's own header comment), so the breadcrumb
   // names whichever section this URL actually belongs to, not a guess from the record itself.
   // A truck from the Unit warehouse is listed on Reception's own tab for those trucks.
+  const sentTruck = receipt.transfer && (
+    <SentTruckCard transfer={receipt.transfer} docs={ctx.transferDocs.view} bktHref={canEdit ? `/${site.slug}/transfers/${encodeURIComponent(receipt.transfer.transferId)}` : undefined} />
+  );
   const backHref = receipt.transfer ? `/${site.slug}/receipts/from-unit` : `/${site.slug}/receipts`;
 
 
@@ -250,23 +253,28 @@ export function ReceiptDetailPage() {
 
       {/* Everything the Unit warehouse entered about the truck, in sight while its reception is filled in too (user, 24 Dec 2026). */}
       {receipt.transfer && tab !== "history" && (
-        <TransferSentCard receipt={receipt} transfer={receipt.transfer} bktHref={canEdit ? `/${site.slug}/transfers/${encodeURIComponent(receipt.transfer.transferId)}` : undefined} />
+        <div className="space-y-4">
+          <SentAndReceived receipt={receipt} transfer={receipt.transfer} />
+          {tab === "overview"
+            ? <div className="grid items-stretch gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">{sentTruck}<TruckSummaryCard receipt={receipt} /></div>
+            : sentTruck}
+        </div>
       )}
 
       {tab === "overview" && (
         <div className="space-y-6">
-          <TruckSummaryCard receipt={receipt} />
-          {canEdit && <UploadIssuesCard receiptId={receipt.id} />}
-          {/* A delivery plan is a supplier's: a truck from the Unit warehouse has none. */}
-          {readsFeeds && !receipt.transfer && (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              <ReceiptPlanCard receiptId={receipt.id} info={planInfo} plans={plans} siteSlug={site.slug} canEdit={canEdit} onChanged={() => void refetchPlanInfo()} />
+          {/* A delivery plan is a supplier's: a truck from the Unit warehouse has none, and its summary sits beside what was sent. */}
+          {!receipt.transfer && (
+            <div className={readsFeeds ? "grid gap-4 lg:grid-cols-2" : ""}>
+              <TruckSummaryCard receipt={receipt} />
+              {readsFeeds && <ReceiptPlanCard receiptId={receipt.id} info={planInfo} plans={plans} siteSlug={site.slug} canEdit={canEdit} onChanged={() => void refetchPlanInfo()} />}
             </div>
           )}
+          {canEdit && <UploadIssuesCard receiptId={receipt.id} />}
           <LotOverview receipt={receipt} links={links} othersInBin={otherInSameBin} siteSlug={site.slug} showPrice={canSeeField(me.role, "n-grn", "PRICE") && !receipt.transfer} />
           <div>
-            <h2 className="text-base font-bold text-warmstone-900 flex items-center gap-2 mb-3 px-1">
-              <span className="material-symbols-outlined text-[19px] text-brand-700">account_tree</span>
+            <h2 className="text-[17px] font-bold text-warmstone-900 flex items-center gap-2 mb-3 px-1">
+              <span className="material-symbols-outlined text-[20px] text-brand-700">account_tree</span>
               Everything recorded against {receipt.lotNo ? `Lot ${receipt.lotNo}` : "this receipt"}
             </h2>
             <DownstreamRecords links={links} loading={linksLoading} />

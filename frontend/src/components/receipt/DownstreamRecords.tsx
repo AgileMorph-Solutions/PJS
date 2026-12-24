@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { Pill } from "../ui/Pill";
 import { useCanAccessProduction } from "../../state/AuthContext";
 import type { ReceiptLinks } from "../../repository/api";
 import { formatDate } from "@anagroci/contract/domain/dateFormat";
@@ -12,7 +13,6 @@ function Section({
   title,
   source,
   count,
-  emptyText,
   children,
 }: {
   icon: string;
@@ -20,20 +20,21 @@ function Section({
   /** Which workbook these rows come from — so nobody wonders where a number was found. */
   source: string;
   count: number;
-  emptyText: string;
   children: ReactNode;
 }) {
+  // Empty ones are named together at the end instead (NotYet).
+  if (!count) return null;
   return (
     <section className="bg-white border border-warmstone-200 rounded-2xl shadow-xs overflow-hidden">
       <header className="flex items-center gap-2.5 px-5 py-3.5 border-b border-warmstone-100">
-        <span className={`material-symbols-outlined text-[20px] ${count ? "text-brand-700" : "text-warmstone-300"}`}>{icon}</span>
-        <h3 className="text-[14px] font-bold text-warmstone-900">{title}</h3>
-        <span className="text-[11.5px] text-warmstone-400">from {source}</span>
-        <span className={`ml-auto px-2 py-0.5 rounded-full text-[11px] font-bold ${count ? "bg-brand-50 text-brand-800 border border-brand-200" : "bg-warmstone-100 text-warmstone-400"}`}>
+        <span className="material-symbols-outlined text-[20px] text-brand-700">{icon}</span>
+        <h3 className="text-[15px] font-bold text-warmstone-900">{title}</h3>
+        <span className="text-[12px] text-warmstone-500">from {source}</span>
+        <span className="ml-auto px-2 py-0.5 rounded-full text-[11px] font-bold bg-brand-50 text-brand-800 border border-brand-200">
           {count}
         </span>
       </header>
-      {count === 0 ? <p className="px-5 py-4 text-[13px] text-warmstone-400">{emptyText}</p> : <div className="divide-y divide-warmstone-100">{children}</div>}
+      <div className="divide-y divide-warmstone-100">{children}</div>
     </section>
   );
 }
@@ -60,17 +61,25 @@ function Row({ title, sub, children }: { title: ReactNode; sub?: ReactNode; chil
 }
 
 /** Every row from the other workbooks that carries this Lot (or this receipt's Fiche), shown in full
- * — the point of the page is that none of it needs a visit to another sidebar entry. Sections stay
- * visible when empty so it is plain which steps this Lot has not reached yet. */
+ * — the point of the page is that none of it needs a visit to another sidebar entry. What this
+ * Lot has not reached yet is named in one line under them, so that stays plain without a card for each. */
 export function DownstreamRecords({ links, loading }: { links: ReceiptLinks | null; loading: boolean }) {
   // A Unit warehouse user still sees where their Lot went, but not a link into Production's pages, which aren't theirs.
   const canSeeProduction = useCanAccessProduction();
   if (loading) return <p className="text-[13px] text-warmstone-400 animate-pulse px-1">Gathering this Lot's records…</p>;
   if (!links) return <p className="text-[13px] text-warmstone-500 px-1">Linked records couldn't be loaded.</p>;
 
+  const notYet = [
+    !(links.dryingBatches.length + links.dryingJobs.length) && "Drying",
+    !links.dispatches.length && "Dispatch to the factory",
+    !links.warehouseReceiving.length && "Received at the factory",
+    !links.transfers.length && "Transfer receipts",
+    !(links.btmIntakes.length + links.issuedToProduction.length) && "Production",
+  ].filter((x): x is string => Boolean(x));
+
   return (
     <div className="space-y-4">
-      <Section icon="light_mode" title="Drying" source="Drying Batch sheet" count={links.dryingBatches.length + links.dryingJobs.length} emptyText="This Lot has not been issued to drying.">
+      <Section icon="light_mode" title="Drying" source="Drying Batch sheet" count={links.dryingBatches.length + links.dryingJobs.length}>
         {links.dryingBatches.map((b) => (
           <Row key={b.id} title={`Batch ${b.sn} · ${b.status ?? "-"}`} sub={formatDate(b.dryingDate)}>
             <Fact label="Method" value={t(b.dryType)} />
@@ -93,7 +102,7 @@ export function DownstreamRecords({ links, loading }: { links: ReceiptLinks | nu
         ))}
       </Section>
 
-      <Section icon="local_shipping" title="Dispatch to the factory" source="Chargement sheet" count={links.dispatches.length} emptyText="Not dispatched yet.">
+      <Section icon="local_shipping" title="Dispatch to the factory" source="Chargement sheet" count={links.dispatches.length}>
         {links.dispatches.map((d) => (
           <Row key={d.id} title={`Voyage ${t(d.vyogeNumber)}`} sub={formatDate(d.chargeDate)}>
             <Fact label="From" value={t(d.warehouseSite)} />
@@ -107,7 +116,7 @@ export function DownstreamRecords({ links, loading }: { links: ReceiptLinks | nu
         ))}
       </Section>
 
-      <Section icon="factory" title="Received at the factory" source="Warehouse Receiving sheet" count={links.warehouseReceiving.length} emptyText="Not received at the central warehouse yet.">
+      <Section icon="factory" title="Received at the factory" source="Warehouse Receiving sheet" count={links.warehouseReceiving.length}>
         {links.warehouseReceiving.map((w) => (
           <Row key={w.id} title={`${w.warehouseSite} · SN ${w.sn}`} sub={formatDate(w.arrivalDate)}>
             <Fact label="Lot there" value={t(w.lotNo)} />
@@ -118,7 +127,7 @@ export function DownstreamRecords({ links, loading }: { links: ReceiptLinks | nu
         ))}
       </Section>
 
-      <Section icon="swap_horiz" title="Transfer receipts" source="Receiving at Factory report" count={links.transfers.length} emptyText="No transfer receipt yet.">
+      <Section icon="swap_horiz" title="Transfer receipts" source="Receiving at Factory report" count={links.transfers.length}>
         {links.transfers.map((x) => (
           <Row key={x.sn} title={`SN ${x.sn} · ${x.sourceWarehouse} → ${t(x.destinationWarehouse)}`} sub={formatDate(x.receivedDate)}>
             <Fact label="Truck" value={t(x.truckRegistration)} />
@@ -130,7 +139,7 @@ export function DownstreamRecords({ links, loading }: { links: ReceiptLinks | nu
         ))}
       </Section>
 
-      <Section icon="precision_manufacturing" title="Production" source="Production workbooks" count={links.btmIntakes.length + links.issuedToProduction.length} emptyText="Not issued to production yet.">
+      <Section icon="precision_manufacturing" title="Production" source="Production workbooks" count={links.btmIntakes.length + links.issuedToProduction.length}>
         {links.btmIntakes.map((b) => (
           <Row key={b.btmNo} title={`BTM ${b.btmNo}`}>
             <Fact
@@ -149,6 +158,13 @@ export function DownstreamRecords({ links, loading }: { links: ReceiptLinks | nu
           </Row>
         ))}
       </Section>
+
+      {notYet.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-dashed border-warmstone-300 bg-warmstone-50/60 px-5 py-4">
+          <span className="mr-1 text-[13px] text-warmstone-500">No records yet for:</span>
+          {notYet.map((x) => <Pill key={x} tone="system" label={x} />)}
+        </div>
+      )}
     </div>
   );
 }

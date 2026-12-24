@@ -17,20 +17,22 @@ const ICON: Record<TimelineStepState, string> = { done: "check", rejected: "clos
 export function TruckSummaryCard({ receipt }: { receipt: ReceiptRecord }) {
   const steps = truckTimeline(receipt);
   return (
-    <section className="bg-white border border-warmstone-200 rounded-2xl shadow-xs p-5">
-      <h2 className="text-base font-bold text-warmstone-900 flex items-center gap-2 mb-4">
-        <span className="material-symbols-outlined text-[19px] text-brand-700">local_shipping</span>
+    <section className="h-full bg-white border border-warmstone-200 rounded-2xl shadow-xs px-5 pt-4 pb-5">
+      <h2 className="text-[15px] font-bold text-warmstone-900 flex items-center gap-3 mb-4">
+        <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
+          <span className="material-symbols-outlined text-[18px]">timeline</span>
+        </span>
         Truck summary
       </h2>
       <ol className="space-y-3">
         {steps.map((s) => (
           <li key={s.id} className="flex items-start gap-3">
             <span className={`mt-0.5 w-6 h-6 shrink-0 rounded-full flex items-center justify-center ${DOT[s.state]}`}>
-              <span className="material-symbols-outlined text-[15px]">{ICON[s.state]}</span>
+              <span className="material-symbols-outlined text-[16px]">{ICON[s.state]}</span>
             </span>
             <div className="min-w-0">
-              <p className={`text-[13px] font-semibold ${s.state === "next" ? "text-warmstone-400" : s.state === "rejected" ? "text-danger-700" : "text-warmstone-900"}`}>
-                {s.state === "next" ? `Waiting for: ${s.label.toLowerCase()}` : s.label}
+              <p className={`text-[13px] font-semibold ${s.state === "next" ? "text-warmstone-500" : s.state === "rejected" ? "text-danger-700" : "text-warmstone-900"}`}>
+                {s.state === "next" ? `Waiting for: ${s.label.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())}` : s.label}
               </p>
               {(s.at || s.detail) && (
                 <p className="text-[12px] text-warmstone-500 tabular-nums">
