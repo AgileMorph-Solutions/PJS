@@ -27,6 +27,7 @@ import { dryingOnYard, dryingRoundsByLot, straightToProduction } from "./dryingR
 import { decisionGate, stageGate } from "@anagroci/contract/domain/phaseGate";
 import { supplierNameKey } from "@anagroci/contract/domain/supplierCode";
 import { prisma } from "../db.js";
+import { loadReceiptRows } from "./receiptRows.js";
 import { RECEIPT_INCLUDE, assembleStageData, toColumnPayload, STAGE_MODEL_DELEGATE } from "../stageStore.js";
 import { toReceiptRecord } from "../serialize.js";
 import { assertLotBeforeBin, assertRejectionHasReason, binWithoutWarehouseMessage, ForbiddenError, ValidationError } from "../domain/validation.js";
@@ -97,11 +98,7 @@ export async function getReceiptActivities(id: string): Promise<ReceiptActivitie
 /** `site` is a resolved list of names (see domain/site.ts's resolveSite) — the caller expands the
  * site before calling in, so this stays a plain Prisma filter with no site-lookup of its own. */
 export async function listReceipts(site?: string[]) {
-  const rows = await prisma.receipt.findMany({
-    where: site ? { warehouse: { in: site } } : {},
-    include: RECEIPT_INCLUDE,
-    orderBy: { createdAt: "asc" },
-  });
+  const rows = await loadReceiptRows(site);
   // A warehouse's whole list holds every truck up to each of its days, so the closing stock needs no second query.
   return withDayClosingStock(rows.map(toReceiptRecord));
 }
