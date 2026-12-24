@@ -6,10 +6,24 @@
  */
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { currentSite } from "../auth/plugin.js";
-import { onChange, publishChange } from "../events/bus.js";
+import { onChange, publishChange, type ChangeEvent } from "../events/bus.js";
 
 /** Requests that change nothing anyone else reads: signing in or out, a drying form looking for its open request. */
 const QUIET = [/^\/api\/auth\//, /^\/api\/quality-requests\/find$/];
+/** A BKT is two warehouses' business: the one that sends it and the one it goes to (24 Dec 2026, user: a truck Bouaké sent
+ * only showed at Yakro after a refresh, because only Bouaké was told). So everyone hears of these. */
+const BOTH_ENDS = /^\/api\/transfers(\/|$)/;
+/** Work that never touches a truck's record. Anything not listed is taken to touch them all: a needless read, never a missed one. */
+const NO_TRUCKS = [/^\/api\/(production|quality-requests|users|branch-managers|supplier-requests)(\/|$)/, /^\/api\/jute-/, /^\/api\/(workbook|imports)\/preview$/];
+const ONE_TRUCK = /^\/api\/receipts\/(REC-[^/]+)/;
+
+/** Which trucks a write may have changed, from its address alone. */
+export function trucksTouched(path: string): ChangeEvent["trucks"] {
+  if (NO_TRUCKS.some((p) => p.test(path))) return "none";
+  const id = ONE_TRUCK.exec(path)?.[1];
+  return id ? { id: decodeURIComponent(id) } : "all";
+}
+
 /** Keeps the connection through nginx's 60 s read timeout and proxies that drop an idle line. */
 const KEEPALIVE_MS = 25_000;
 
@@ -21,7 +35,7 @@ export function registerChangeEvents(app: FastifyInstance) {
     if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS" || reply.statusCode >= 400) return;
     const path = req.url.split("?")[0]!;
     if (!path.startsWith("/api/") || QUIET.some((p) => p.test(path))) return;
-    publishChange({ warehouse: siteOfCaller(req) });
+    publishChange({ warehouse: BOTH_ENDS.test(path) ? null : siteOfCaller(req), trucks: trucksTouched(path) });
   });
 }
 
@@ -40,7 +54,9 @@ export async function eventRoutes(app: FastifyInstance) {
     // An Admin (no warehouse of their own) hears every warehouse; anyone else theirs, and the changes an Admin makes.
     const stop = onChange((e) => {
       if (mine && e.warehouse && e.warehouse !== mine) return;
-      reply.raw.write(`event: change\ndata: ${JSON.stringify(e)}\n\n`);
+      // An Admin's change may be to another warehouse's truck: this page is told to look, not which truck it was.
+      const trucks = mine && !e.warehouse && typeof e.trucks === "object" ? "all" : e.trucks;
+      reply.raw.write(`event: change\ndata: ${JSON.stringify({ warehouse: e.warehouse, trucks })}\n\n`);
     });
     const keepalive = setInterval(() => reply.raw.write(": keepalive\n\n"), KEEPALIVE_MS);
     req.raw.on("close", () => { clearInterval(keepalive); stop(); });
