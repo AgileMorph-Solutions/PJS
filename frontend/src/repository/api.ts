@@ -469,6 +469,11 @@ export const api = {
   transferDocuments: (id: string) => request<TransferDocumentsView>(`/transfers/${encodeURIComponent(id)}/documents`),
   uploadTransferDocument: postTransferDocument,
   rereadTransferDocument: (id: string, kind: TransferDocumentKind) => request<TransferDocumentsView>(`/transfers/${encodeURIComponent(id)}/documents/${kind}/read`, { method: "POST" }),
+  /** The fiche's number typed by hand; refused when it is a duplicate. */
+  saveTransferFicheNumber: (id: string, kind: TransferDocumentKind, number: string) =>
+    request<TransferDocumentsView>(`/transfers/${encodeURIComponent(id)}/documents/${kind}/number`, { method: "PUT", body: JSON.stringify({ number }) }),
+  /** Where else a fiche number being typed is recorded. */
+  transferFicheUses: (id: string, kind: TransferDocumentKind, number: string) => request<FicheNumberUse[]>(`/transfers/${encodeURIComponent(id)}/documents/${kind}/uses?number=${encodeURIComponent(number)}`),
   transferDocumentFileUrl: (id: string, kind: TransferDocumentKind, v: string) => `${BASE}/transfers/${encodeURIComponent(id)}/documents/${kind}/file?v=${encodeURIComponent(v)}`,
   listDownstreamStatus: (warehouse?: string) =>
     request<DownstreamStatus[]>(withWarehouse("/receipts/downstream", warehouse)),
@@ -1087,6 +1092,8 @@ export interface ReceiptLinks {
 }
 
 export interface DispatchPayload {
+  /** Step 1: the truck's two CCA fiches' numbers, and where its RCN comes from. */
+  sourceFicheNo?: string; transferFicheNo?: string; origin?: string;
   /** The warehouse receipt number the dispatch is recorded against (required). */
   whReceiptNo: string;
   /** Each line's quality as dispatched: measured for a Bin; for a Lot, prefilled from its quality check and changed only if re-measured. */

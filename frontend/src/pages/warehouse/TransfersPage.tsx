@@ -18,7 +18,6 @@ import { DateInput } from "../../components/ui/DateInput";
 import { Field, Input, inputClass, Select } from "../../components/ui/Input";
 import type { SearchSelectOption } from "../../components/ui/SearchSelect";
 import { n, TRANSFER_TONE, TransferLotLink } from "../../components/transfers/TransferPanel";
-import { TransferOriginField } from "../../components/transfers/TransferOriginField";
 import { TransferLotLine } from "../../components/transfers/TransferLotLine";
 import { MakeLotForm } from "../../components/transfers/MakeLotForm";
 import { TransferLotsTable } from "../../components/transfers/TransferLotsTable";
@@ -122,7 +121,6 @@ export function TransfersPage() {
   const [date, setDate] = useState(todayIso());
   const [to, setTo] = useState("");
   const [remarks, setRemarks] = useState("");
-  const [origin, setOrigin] = useState("");
   // Per picked lot: the bags on this truck and their net kg. The kg follows the bags (their share of the lot's weighing) until
   // the person types their own (`kgTyped`), which is then kept.
   const [picked, setPicked] = useState<Record<number, { bags: string; kg: string; kgTyped: boolean }>>({});
@@ -169,11 +167,11 @@ export function TransfersPage() {
     e.preventDefault();
     if (lotsBlocked) return;
     const ok = await run(() => api.createTransfer({
-      transferDate: date, fromWarehouse: site.warehouseName, toWarehouse: to, remarks: remarks.trim() || undefined, origin: origin || undefined,
+      transferDate: date, fromWarehouse: site.warehouseName, toWarehouse: to, remarks: remarks.trim() || undefined,
       // A weight left as worked out is not sent: the server works it out from the lot, so it can't drift from it.
       lines: pickedLots.map((l) => ({ transferLotId: l.id, bags: picked[l.id]!.bags, netWeightKg: picked[l.id]!.kgTyped ? picked[l.id]!.kg : null })),
     }));
-    if (ok) { setPicked({}); setRemarks(""); setOrigin(""); }
+    if (ok) { setPicked({}); setRemarks(""); }
   }
 
   // The receipts this site can open; a Lot on an older BKT made per Lot links to its receipt.
@@ -266,7 +264,7 @@ export function TransfersPage() {
           {canEdit && (
             <CollapsibleCard title="Step 3 · Put lots on a truck" meta="creates the truck's BKT number">
               <form onSubmit={handleCreate} className="space-y-4 pt-3" noValidate>
-                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   <Field label="Date *"><DateInput id="tr-date" required value={date} onChange={setDate} className={inputClass} /></Field>
                   <Field label="To warehouse *" hint={destinations.length ? undefined : "No Central warehouse is available yet: one needs the Central category and an ID code (Masters › Warehouses)."}>
                     <Select required value={to} onChange={(e) => setTo(e.target.value)}>
@@ -277,7 +275,6 @@ export function TransfersPage() {
                       </optgroup>
                     </Select>
                   </Field>
-                  <TransferOriginField id="tr-origin" value={origin} onChange={setOrigin} />
                   <Field label="Remarks"><Input value={remarks} onChange={(e) => setRemarks(e.target.value)} /></Field>
                 </div>
 
@@ -315,7 +312,7 @@ export function TransfersPage() {
 
                 <div className="flex items-center gap-3">
                   <Button type="submit" icon="swap_horiz" disabled={saving || !pickedLots.length || !to || lotsBlocked}>Create transfer</Button>
-                  <span className="text-[12px] text-warmstone-500">The BKT number is issued when you create it; the truck is added when it is dispatched.</span>
+                  <span className="text-[12px] text-warmstone-500">The BKT number is issued when you create it; its fiches, origin and truck are added when it is dispatched.</span>
                 </div>
               </form>
             </CollapsibleCard>
@@ -327,7 +324,7 @@ export function TransfersPage() {
         {canSend && (
           <div>
             <h2 className="text-[17px] font-bold text-warmstone-900">Step 4 · Dispatch the truck</h2>
-            <p className="text-[12px] text-warmstone-500">Open a truck to record its driver and loaded weight, then dispatch it. Each truck is one BKT.</p>
+            <p className="text-[12px] text-warmstone-500">Open a truck to record its fiches, origin, driver and loaded weight, then dispatch it. Each truck is one BKT.</p>
           </div>
         )}
         <FilterBar>

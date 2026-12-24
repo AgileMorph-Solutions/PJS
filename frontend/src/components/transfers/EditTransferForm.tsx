@@ -76,7 +76,8 @@ export function EditTransferForm({ t, saving, error, onSave, onCancel }: {
           <Field label="Date" hint="Stays in the year of the BKT number.">
             <DateInput value={d.transferDate} onChange={(v) => setD({ ...d, transferDate: v })} className={inputClass} />
           </Field>
-          <TransferOriginField id="edit-origin" value={d.origin} onChange={(v) => setD({ ...d, origin: v })} />
+          {/* Before the truck leaves, its origin is on step 1 of the dispatch form, and only there (user, 24 Dec 2026). */}
+          {left && <TransferOriginField id="edit-origin" value={d.origin} onChange={(v) => setD({ ...d, origin: v })} />}
           <div className="lg:col-span-2">{box("remarks", "Remarks")}</div>
         </div>
 

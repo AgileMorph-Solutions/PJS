@@ -28,13 +28,17 @@ export function useTransferDocuments(transferId: string | undefined, enabled: bo
     return () => { alive = false; };
   }, [transferId, enabled, loadCount]);
 
+  /** Answers with the fiches as they are now, or null when it failed (the error is then in `errors`). */
   const run = useCallback(async (kind: TransferDocumentKind, what: Exclude<FicheBusy, null>, call: () => Promise<TransferDocumentsView>) => {
     setBusy((b) => ({ ...b, [kind]: what }));
     setErrors((e) => ({ ...e, [kind]: null }));
     try {
-      setView(await call());
+      const now = await call();
+      setView(now);
+      return now;
     } catch (e) {
       setErrors((x) => ({ ...x, [kind]: { message: messageOf(e), retry: retryFor(e, what) } }));
+      return null;
     } finally {
       setBusy((b) => ({ ...b, [kind]: null }));
       setProgress((p) => ({ ...p, [kind]: null }));
@@ -42,12 +46,12 @@ export function useTransferDocuments(transferId: string | undefined, enabled: bo
   }, []);
 
   const upload = useCallback(async (kind: TransferDocumentKind, file: File) => {
-    if (!transferId) return;
+    if (!transferId) return null;
     lastFile.current[kind] = file;
     const wrongType = ficheFileProblem(file);
-    if (wrongType) { setErrors((e) => ({ ...e, [kind]: { message: wrongType, retry: null } })); return; }
+    if (wrongType) { setErrors((e) => ({ ...e, [kind]: { message: wrongType, retry: null } })); return null; }
     const at = (p: FicheProgress) => setProgress((x) => ({ ...x, [kind]: p }));
-    await run(kind, "upload", async () => {
+    return run(kind, "upload", async () => {
       at({ phase: "preparing" });
       const { blob, name } = await prepareFicheFile(file);
       at({ phase: "sending", sent: 0 });
@@ -55,17 +59,23 @@ export function useTransferDocuments(transferId: string | undefined, enabled: bo
     });
   }, [transferId, run]);
 
-  const reread = useCallback((kind: TransferDocumentKind) => (transferId ? run(kind, "read", () => api.rereadTransferDocument(transferId, kind)) : Promise.resolve()), [transferId, run]);
+  const reread = useCallback((kind: TransferDocumentKind) => (transferId ? run(kind, "read", () => api.rereadTransferDocument(transferId, kind)) : Promise.resolve(null)), [transferId, run]);
+
+  /** Its number typed by hand. The server's refusal is thrown, for the box it is about to show. */
+  const saveNumber = useCallback(async (kind: TransferDocumentKind, number: string) => {
+    if (transferId) setView(await api.saveTransferFicheNumber(transferId, kind, number));
+  }, [transferId]);
 
   /** Does again what failed for this kind: the same file, or the same read. */
-  const retry = useCallback((kind: TransferDocumentKind) => {
+  const retry = useCallback(async (kind: TransferDocumentKind) => {
     const e = errors[kind];
-    if (e?.retry === "upload" && lastFile.current[kind]) return void upload(kind, lastFile.current[kind]!);
-    if (e?.retry === "read") return void reread(kind);
+    if (e?.retry === "upload" && lastFile.current[kind]) return upload(kind, lastFile.current[kind]!);
+    if (e?.retry === "read") return reread(kind);
+    return null;
   }, [errors, upload, reread]);
 
   return {
-    view, loaded: view !== null, loadError, busy, progress, errors, upload, reread, retry,
+    view, loaded: view !== null, loadError, busy, progress, errors, upload, reread, retry, saveNumber,
     reload: () => { setLoadError(null); setLoadCount((n) => n + 1); },
     dismissError: (kind: TransferDocumentKind) => setErrors((e) => ({ ...e, [kind]: null })),
   };

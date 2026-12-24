@@ -225,8 +225,7 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
             {stage.id === FICHE_STAGE && receipt.transfer && canEdit && (
               <div className="mb-4">
                 <TransferDocumentsCard
-                  docs={transferDocs} canEdit={canEdit}
-                  fileUrl={(kind, v) => api.transferDocumentFileUrl(receipt.transfer!.transferId, kind, v)}
+                  key={receipt.transfer.transferId} transferId={receipt.transfer.transferId} docs={transferDocs} canEdit={canEdit}
                 />
               </div>
             )}

@@ -6,8 +6,8 @@ import { TransferLotLink, TransferPanel, type ActionError } from "../../componen
 import { useTracking, useTransfers } from "../../state/TrackingContext";
 import { useSite, useSites } from "../../state/SiteContext";
 import { useCanEditDirectly, useMe } from "../../state/AuthContext";
-import { EditTransferForm } from "../../components/transfers/EditTransferForm";
 import { TransferDocumentsCard } from "../../components/transfers/TransferDocumentsCard";
+import { EditTransferForm } from "../../components/transfers/EditTransferForm";
 import { useTransferDocuments } from "../../state/useTransferDocuments";
 import { Button } from "../../components/ui/Button";
 import { api, ApiError } from "../../repository/api";
@@ -86,12 +86,14 @@ export function TransferDetailPage() {
     );
   }
 
+  const canCorrect = canCorrectRecords(role) && (role === "admin" || t.fromWarehouse === site.warehouseName);
+
   return (
     <div className="space-y-5">
       {back}
       <PageHeader
         kicker={`${site.label} · ${site.sublabel}`} title={t.id} lede={`${t.fromWarehouse} → ${transferDestinationLabel(t)} · ${formatDate(t.transferDate)}${t.remarks ? ` · ${t.remarks}` : ""}`}
-        actions={canCorrectRecords(role) && (role === "admin" || t.fromWarehouse === site.warehouseName) && !editing ? <Button variant="secondary" icon="edit" onClick={() => { setError(null); setEditing(true); }}>Edit BKT</Button> : undefined}
+        actions={canCorrect && !editing ? <Button variant="secondary" icon="edit" onClick={() => { setError(null); setEditing(true); }}>Edit BKT</Button> : undefined}
       />
       {editing && (
         <EditTransferForm
@@ -100,15 +102,18 @@ export function TransferDetailPage() {
           onSave={async (p) => { const ok = await run(() => api.editTransfer(t.id, p)); if (ok) setEditing(false); return ok; }}
         />
       )}
+      {/* Before the truck leaves, the fiches are on the dispatch form itself. */}
+      {editing && t.status !== "requested" && <TransferDocumentsCard transferId={t.id} docs={docs} canEdit={canEdit} />}
       <TransferPanel
-        key={t.id} t={t} siteWarehouse={site.warehouseName} canEdit={canEdit} canSend={siteTypeOf(masters.warehouses, masters.aliases, site.warehouseName) === "UNIT"} saving={saving} lotLink={lotLink} qualityOf={qualityOf}
-        onDispatch={(p) => run(() => api.dispatchTransfer(t.id, p))}
+        key={t.id} t={t} siteWarehouse={site.warehouseName} canEdit={canEdit} canSend={siteTypeOf(masters.warehouses, masters.aliases, site.warehouseName) === "UNIT"} saving={saving} docs={docs} canCorrect={canCorrect} lotLink={lotLink} qualityOf={qualityOf}
+        // The fiche numbers are saved with the truck, so the fiches are read again for the locked form that takes its place;
+        // its "Truck dispatched" is at the top, away from the button just pressed.
+        onDispatch={async (p) => { const ok = await run(() => api.dispatchTransfer(t.id, p)); if (ok) { docs.reload(); window.scrollTo({ top: 0, behavior: "smooth" }); } return ok; }}
         receiveHref={`/${site.slug}/receipts/from-unit`}
         receptionHref={(rid) => `/${site.slug}/receipts/${encodeURIComponent(rid)}`}
         // A refusal shows by the box or button it is about, and goes once the form is changed.
         error={error} onEdit={() => setError(null)}
       />
-      <TransferDocumentsCard docs={docs} canEdit={canEdit && !site.all} fileUrl={(kind, v) => api.transferDocumentFileUrl(t.id, kind, v)} />
     </div>
   );
 }
