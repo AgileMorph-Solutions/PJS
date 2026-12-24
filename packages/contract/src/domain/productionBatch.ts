@@ -7,7 +7,7 @@
  */
 import type { ReceiptRecord, TransferLot, TransferRequest } from "../types/receipt.js";
 import { GRN_QUANTITY_LABEL } from "./receiptStatus.js";
-import { isGrnComplete } from "./recordLock.js";
+import { isGrnWeightRecorded } from "./recordLock.js";
 import { parseQty } from "./receiptMath.js";
 import { lineNetAtArrival } from "./transfers.js";
 import { dryingPhase, isOpenRound } from "./sunDrying.js";
@@ -320,9 +320,10 @@ export function splitBinCodes(raw: string | undefined): string[] {
 }
 
 /**
- * A Lot is in its Bin's stock once reception is finished for it: quality passed and the GRN complete (quantity and price,
- * the rule that locks the record, recordLock.ts). An imported receipt only needs a GRN row: its sheet had no GRN quantity
- * column, the same exception deriveStatus makes.
+ * A Lot is in its Bin's stock once quality passed and its GRN weight is recorded. The price isn't waited for (user, 24 Dec
+ * 2026: the Bin must show in production once the GRN is done, not after every reception step): it is entered by someone else,
+ * often later, and only closes the record (recordLock.ts). An imported receipt only needs a GRN row: its sheet had no GRN
+ * quantity column, the same exception deriveStatus makes.
  *
  * Until 22 Nov 2026 a Lot also had to be marked "Ready for production" and have its drying answered, Lot by Lot. Those
  * questions moved to the Bin (Sameer, 18 Nov 2026: once the Bin is created the Lot is gone; drying and transfers go from
@@ -330,10 +331,12 @@ export function splitBinCodes(raw: string | undefined): string[] {
  * a BKT per Lot ("Yes — transfers out") left this site and is counted where it arrived (arrivedLots); a Lot dried per Lot
  * is counted where its drying left it (driedReturn, below).
  */
-function procurementComplete(r: ReceiptRecord): boolean {
-  if (r.branches["n-qfs"] !== "pass") return false;
-  return r.source === "imported" ? Boolean(r.stageData["n-grn"]) : isGrnComplete(r.stageData, !r.transfer);
+function inBinStock(r: ReceiptRecord): boolean {
+  return r.branches["n-qfs"] === "pass" && grnRecorded(r);
 }
+
+const grnRecorded = (r: Pick<ReceiptRecord, "source" | "stageData">) =>
+  r.source === "imported" ? Boolean(r.stageData["n-grn"]) : isGrnWeightRecorded(r.stageData);
 
 /** What of one Lot has left its site on BKTs: kg dispatched, and whether a piece went with no weight on its line. */
 export interface LotSent { kg: number; unknown: boolean }
@@ -458,10 +461,10 @@ export function binsOfLot(r: Pick<ReceiptRecord, "stageData" | "binNo">, rounds:
 
 /**
  * What still stands between a Lot and "Ready for production", in the warehouse's words. Empty means it
- * can be marked. The same facts procurementComplete reads, so a Lot marked ready is one a batch can count.
+ * can be marked. The same facts inBinStock reads, so a Lot marked ready is one a batch can count.
  */
 export function productionReadinessGaps(
-  r: Pick<ReceiptRecord, "branches" | "stageData" | "binNo" | "source" | "transfer">,
+  r: Pick<ReceiptRecord, "branches" | "stageData" | "binNo" | "source">,
   /** This Lot's drying rounds: sun drying done in the app records what came back there, not on the Drying step. */
   rounds: readonly DryingRoundFacts[] = [],
 ): string[] {
@@ -470,7 +473,7 @@ export function productionReadinessGaps(
   return [
     r.branches["n-qfs"] !== "pass" && "pass Quality",
     binsOfLot(r, rounds).length === 0 && "allocate a Bin",
-    !(r.source === "imported" ? Boolean(r.stageData["n-grn"]) : isGrnComplete(r.stageData, !r.transfer)) && (r.transfer ? "complete the GRN (quantity)" : "complete the GRN (quantity and price)"),
+    !grnRecorded(r) && "record the GRN weight",
     !drying && r.branches["n-drying"] !== "none" && "answer the Drying step",
     !dried && "record the dried quantity returned to a Bin",
   ].filter((gap): gap is string => Boolean(gap));
@@ -495,7 +498,7 @@ export function keptLotsByBin(receipts: ReceiptRecord[]): Map<string, number> {
  * The stock of each warehouse bin, worked out from the procurement receipts — never stored, so it
  * can't drift from the Lots it is made of.
  *
- * - Only Lots whose procurement is finished (procurementComplete above) are in a bin at all; rejected and
+ * - Only Lots that passed quality and have their GRN weight (inBinStock above) are in a bin at all; rejected and
  *   transferred-out trucks never are.
  * - The quantity is the GRN Weight: the quantity officially recognised into stock (recordLock.ts).
  *   Net, GRN and Paid are kept apart on purpose (client, Oct 2026), so Net is never substituted.
@@ -538,7 +541,7 @@ export function warehouseBinStock(
   };
 
   for (const r of receipts) {
-    if (!procurementComplete(r)) continue;
+    if (!inBinStock(r)) continue;
 
     const base = {
       receiptId: r.id,

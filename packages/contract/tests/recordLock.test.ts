@@ -1,5 +1,6 @@
+import { stageGate } from "../src/domain/phaseGate";
 import { describe, it, expect } from "vitest";
-import { isGrnComplete, LOCKED_STAGES, LOCKED_DECISIONS } from "../src/domain/recordLock";
+import { isGrnComplete, isGrnWeightRecorded, isWaitingForPrice, LOCKED_STAGES, LOCKED_DECISIONS } from "../src/domain/recordLock";
 import { autoFill, isAutoField } from "../src/data/autoFields";
 import { MODULE_STAGES, MODULE_STATUSES, moduleOfStage, RECEPTION_STAGES, OFFLOADING_STAGES } from "../src/data/modules";
 import { ALL_STATUSES } from "../src/domain/receiptStatus";
@@ -61,5 +62,27 @@ describe("dates that fill themselves", () => {
     expect(autoFill("n-qfs", { KOR: "47" }, undefined, ctx)).toEqual({});
     expect(isAutoField("n-gate", "DATE OF ARRIVAL")).toBe(true);
     expect(isAutoField("n-gate", "VEHICLE NO.")).toBe(false);
+  });
+});
+
+describe("a GRN weight with no price yet (24 Dec 2026)", () => {
+  const weighed = { "n-grn": { [GRN_QUANTITY_LABEL]: "30000" } };
+  it("puts the Lot in stock and leaves the record open for its price", () => {
+    expect(isGrnWeightRecorded(weighed)).toBe(true);
+    expect(isGrnComplete(weighed)).toBe(false);
+  });
+  it("is what waits for Price Approval: not a truck with its price, a refused one, or one from the Unit warehouse", () => {
+    const pass = { "n-qfs": "pass" };
+    expect(isWaitingForPrice({ stageData: weighed, branches: pass })).toBe(true);
+    expect(isWaitingForPrice({ stageData: { "n-grn": { ...weighed["n-grn"], PRICE: "470" } }, branches: pass })).toBe(false);
+    expect(isWaitingForPrice({ stageData: {}, branches: pass })).toBe(false);
+    expect(isWaitingForPrice({ stageData: weighed, branches: { "n-qfs": "fail" } })).toBe(false);
+    expect(isWaitingForPrice({ stageData: weighed, branches: pass, transfer: {} })).toBe(false);
+  });
+  it("opens the Lot's last question (ready for production), while the steps that close the record's books still wait", () => {
+    const r = { stageData: weighed, branches: { "n-qfs": "pass" } };
+    expect(stageGate(r, "n-xferdec").open).toBe(true);
+    expect(stageGate(r, "n-stock").open).toBe(false);
+    expect(stageGate({ stageData: {}, branches: {} }, "n-xferdec").message).toMatch(/GRN weight is recorded/);
   });
 });

@@ -112,14 +112,13 @@ export function NewProductionRunPage() {
           <div className="px-5 pt-4 pb-3">
             <CardTitle>Warehouse bins</CardTitle>
             <p className="text-[12px] text-warmstone-500 mt-0.5">
-              Bins holding Lots whose procurement is complete: quality passed, GRN quantity and price recorded, drying answered
-              and marked "Ready for production". Stock is the Lots' GRN weight; a Lot that came on a transfer (BKT) counts in the
-              bin it was unloaded into, at the net weighed on arrival.
+              Bins holding Lots that passed quality and have their GRN weight. Stock is that GRN weight; a Lot that came on a
+              transfer (BKT) counts in the bin it was unloaded into, at the net weighed on arrival.
             </p>
           </div>
           {loadError && <p role="alert" className="px-5 pb-4 text-[13px] text-danger-700">{loadError}</p>}
           {!loading && bins.length === 0 && (
-            <p className="px-5 pb-5 text-[13px] text-warmstone-500">No bin at the factory holds completed procurement stock yet.</p>
+            <p className="px-5 pb-5 text-[13px] text-warmstone-500">No bin at the factory holds a Lot with its GRN weight yet.</p>
           )}
           {bins.length > 0 && (
             <div className="px-5 pb-5">

@@ -285,7 +285,7 @@ describe("RCN moves one way: Unit to Central", () => {
   });
 
   it("a Lot can only be marked ready once nothing is open, and says what is missing", async () => {
-    await expect(setBranch(await centralLot(false), "n-xferdec", "production")).rejects.toThrow(/allocate a Bin, complete the GRN .*, answer the Drying step/);
+    await expect(setBranch(await centralLot(false), "n-xferdec", "production")).rejects.toThrow(/allocate a Bin, record the GRN weight, answer the Drying step/);
     const ready = await setBranch(await centralLot(), "n-xferdec", "production");
     expect(ready.status).toBe("ready_for_production");
   });
