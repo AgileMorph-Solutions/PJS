@@ -91,6 +91,29 @@ export function useSubmissionDraft(receipt: ReceiptRecord | undefined, role: Rol
 
 export type SubmissionDraft = ReturnType<typeof useSubmissionDraft>;
 
+/**
+ * What a stage card needs from whichever draft someone types into instead of saving field by field: the QFS Officer's form
+ * (useSubmissionDraft) or Price Approval's correction (useCorrectionDraft).
+ */
+export interface StageDraft {
+  /** Whether this stage is typed into the draft rather than shown as recorded. */
+  covers: (stageId: string) => boolean;
+  /** The truck with the draft's values on it, and what is calculated from them. */
+  values: Record<string, Record<string, string>>;
+  derived: Record<string, Record<string, string>>;
+  setField: (stageId: string, label: string, value: string) => void;
+  /** The fields of a stage open to typing. */
+  editableIn: (stageId: string) => string[];
+  /** The note under each field, by label. */
+  notesFor: (stageId: string, labels: readonly string[]) => Record<string, string>;
+}
+
+/** The QFS Officer's form as a stage card reads it. */
+export const formStageDraft = (draft: SubmissionDraft): StageDraft => ({
+  covers: draft.covers, values: draft.values, derived: draft.derived, setField: draft.setField, editableIn: draft.editableIn,
+  notesFor: (stageId, labels) => submissionNotes(draft, stageId, labels),
+});
+
 const SUBMISSION_STATUS: Record<string, string> = { submitted: "waiting for approval", approved: "approved", rejected: "rejected" };
 
 /**

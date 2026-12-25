@@ -258,8 +258,11 @@ export interface FieldChangeRecord {
   /** For an approved form, who approved it. Null otherwise, and on approval rows logged before the submitter was linked
    * (those name the approver in `by`, the only person on record). */
   approvedBy: string | null;
-  /** direct edit, applied from an approved submission, or written by a workbook upload */
-  via: "direct" | "approval" | "import";
+  /** direct edit, applied from an approved submission, applied from Price Approval's approved correction (contract
+   * domain/receptionCorrection.ts; stored as "approval", told apart by its submission), or written by a workbook upload */
+  via: "direct" | "approval" | "correction" | "import";
+  /** Why the value was changed: a correction's message. Null for every other change. */
+  reason: string | null;
 }
 
 /** One line of a warehouse's Logs page: a field change, with the truck it was made on. */

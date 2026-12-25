@@ -5,6 +5,7 @@ import { getReceipt } from "../services/receipts.js";
 import {
   submitForm, listSubmissions, approveSubmission, rejectSubmission, submissionWarehouse,
 } from "../services/submissions.js";
+import { requestCorrection } from "../services/receptionCorrections.js";
 
 export async function submissionRoutes(app: FastifyInstance) {
   const reviewers = { preHandler: requireRole("admin", "warehouse_incharge") };
@@ -18,6 +19,16 @@ export async function submissionRoutes(app: FastifyInstance) {
     await assertWarehouseAccess(req, receipt.warehouse);
     const { values } = (req.body ?? {}) as { values?: unknown };
     return reply.code(201).send(await submitForm(user, id, values));
+  });
+
+  /** Price Approval sends corrected reception details, with the reason, for the Warehouse Incharge of the truck's warehouse. */
+  app.post("/api/receipts/:id/corrections", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const receipt = await getReceipt(id);
+    if (!receipt) return reply.code(404).send({ error: `Receipt ${id} not found` });
+    await assertWarehouseAccess(req, receipt.warehouse);
+    const { values, message } = (req.body ?? {}) as { values?: unknown; message?: unknown };
+    return reply.code(201).send(await requestCorrection(currentUser(req), id, values, message));
   });
 
   /** Reviewers see their warehouse's submissions; submitters only ever see their own. */

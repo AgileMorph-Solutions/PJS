@@ -12,7 +12,7 @@ import { YARD_DRYING_STAGE } from "@anagroci/contract/domain/warehouseActivitySt
 import { passBlocked } from "@anagroci/contract/domain/phaseGate";
 import { FINALISED_WHEN_LABEL } from "@anagroci/contract/domain/binFinalise";
 import { dryingPhase } from "@anagroci/contract/domain/sunDrying";
-import { canSeeField, canSetPrice, whoChangesRecorded } from "@anagroci/contract/data/roles";
+import { canSeeField, canSetPrice } from "@anagroci/contract/data/roles";
 import { dispatchedNotes, hiddenOnRecord, stageDifferences, TRANSFER_STAGE_TITLES } from "@anagroci/contract/domain/transferReception";
 import { TransferDifferences } from "./TransferDifferences";
 import { api } from "../../repository/api";
@@ -30,8 +30,6 @@ import { originFieldProps } from "./originPicker";
 import { arrivalFieldChoices } from "./arrivalPickers";
 import { otherActivityChoices, stockFieldChoices, warehouseFieldChoices } from "./warehousePicker";
 import type { StageCardsContext } from "./useStageCards";
-
-const SUBMISSION_STATUS: Record<string, string> = { submitted: "waiting for approval", approved: "approved", rejected: "rejected" };
 
 interface Props {
   receipt: ReceiptRecord;
@@ -52,7 +50,7 @@ interface Props {
  * draw their stages with it, so a stage looks and behaves the same wherever it is filled in.
  */
 export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open, onToggle, readOnly = false }: Props) {
-  const { tracking, me, canEdit: mayEdit, rules, derived: savedDerived, links, refetchLinks, dryTypes, binOptions, storeNames, fiche, transferDocs, ficheField, plan, siteType, changesByStage, straightToProduction, submission } = ctx;
+  const { tracking, me, canEdit: mayEdit, rules, derived: savedDerived, links, refetchLinks, dryTypes, binOptions, storeNames, fiche, transferDocs, ficheField, plan, siteType, changesByStage, straightToProduction, draft } = ctx;
   const { setBranch, flushStage, masters, refresh, refreshMasters } = tracking;
   const canEdit = mayEdit && !readOnly;
   const [finaliseBusy, setFinaliseBusy] = useState(false);
@@ -68,18 +66,18 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
   const differences = receipt.transfer ? stageDifferences({ ...receipt, transfer: receipt.transfer }, stage.id) : [];
   const branchOptions = decisionBranchesFor(stage.id, siteType);
   const chosen = receipt.branches[stage.id];
-  // A QFS Officer types their form's fields here, into a draft submitted for approval, never saved one by
-  // one: the card reads their draft (or what they submitted) over the truck's values, and KOR follows what they type.
-  const mine = !canEdit && submission.covers(stage.id);
-  const values = mine ? submission.values[stage.id] ?? {} : rules.valuesOf(stage.id);
-  const derived = mine ? submission.derived : savedDerived;
+  // A QFS Officer types their form's fields here, and Price Approval a correction, into a draft sent for approval, never saved
+  // one by one: the card reads the draft (or what was sent) over the truck's values, and what is calculated follows it.
+  const mine = !canEdit && draft.covers(stage.id);
+  const values = mine ? draft.values[stage.id] ?? {} : rules.valuesOf(stage.id);
+  const derived = mine ? draft.derived : savedDerived;
   // The form shows the fiche number being typed; everything else about the step goes by what is recorded.
   const holdsFiche = canEdit && stage.id === FICHE_STAGE;
   const formValues = holdsFiche ? { ...values, FICHE: ficheField.value } : values;
   const saveStep = () => (holdsFiche ? ficheField.commit() : Promise.resolve()).then(() => flushStage(receipt.id, stage.id));
   // Why Pass can't be chosen yet: from the truck for the Incharge, from what the QFS Officer has typed for them — the same
   // message, so the person measuring sees what the decision still waits for, and it clears as they fill it in (23 Nov 2026).
-  const passReason = mine ? passBlocked(submission.values) : rules.passBlocked;
+  const passReason = mine ? passBlocked(draft.values) : rules.passBlocked;
   // The yard drying card is the drying panel, not these fields: an older "No" left it present but empty, never "not filled in".
   const blank = done && stage.id !== YARD_DRYING_STAGE && isStageBlank(values);
   // What this person is shown of the step: the same list the form gets, so the tick only waits for fields they can see.
@@ -97,7 +95,7 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
   // Bin Number is a dropdown of this site's Bins: one Bin per Lot, and a Bin that already holds Lots stays in the list.
   const binWarning = stage.id === "n-bin" ? binFieldWarning(receipt.stageData["n-bin"]?.["Bin Number"], binOptions, storeNames) : undefined;
   const onFieldChange = (fieldName: string, value: string) => {
-    if (mine) return submission.setField(stage.id, fieldName, value);
+    if (mine) return draft.setField(stage.id, fieldName, value);
     // Held until its number is known to be free (useFicheField), then saved like the rest.
     if (stage.id === FICHE_STAGE && fieldName === "FICHE") return ficheField.change(value);
     rules.change(stage.id, fieldName, value);
@@ -108,16 +106,9 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
     const after = { ...before, [stage.id]: { ...before[stage.id], [fieldName]: value } };
     for (const [label, v] of Object.entries(followingTotals(before, after)[stage.id] ?? {})) rules.change(stage.id, label, v);
   };
-  // Once submitted, the person's own values say what they are waiting for; everything else reads as everyone sees it.
-  // A value already recorded on their form is locked, and says whom to ask (contract whoChangesRecorded).
-  const sentNotes = mine
-    ? Object.fromEntries(stage.fields.flatMap((f) => {
-      const st = submission.sentStatus(stage.id, f.n);
-      const sent = st ? `Sent by you · ${SUBMISSION_STATUS[st] ?? st}.` : "";
-      if (submission.lockedForMe(stage.id, f.n)) return [[f.n, `${sent || "Recorded."} Only ${whoChangesRecorded(stage.id, f.n)} can change it: ask them if it needs correcting.`]];
-      return sent ? [[f.n, sent]] : [];
-    }))
-    : undefined;
+  // The draft's own notes: what a QFS Officer's sent values wait for and whom to ask about a recorded one, or beside a
+  // corrected field what is recorded now. Everything else reads as everyone sees it.
+  const sentNotes = mine ? draft.notesFor(stage.id, stage.fields.map((f) => f.n)) : undefined;
   const yardBin = [...(links?.dryingBatches ?? [])].filter((b) => b.source === "entered" && dryingPhase(b.status) === "passed" && b.destinationBinNo).sort((a, b) => a.sn - b.sn).at(-1)?.destinationBinNo ?? undefined;
 
   const transferFiche = receipt.transfer ? transferDocs.view?.documents.find((d) => d.kind === "transfer")?.ficheNumber : undefined;
@@ -277,7 +268,7 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
               onFieldChange={onFieldChange}
               onFieldBlur={mine ? undefined : () => void saveStep()}
               readOnly={!canEdit || (Boolean(receipt.lockedAt) && LOCKED_STAGES.has(stage.id)) || (stage.id === "n-bin" && (binFinalised || !receipt.lotNo))}
-              editable={mine ? submission.editableIn(stage.id) : undefined}
+              editable={mine ? draft.editableIn(stage.id) : undefined}
               notes={transferNotes || sentNotes ? { ...transferNotes, ...sentNotes } : undefined}
               hidden={hiddenFields}
             />

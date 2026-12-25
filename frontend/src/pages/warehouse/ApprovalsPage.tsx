@@ -7,6 +7,7 @@ import { SubmissionReview } from "../../components/SubmissionReview";
 import { QualityApprovalCard } from "../../components/quality/QualityApprovalCard";
 import { QualitySectionTag } from "../../components/quality/QualitySectionTag";
 import { formSubmissionSection } from "@anagroci/contract/domain/qualityChecks";
+import { isCorrection } from "@anagroci/contract/domain/receptionCorrection";
 import { ProductionApprovalCard } from "../../components/production/ProductionApprovalCard";
 import { useTracking } from "../../state/TrackingContext";
 import { usePendingApprovals } from "../../state/PendingApprovals";
@@ -40,7 +41,7 @@ export function ApprovalsPage() {
   );
 }
 
-/** Procurement's two queues: Branch Manager / QFS submissions on a truck, and requests for a new supplier. */
+/** Procurement's queues: QFS submissions and Price Approval's corrections on a truck, quality checks, and requests for a new supplier. */
 function ProcurementApprovals() {
   const { receipts, masters } = useTracking();
   const sites = useSites();
@@ -56,8 +57,10 @@ function ProcurementApprovals() {
           const slug = siteSlugFor(sites, masters, s.warehouse);
           return (
             <div key={s.id} className="bg-white border border-warmstone-200 rounded-2xl shadow-xs p-5 space-y-3">
-              {/* Which section the form is from, as the QFS Officer's list names it (26 Nov 2026). */}
-              <QualitySectionTag section={formSubmissionSection(Object.keys(s.values), Boolean(receipt?.transfer))} />
+              {/* Which section the form is from, as the QFS Officer's list names it (26 Nov 2026); a correction is Price Approval's. */}
+              {isCorrection(s.formId)
+                ? <Pill tone="decision" label="Reception correction" />
+                : <QualitySectionTag section={formSubmissionSection(Object.keys(s.values), Boolean(receipt?.transfer))} />}
               <Link to={`/${slug}/receipts/${s.receiptId}`} className="text-[13px] font-bold text-brand-700 hover:text-brand-800">
                 {receipt?.lotNo ? `Lot ${receipt.lotNo} · ` : ""}{s.receiptId}
               </Link>

@@ -19,9 +19,20 @@ const fieldOf = (c: FieldChangeRecord): StageField | undefined => STAGES.get(c.s
 export const VIA: Record<FieldChangeRecord["via"] | "system", { label: string; tone: string }> = {
   direct: { label: "Edited", tone: "system" },
   approval: { label: "Approved form", tone: "decision" },
+  correction: { label: "Approved correction", tone: "decision" },
   import: { label: "Upload", tone: "term" },
   system: { label: "System", tone: "system" },
 };
+
+/** How a change was saved, and for a correction why (Price Approval's reason). Shared with the Logs page. */
+export function ViaCell({ via, reason }: { via: keyof typeof VIA; reason?: string | null }) {
+  return (
+    <span className="block max-w-xs">
+      <Pill tone={VIA[via]?.tone ?? "system"} label={VIA[via]?.label ?? via} />
+      {reason && <span className="mt-0.5 block whitespace-normal text-[12px] text-warmstone-500">{reason}</span>}
+    </span>
+  );
+}
 
 /** Dates are stored ISO; show them the one way the app shows dates. Empty means the field was blank. */
 /** How a changed value reads: a date, a date and time, or money as on a bill ("CFA 19,158,140"). */
@@ -56,7 +67,7 @@ const checkOf = (c: Change) => checkValue(c.stageId, c.label, c.newValue ?? "");
  * viewer's role may not see (price and amount for the Warehouse Incharge) are already removed from the response there.
  */
 export function FieldHistory({ changes, loading, error, truckHref }: Props) {
-  const search = useTableSearch(changes, (c) => [c.label, STAGES.get(c.stageId)?.title, c.by, c.oldValue, c.newValue, c.receiptId, c.vehicleNo]);
+  const search = useTableSearch(changes, (c) => [c.label, STAGES.get(c.stageId)?.title, c.by, c.oldValue, c.newValue, c.receiptId, c.vehicleNo, c.reason]);
 
   const columns: Column<Change>[] = useMemo(() => [
     ...(truckHref ? [{
@@ -108,7 +119,7 @@ export function FieldHistory({ changes, loading, error, truckHref }: Props) {
     },
     {
       label: "How", nowrap: true, filter: { value: (c) => VIA[c.via]?.label ?? c.via, kind: "select" },
-      render: (c) => <Pill tone={VIA[c.via]?.tone ?? "system"} label={VIA[c.via]?.label ?? c.via} />,
+      render: (c) => <ViaCell via={c.via} reason={c.reason} />,
     },
     {
       label: "Check", filter: { value: (c) => { const i = checkOf(c); return i ? WARNED.label : "Within the rules"; }, kind: "select" },

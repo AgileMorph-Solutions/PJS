@@ -65,6 +65,8 @@ const ALLOWED: Partial<Record<Role, Rule[]>> = {
     ...READ_RECEIPTS,
     ...WAREHOUSE_FEEDS,
     { method: "PUT", path: /^\/api\/receipts\/[^/]+\/price$/ },
+    // A correction to the reception details, which the Warehouse Incharge approves (25 Dec 2026, services/receptionCorrections.ts).
+    { method: "POST", path: /^\/api\/receipts\/[^/]+\/corrections$/ },
   ],
   qfs_officer: [
     ...SIGN_IN,

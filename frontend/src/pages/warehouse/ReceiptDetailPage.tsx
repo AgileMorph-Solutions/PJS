@@ -4,6 +4,7 @@ import { useTracking, useOneReceiptPlanInfo } from "../../state/TrackingContext"
 import { useSite } from "../../state/SiteContext";
 import { useSubmissions } from "../../state/userManagement";
 import { SubmissionCard } from "../../components/SubmissionCard";
+import { CorrectionCard } from "../../components/receipt/CorrectionCard";
 import { SubmissionReview } from "../../components/SubmissionReview";
 import { deriveStatus, getStageProgress } from "../../domain/receiptStatus";
 import { stageForSite } from "../../domain/decisions";
@@ -285,6 +286,8 @@ export function ReceiptDetailPage() {
       {tab === "stages" && (
         <div className="space-y-4 max-w-4xl">
           {!canEdit && <SubmissionCard submission={ctx.submission} fromTransfer={Boolean(receipt.transfer)} />}
+          {/* Price Approval's correction to the reception details, approved by the Warehouse Incharge (25 Dec 2026). */}
+          {!canEdit && <CorrectionCard correction={ctx.correction} />}
           {pendingDecision && canEdit && (
             <div className="flex items-center gap-3 px-4 py-3 rounded-xl bg-ambernut-50 border border-ambernut-200 text-[13px] text-ambernut-900">
               <span className="material-symbols-outlined text-[18px]">flag</span>

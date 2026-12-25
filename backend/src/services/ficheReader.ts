@@ -13,8 +13,9 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaJSONSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/beta/json-schema";
 import type { FicheReading } from "@anagroci/contract/domain/fiche";
 
-/** The strongest reader of messy handwriting; one fiche is one image, so a read costs about a cent. */
-export const FICHE_READER_MODEL = "claude-opus-5-5";
+/** Claude Sonnet 5.6 (user, 25 Dec 2026: moved from Opus 5.5): half Opus's price per token, and a fiche is one image read
+ * into eight short fields. */
+export const FICHE_READER_MODEL = "claude-sonnet-5-6";
 
 /** Why a fiche wasn't read, in words the warehouse can act on. Stored on the document and shown beside it. */
 export class FicheReadError extends Error {}
@@ -100,6 +101,9 @@ export const readFicheWithClaude: FicheReader = async ({ data, mimeType }) => {
     throw e;
   }
   if (response.stop_reason === "refusal") throw new FicheReadError("The fiche reader declined this file. The file is kept; fill in the fields by hand.");
-  if (response.stop_reason === "max_tokens" || !response.parsed_output) throw new FicheReadError("The fiche reader gave no usable answer. The file is kept; try reading it again.");
+  // Sonnet 5.6 stops with "schema_enforcement_failed" on the rare answer that doesn't fit the schema (a stop reason older SDK
+  // typings don't list, hence the string compare): the same "try again" as no answer at all.
+  const stop: string | null = response.stop_reason;
+  if (stop === "max_tokens" || stop === "schema_enforcement_failed" || !response.parsed_output) throw new FicheReadError("The fiche reader gave no usable answer. The file is kept; try reading it again.");
   return { reading: response.parsed_output as FicheReading, model: response.model };
 };
