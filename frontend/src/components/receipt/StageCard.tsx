@@ -23,7 +23,7 @@ import { Button } from "../ui/Button";
 import { DryingPanel } from "./DryingPanel";
 import { FichePanel } from "./FichePanel";
 import { TransferDocumentsCard } from "../transfers/TransferDocumentsCard";
-import { PricePanel } from "./PricePanel";
+import { usePriceField } from "./usePriceField";
 import { StageAuthor } from "./StageAuthor";
 import { binFieldWarning } from "./binPicker";
 import { originFieldProps } from "./originPicker";
@@ -90,12 +90,15 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
   const incomplete = missing.length > 0;
   const gate = rules.gateOf(stage.id);
   const lockedMessage = canEdit && !gate.open ? gate.message : undefined;
+  // Price Approval fills the GRN's PRICE box itself, saved on its own (usePriceField); an Admin edits it like any field.
+  const price = usePriceField(receipt, stage.id === "n-grn" && canSetPrice(me.role) && !canEdit && !mine, gate.open ? undefined : gate.message, refresh);
   const readinessGaps = stage.id === "n-xferdec" && siteType === "CENTRAL" ? productionReadinessGaps(receipt, links?.dryingBatches) : [];
   const binFinalised = (receipt.stageData["n-bin"]?.["Bin allocation date"] ?? "").trim() !== "";
   // Bin Number is a dropdown of this site's Bins: one Bin per Lot, and a Bin that already holds Lots stays in the list.
   const binWarning = stage.id === "n-bin" ? binFieldWarning(receipt.stageData["n-bin"]?.["Bin Number"], binOptions, storeNames) : undefined;
   const onFieldChange = (fieldName: string, value: string) => {
     if (mine) return draft.setField(stage.id, fieldName, value);
+    if (price.active) return fieldName === "PRICE" ? price.change(value) : undefined;
     // Held until its number is known to be free (useFicheField), then saved like the rest.
     if (stage.id === FICHE_STAGE && fieldName === "FICHE") return ficheField.change(value);
     rules.change(stage.id, fieldName, value);
@@ -252,7 +255,7 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
             )}
             <StageForm
               stage={stage}
-              values={formValues}
+              values={price.active ? { ...formValues, PRICE: price.value } : formValues}
               derived={derived[stage.id]}
               suggestions={suggestions}
               choices={{ ...(stage.id === "n-bin" ? { "Bin Number": binOptions } : {}), ...warehouseFieldChoices(stage.id, masters.warehouses), ...stockFieldChoices(stage.id, receipt.warehouse, masters), ...otherActivityChoices(stage.id, binOptions, masters.warehouses), ...arrivalFieldChoices(stage.id, values, masters), ...originFieldProps(stage.id, values, masters.origins).choices }}
@@ -264,12 +267,12 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
                 : holdsFiche && ficheField.warning
                   ? { ...originFieldProps(stage.id, values, masters.origins).warnings, FICHE: ficheField.warning }
                   : originFieldProps(stage.id, values, masters.origins).warnings}
-              errors={holdsFiche && ficheField.error ? { FICHE: ficheField.error } : undefined}
+              errors={holdsFiche && ficheField.error ? { FICHE: ficheField.error } : price.error ? { PRICE: price.error } : undefined}
               onFieldChange={onFieldChange}
-              onFieldBlur={mine ? undefined : () => void saveStep()}
+              onFieldBlur={mine ? undefined : price.active ? () => void price.commit() : () => void saveStep()}
               readOnly={!canEdit || (Boolean(receipt.lockedAt) && LOCKED_STAGES.has(stage.id)) || (stage.id === "n-bin" && (binFinalised || !receipt.lotNo))}
-              editable={mine ? draft.editableIn(stage.id) : undefined}
-              notes={transferNotes || sentNotes ? { ...transferNotes, ...sentNotes } : undefined}
+              editable={mine ? draft.editableIn(stage.id) : price.editable ? ["PRICE"] : undefined}
+              notes={transferNotes || sentNotes || price.note ? { ...transferNotes, ...sentNotes, ...(price.note ? { PRICE: price.note } : {}) } : undefined}
               hidden={hiddenFields}
             />
             {receipt.transfer && <TransferDifferences rows={differences} from={receipt.transfer.fromWarehouse} />}
@@ -287,10 +290,6 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
             <p className="mt-3 text-[12px] text-ambernut-700 font-semibold">
               A Bin can only be allocated once this truck has a Lot Number. The Lot is issued when the truck passes the quality check (QFS).
             </p>
-          )}
-          {/* Price Approval sets the price here directly; an Admin edits it in the form above like any field. */}
-          {stage.id === "n-grn" && canSetPrice(me.role) && !canEdit && (
-            <PricePanel receipt={receipt} waiting={gate.open ? undefined : gate.message} onSaved={() => void refresh()} />
           )}
           {stage.id === "n-bin" && canEdit && !binFinalised && !receipt.lockedAt && Boolean(receipt.lotNo && receipt.stageData["n-bin"]?.["Bin Number"]) && (
             <div className="mt-4 flex flex-wrap items-center gap-3">
