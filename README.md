@@ -141,9 +141,11 @@ a `DEMO_PASSWORD` is present, and an existing username is never reset.
 | `incharge.bouake` | Warehouse Incharge | BOUAKE (Unit) |
 | `manager.bouake` | Branch Manager | BOUAKE (Unit) |
 | `qfs.bouake` | QFS Officer | BOUAKE (Unit) |
-| `incharge.yakro` | Warehouse Incharge | YAKRO FACTORY (Central) |
-| `manager.yakro` | Branch Manager | YAKRO FACTORY (Central) |
-| `qfs.yakro` | QFS Officer | YAKRO FACTORY (Central) |
+| `price.bouake` | Price Approval | BOUAKE (Unit) |
+| `incharge.yakro-factory` | Warehouse Incharge | YAKRO FACTORY (Central) |
+| `manager.yakro-factory` | Branch Manager | YAKRO FACTORY (Central) |
+| `qfs.yakro-factory` | QFS Officer | YAKRO FACTORY (Central) |
+| `price.yakro-factory` | Price Approval | YAKRO FACTORY (Central) |
 
 The password is publicly known — for anything shared or deployed set `SEED_DEMO_USERS=false` and
 create real accounts (first admin via `ADMIN_USERNAME`/`ADMIN_PASSWORD`). See `docs/usermanagement.md`.

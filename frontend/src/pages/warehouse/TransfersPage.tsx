@@ -182,6 +182,7 @@ export function TransfersPage() {
     { label: "BKT", nowrap: true, render: (t) => <span className="font-mono text-[12px]">{t.id}</span> },
     { label: "Date", filter: { value: (t) => t.transferDate, kind: "date" }, nowrap: true, render: (t) => formatDate(t.transferDate) },
     { label: "From → To", filter: { value: (t) => `${t.fromWarehouse} → ${transferDestinationLabel(t)}` }, render: (t) => `${t.fromWarehouse} → ${transferDestinationLabel(t)}` },
+    { label: "Origin", filter: { value: (t) => t.origin, kind: "select" }, render: (t) => t.origin ?? "-" },
     { label: "Truck", nowrap: true, render: (t) => t.truckNo ?? <span className="text-warmstone-400">not sent yet</span> },
     { label: "Lots", render: (t) => <span className="flex flex-col gap-0.5 whitespace-nowrap">{t.lines.map(lineLink)}</span> },
     { label: "From Bin", filter: { value: (t) => loadedFrom(t) }, render: (t) => loadedFrom(t) || "-" },
@@ -263,7 +264,7 @@ export function TransfersPage() {
           {canEdit && (
             <CollapsibleCard title="Step 3 · Put lots on a truck" meta="creates the truck's BKT number">
               <form onSubmit={handleCreate} className="space-y-4 pt-3" noValidate>
-                <div className="grid sm:grid-cols-3 gap-4">
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   <Field label="Date *"><DateInput id="tr-date" required value={date} onChange={setDate} className={inputClass} /></Field>
                   <Field label="To warehouse *" hint={destinations.length ? undefined : "No Central warehouse is available yet: one needs the Central category and an ID code (Masters › Warehouses)."}>
                     <Select required value={to} onChange={(e) => setTo(e.target.value)}>
@@ -311,7 +312,7 @@ export function TransfersPage() {
 
                 <div className="flex items-center gap-3">
                   <Button type="submit" icon="swap_horiz" disabled={saving || !pickedLots.length || !to || lotsBlocked}>Create transfer</Button>
-                  <span className="text-[12px] text-warmstone-500">The BKT number is issued when you create it; the truck is added when it is dispatched.</span>
+                  <span className="text-[12px] text-warmstone-500">The BKT number is issued when you create it; its fiches, origin and truck are added when it is dispatched.</span>
                 </div>
               </form>
             </CollapsibleCard>
@@ -323,7 +324,7 @@ export function TransfersPage() {
         {canSend && (
           <div>
             <h2 className="text-[17px] font-bold text-warmstone-900">Step 4 · Dispatch the truck</h2>
-            <p className="text-[12px] text-warmstone-500">Open a truck to record its driver and loaded weight, then dispatch it. Each truck is one BKT.</p>
+            <p className="text-[12px] text-warmstone-500">Open a truck to record its fiches, origin, driver and loaded weight, then dispatch it. Each truck is one BKT.</p>
           </div>
         )}
         <FilterBar>

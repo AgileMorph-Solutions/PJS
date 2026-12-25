@@ -18,7 +18,7 @@ export interface TransferLineForOrigin {
   binCode: string | null;
   transferLot: { lotNo: string; grossWeightKg: Dec; moisture: Dec; kor: Dec; nutCount: number | null; bins: { bags: number }[] } | null;
   receipt: { lot: { lotNumber: string | null } | null } | null;
-  transfer: { id: string; fromWarehouse: string; truckNo: string | null; transporter: string | null; driver: string | null; driverPhone: string | null; dispatchedAt: Date | null };
+  transfer: { id: string; fromWarehouse: string; truckNo: string | null; transporter: string | null; driver: string | null; driverPhone: string | null; dispatchedAt: Date | null; origin: string | null; dispatchWhReceiptNo: string | null; dispatchedGrossKg: Dec; remarks: string | null };
 }
 
 export function transferOrigin(l: TransferLineForOrigin): TransferOrigin {
@@ -37,6 +37,10 @@ export function transferOrigin(l: TransferLineForOrigin): TransferOrigin {
     driver: l.transfer.driver,
     driverPhone: l.transfer.driverPhone,
     dispatchedAt: l.transfer.dispatchedAt?.toISOString() ?? null,
+    origin: l.transfer.origin,
+    dispatchWhReceiptNo: l.transfer.dispatchWhReceiptNo,
+    dispatchedGrossKg: num(l.transfer.dispatchedGrossKg),
+    remarks: l.transfer.remarks,
     sent: {
       bags: l.bags,
       netKg,

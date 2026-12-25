@@ -12,7 +12,7 @@
 import type { ReceiptRecord } from "../types/receipt.js";
 import { stages } from "../data/stages.js";
 import { computeDerivedFields, derivedRuleFor } from "./receiptMath.js";
-import { isGrnComplete } from "./recordLock.js";
+import { isGrnComplete, isGrnWeightRecorded } from "./recordLock.js";
 import { fieldApplies, isFromTransfer } from "./transferReception.js";
 
 type StageData = ReceiptRecord["stageData"];
@@ -106,8 +106,8 @@ export const PHASES = {
   BIN,
 } as const;
 
-/** What a stage waits for. `pass`: the truck passed quality. `grn`: the GRN is complete (quantity and price). */
-type Need = Phase | "pass" | "grn";
+/** What a stage waits for. `pass`: the truck passed quality. `grn`: the GRN is complete (quantity and price). `grn-weight`: its quantity only. */
+type Need = Phase | "pass" | "grn" | "grn-weight";
 
 /** Stage → the phases that must be complete before it opens. A stage not listed is always open. */
 const OPENS_AFTER: Record<string, readonly Need[]> = {
@@ -123,7 +123,9 @@ const OPENS_AFTER: Record<string, readonly Need[]> = {
   "n-drying": [ARRIVAL, WEIGHT, "pass", UNLOADING],
   "n-otheract": ["grn"],
   "n-ledger": ["grn"],
-  "n-xferdec": ["grn"],
+  // Ready for production, or sent on a truck: what a Lot in its Bin can do, and it is in its Bin from its GRN weight
+  // (productionBatch.ts inBinStock, 24 Dec 2026). The price may still be on its way.
+  "n-xferdec": ["grn-weight"],
 };
 
 export interface StageGate {
@@ -218,16 +220,16 @@ export function stageGate(
         message: `${title} is locked. The truck must pass Quality first.`,
       };
     }
-    if (need === "grn") {
-      if (isGrnComplete(r.stageData, !isFromTransfer(r))) continue;
-      const missing = GRN_FIELDS.filter(
+    if (need === "grn" || need === "grn-weight") {
+      if (need === "grn-weight" ? isGrnWeightRecorded(r.stageData) : isGrnComplete(r.stageData, !isFromTransfer(r))) continue;
+      const missing = (need === "grn-weight" ? GRN_FIELDS.slice(0, 1) : GRN_FIELDS).filter(
         ([s, l]) => fieldApplies(r, s, l) && !(r.stageData[s]?.[l] ?? "").trim(),
       ).map(label);
       return {
         open: false,
         waitingFor: "GRN",
         missing,
-        message: `${title} is locked until the GRN is complete. Missing: ${listOf(missing)}.`,
+        message: `${title} is locked until the GRN ${need === "grn-weight" ? "weight is recorded" : "is complete"}. Missing: ${listOf(missing)}.`,
       };
     }
     const missing = missingFields(r.stageData, phaseFor(need, r));

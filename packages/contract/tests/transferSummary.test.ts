@@ -12,7 +12,7 @@ function bkt(id: string, over: Partial<Omit<TransferRequest, "lines">> & { lines
   })) as TransferLine[];
   const base = {
     id, transferDate: "2026-11-02", fromWarehouse: "BOUAKE", toWarehouse: "YAKRO FACTORY", toStore: null, status: "received", remarks: null,
-    dispatchWhReceiptNo: null, receiveWhReceiptNo: null, truckNo: "T", transporter: null, driver: null, driverPhone: null,
+    origin: null, dispatchWhReceiptNo: null, receiveWhReceiptNo: null, truckNo: "T", transporter: null, driver: null, driverPhone: null,
     dispatchedGrossKg: null, dispatchedAt: "2026-11-02T08:00:00Z", dispatchedBy: null, bagsReceived: null, damagedBags: null, receivedGrossKg: null,
     korReceived: null, moistureReceived: null, nutCountReceived: null, receivedComment: null, receivedLotNoRaw: null, receivedAt: null, receivedBy: null,
     ...over, lines,

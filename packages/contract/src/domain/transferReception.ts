@@ -98,6 +98,7 @@ export function dispatchedNotes(t: TransferOrigin, stageId: string): Record<stri
   const from = `Dispatched from ${t.fromWarehouse}`;
   const s = t.sent;
   const out: Record<string, string> = {};
+  if (stageId === "n-verify" && t.origin) out.ORIGIN = `${from}: ${t.origin}`;
   if (stageId === "n-qfs") {
     if (s.moisture !== null) out["Sample moisture (%)"] = `${from}: ${fmtNum(s.moisture)} %`;
     if (s.nutCount !== null) out["Sample nut count"] = `${from}: ${fmtNum(s.nutCount)} nuts/kg`;

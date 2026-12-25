@@ -7,6 +7,9 @@ import { ReceptionTypePill, RECEPTION_TYPE } from "../../components/receipt/Plan
 import { deriveStatus, STATUS_LABELS } from "../../domain/receiptStatus";
 import { normalizeSupplierName } from "@anagroci/contract/domain/supplierCode";
 import { formatDate } from "@anagroci/contract/domain/dateFormat";
+import { formatMoney } from "@anagroci/contract/domain/currency";
+import { isWaitingForPrice } from "@anagroci/contract/domain/recordLock";
+import { Pill } from "../../components/ui/Pill";
 
 /** The real per-truck paperwork, straight from the OFFLOADINGS sheet's "Verify supplier documents"
  * / "Gate entry" stages — not top-level ReceiptRecord fields, so a small reader avoids repeating
@@ -67,12 +70,20 @@ const downstreamColumn = (status: Map<string, DownstreamStatus>): Column<Receipt
   render: (r) => <DownstreamStatusChips status={status.get(r.id)} />,
 });
 
-/** Planned / planned with exception / unplanned — only built when the viewer can read plan info (Incharge, admin). */
+/** Planned / planned with exception / unplanned — only built when the viewer can read plan info (contract canReadWarehouseFeeds). */
 const planColumn = (info: Map<string, ReceiptPlanInfo>): Column<ReceiptRecord> => ({
   label: "Plan", filter: { value: (r) => info.get(r.id) ? RECEPTION_TYPE[info.get(r.id)!.type].label : null, kind: "select" },
   nowrap: true,
   render: (r) => <ReceptionTypePill info={info.get(r.id)} />,
 });
+
+const price = (r: ReceiptRecord) => (r.stageData["n-grn"]?.PRICE ?? "").trim();
+/** The price per kg, for whoever sets it (contract canSetPrice): which trucks still wait for one, without opening each. */
+const priceColumn: Column<ReceiptRecord> = {
+  label: "Price per kg", nowrap: true,
+  filter: { value: (r) => (price(r) ? "Recorded" : isWaitingForPrice(r) ? "Waiting for price" : "Not due yet"), kind: "select" },
+  render: (r) => (price(r) ? <span className="tabular-nums">{formatMoney(price(r))}</span> : isWaitingForPrice(r) ? <Pill tone="decision" label="Waiting for price" /> : "-"),
+};
 
 const sourceColumn: Column<ReceiptRecord> = {
   label: "Source", filter: { value: (r) => r.source, kind: "select" },
@@ -104,7 +115,7 @@ const tailColumns: Column<ReceiptRecord>[] = [
  * there. A site with one store or none would show a constant, so it doesn't get the column. Which
  * sites have stores comes from the Warehouses master, not from a fixed site list.
  */
-export function receiptColumns(withStore: boolean, downstreamStatus: Map<string, DownstreamStatus>, planInfo?: Map<string, ReceiptPlanInfo>, fromUnit = false, warehouseOf?: (warehouse: string) => string): Column<ReceiptRecord>[] {
+export function receiptColumns(withStore: boolean, downstreamStatus: Map<string, DownstreamStatus>, planInfo?: Map<string, ReceiptPlanInfo>, fromUnit = false, warehouseOf?: (warehouse: string) => string, withPrice = false): Column<ReceiptRecord>[] {
   // Downstream comes right after Status — it is the reason that column exists (everything Dispatch
   // to Central / Receiving from Unit / Issue to Production used to show on their own pages).
   // `fromUnit`: trucks from the Unit warehouse (24 Nov 2026), the same table but for what has no meaning without a supplier.
@@ -118,6 +129,7 @@ export function receiptColumns(withStore: boolean, downstreamStatus: Map<string,
     vehicleColumn(withStore),
     ...(planInfo && !fromUnit ? [planColumn(planInfo)] : []),
     ...tailColumns,
+    ...(withPrice && !fromUnit ? [priceColumn] : []),
     downstreamColumn(downstreamStatus),
     sourceColumn,
   ];

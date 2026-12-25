@@ -15,7 +15,6 @@ import { stages, rejectStage } from "../src/data/stages.ts";
 const OUT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "docs", "QUALITY_KOR_AND_LOCKING.md");
 
 const qfs = ROLE_FORMS.find((f) => f.id === "qfs-jute-check")!;
-const bm = ROLE_FORMS.find((f) => f.id === "bm-reception")!;
 const labelsOf = (stageId: string) => qfs.stages.find((s) => s.stageId === stageId)?.labels ?? [];
 const korRules = DERIVED_RULES.filter((r) => r.target[1] === "KOR" || r.target[1] === "FINAL KOR");
 const TITLES = new Map([...stages, rejectStage].map((s) => [s.id, s.title] as const));
@@ -52,7 +51,7 @@ ${korRules.map((r) => `- **${r.target[1]}** = ${r.formula}`).join("\n")}
 2. The **Warehouse Incharge** reviews it and approves (or rejects) the submission. Until it is approved, nothing is written to the truck.
 3. On approval the values are written to the truck's quality step, with who submitted, who approved, and when.
 4. The Warehouse Incharge records **Pass** (the truck gets its Lot Number automatically) or **Fail** (with a reason).
-5. The **Branch Manager's** separate form ("${bm.title}") covers ${bm.stages.flatMap((s) => s.labels).join(", ")}, and is approved the same way.
+5. The **Branch Manager** has no form (24 Dec 2026): they read these results on *Quality checks*. The Warehouse Incharge enters the reception details, and **Price Approval** sets the price.
 
 ## 4. Record locking
 

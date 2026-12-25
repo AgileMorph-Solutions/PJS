@@ -25,7 +25,7 @@ const cookies: Record<string, string> = {};
 const ids: Record<string, string> = {};
 let receiptA: string; // BOUAKE, the receipt the flows run on
 let receiptB: string; // BOUAKE, the QFS jute-check flows run on
-let priced: string; // BOUAKE, a truck through every phase to its GRN, so the Branch Manager can price it
+let priced: string; // BOUAKE, a truck through every phase to its GRN, so Price Approval can price it
 const createdReceipts: string[] = [];
 
 async function login(username: string) {
@@ -64,6 +64,7 @@ beforeAll(async () => {
   await mkUser("wiY", "warehouse_incharge", "YAKRO FACTORY");
   await mkUser("bm", "branch_manager", "BOUAKE");
   await mkUser("qfs", "qfs_officer", "BOUAKE");
+  await mkUser("pa", "price_approver", "BOUAKE");
 
   receiptA = (await createReceipt("BOUAKE")).id;
   createdReceipts.push(receiptA);
@@ -78,15 +79,8 @@ afterAll(async () => {
   await app.close();
 });
 
-const bmForm = (extra: Record<string, Record<string, string>> = {}) => ({
-  values: {
-    // The gate already recorded the vehicle (GATE-1): the form carries it unchanged, which changes nothing.
-    "n-gate": { "VEHICLE NO.": "GATE-1" },
-    "n-verify": { "SUPPLIERS NAME": "UM Test Supplier", "LBA CODE": SUPPLIER, FICHE: "F-100" },
-    // No PRICE: since Oct 2026 the Branch Manager sets it directly (PUT /price), never through this approval form.
-    ...extra,
-  },
-});
+/** What the QFS Officer sends: a truck past arrival and weighing takes its first sample readings. */
+const qfsForm = (extra: Record<string, Record<string, string>> = {}) => ({ values: { "n-qfs": { "Sample moisture (%)": "9.1" }, ...extra } });
 
 describe("sign-in and scoping", () => {
   it("is 401 without a session, except health and login", async () => {
@@ -170,12 +164,17 @@ describe("user administration", () => {
   });
 });
 
-describe("Branch Manager submission → Warehouse Incharge approval", () => {
-  let submissionId: string;
+describe("what the Branch Manager reaches (24 Dec 2026: plans and reads, enters no reception)", () => {
+  it("sees every truck of their warehouse, whoever its supplier is assigned to, and none of another's", async () => {
+    const mine = (await as(P + "bm", "GET", "/api/receipts")).json().map((r: any) => r.id);
+    expect(mine).toEqual(expect.arrayContaining([receiptA, receiptB]));
+    expect((await as(P + "bm", "GET", `/api/receipts/${receiptB}`)).statusCode).toBe(200);
+    expect((await as(P + "bm", "GET", "/api/receipts?warehouse=YAKRO FACTORY")).statusCode).toBe(403);
+  });
 
-  it("refuses a supplier that isn't assigned to the Branch Manager", async () => {
-    const res = await as(P + "bm", "POST", `/api/receipts/${receiptA}/submissions`, bmForm());
-    expect(res.statusCode).toBe(403);
+  it("has no form to submit, and approves nothing", async () => {
+    expect((await as(P + "bm", "POST", `/api/receipts/${receiptA}/submissions`, { values: { "n-verify": { FICHE: "F-100" } } })).statusCode).toBe(403);
+    expect((await as(P + "bm", "POST", "/api/submissions/x/approve")).statusCode).toBe(403);
   });
 
   it("only lets a Warehouse Incharge assign suppliers, and only known ones", async () => {
@@ -186,80 +185,66 @@ describe("Branch Manager submission → Warehouse Incharge approval", () => {
     expect((await as(P + "bm", "GET", "/api/my-suppliers")).json().map((s: any) => s.code)).toEqual([SUPPLIER]);
   });
 
-  it("rejects fields outside the Branch Manager form — including the Lot and the weights the system now produces", async () => {
-    const outside = await as(P + "bm", "POST", `/api/receipts/${receiptA}/submissions`, { values: { "n-gross": { "Tare / empty truck weight (kg)": "1" } } });
-    expect(outside.statusCode).toBe(422);
-    // Lot is issued on quality pass; gross and net are calculated — nobody submits them any more.
-    const extras: Record<string, Record<string, string>>[] = [
-      { "n-lot": { "Lot Number": "UMTEST-LOT-1" } },
-      { "n-gross": { "GROSS WT KGS": "41000" } },
-      { "n-netwt": { "NET WT KGS": "40500" } },
-    ];
-    for (const extra of extras) {
-      const res = await as(P + "bm", "POST", `/api/receipts/${receiptA}/submissions`, bmForm(extra));
-      expect(res.statusCode).toBe(422);
-      expect(res.json().error).toMatch(/isn't part of the Branch Manager/);
-    }
+  it("a form of theirs still waiting from before can be approved", async () => {
+    const old = await prisma.formSubmission.create({ data: { receiptId: receiptB, formId: "bm-reception", values: { "n-verify": { "REF.": "UM-OLD" } }, submittedById: ids.bm! } });
+    expect((await as(P + "wi", "POST", `/api/submissions/${old.id}/approve`)).statusCode).toBe(200);
+  });
+});
+
+describe("QFS submission → Warehouse Incharge approval, and what the change log says", () => {
+  let submissionId: string;
+  beforeAll(async () => {
+    receiptA = await truckToGrn({ warehouse: "BOUAKE", actor: { id: ids.wi! }, bin: "", supplierName: "UM Test Supplier", upTo: "weight" });
+    createdReceipts.push(receiptA);
   });
 
-  it("can't change a value already recorded on the truck: that is the Incharge's or an Admin's (22 Nov 2026)", async () => {
-    const res = await as(P + "bm", "POST", `/api/receipts/${receiptA}/submissions`, bmForm({ "n-gate": { "VEHICLE NO.": "TRUCK-42" } }));
-    expect(res.statusCode).toBe(422);
-    expect(res.json().error).toMatch(/Already recorded: VEHICLE NO\. \(GATE-1\).*Warehouse Incharge or an Admin/);
+  it("rejects fields outside the form — including the Lot and the weights the system produces", async () => {
+    const extras: Record<string, Record<string, string>>[] = [
+      { "n-gross": { "Tare / empty truck weight (kg)": "1" } }, { "n-lot": { "Lot Number": "UMTEST-LOT-1" } },
+      { "n-netwt": { "NET WT KGS": "40500" } }, { "n-gate": { "VEHICLE NO.": "OTHER" } }, { "n-verify": { FICHE: "F-100" } },
+    ];
+    for (const extra of extras) {
+      const res = await as(P + "qfs", "POST", `/api/receipts/${receiptA}/submissions`, qfsForm(extra));
+      expect(res.statusCode).toBe(422);
+      expect(res.json().error).toMatch(/isn't part of the QFS Officer/);
+    }
   });
 
   // REC-BKE-2026-0706 (23 Nov 2026): a QFS Officer pressed Submit with every value recorded and the one open field blank.
   it("refuses an empty form with a message that says what to do", async () => {
-    const res = await as(P + "bm", "POST", `/api/receipts/${receiptA}/submissions`, { values: { "n-gate": { "VEHICLE NO.": "  " } } });
+    const res = await as(P + "qfs", "POST", `/api/receipts/${receiptA}/submissions`, { values: { "n-qfs": { "Sample moisture (%)": "  " } } });
     expect(res.statusCode).toBe(422);
     expect(res.json().error).toMatch(/Nothing to submit: type a value in a field that isn't recorded yet/);
   });
 
-  it("stores a pending submission without touching the receipt", async () => {
+  it("stores a pending submission without touching the receipt, and refuses a second one", async () => {
     const before = (await as(P + "wi", "GET", `/api/receipts/${receiptA}`)).json();
-    const res = await as(P + "bm", "POST", `/api/receipts/${receiptA}/submissions`, bmForm());
-    expect(res.statusCode).toBe(201);
+    const res = await as(P + "qfs", "POST", `/api/receipts/${receiptA}/submissions`, qfsForm());
+    expect(res.statusCode, res.body).toBe(201);
     submissionId = res.json().id;
-
     const after = (await as(P + "wi", "GET", `/api/receipts/${receiptA}`)).json();
     expect(after.status).toBe(before.status);
     expect(after.stageData).toEqual(before.stageData);
-    expect(after.stageData["n-grn"]).toBeUndefined();
-    expect(await prisma.stageFieldChange.count({ where: { receiptId: receiptA } })).toBe(0);
+    expect((await as(P + "qfs", "POST", `/api/receipts/${receiptA}/submissions`, qfsForm())).statusCode).toBe(422);
   });
 
-  it("refuses a second submission of the same form", async () => {
-    expect((await as(P + "bm", "POST", `/api/receipts/${receiptA}/submissions`, bmForm())).statusCode).toBe(422);
-  });
-
-  it("keeps a Branch Manager from approving, and shows the queue to the Warehouse Incharge", async () => {
-    expect((await as(P + "bm", "POST", `/api/submissions/${submissionId}/approve`)).statusCode).toBe(403);
+  it("shows the queue to the Warehouse Incharge, and is not another warehouse's to approve", async () => {
     const queue = (await as(P + "wi", "GET", "/api/submissions?status=submitted")).json();
     expect(queue.some((s: any) => s.id === submissionId)).toBe(true);
     expect((await as(P + "wiY", "POST", `/api/submissions/${submissionId}/approve`)).statusCode).toBe(403);
   });
 
   it("applies exactly the submitted values on approval, with audit and actor", async () => {
+    const before = await prisma.stageFieldChange.count({ where: { receiptId: receiptA } });
     expect((await as(P + "wi", "POST", `/api/submissions/${submissionId}/approve`)).statusCode).toBe(200);
-
     const r = (await as(P + "wi", "GET", `/api/receipts/${receiptA}`)).json();
-    expect(r.stageData["n-grn"]).toBeUndefined();
-    expect(r.stageData["n-verify"]["FICHE"]).toBe("F-100");
-    // Approving the Branch Manager's form never hands out a Lot — that happens on quality pass.
-    expect(r.lotNo ?? "").toBe("");
-    expect(r).toMatchObject({ lbaCode: SUPPLIER, supplierName: "UM Test Supplier", vehicleNo: "GATE-1",
-      // It never unloaded or passed quality in this test.
-      status: "pending_qa" });
-
-    const changes = await prisma.stageFieldChange.findMany({ where: { receiptId: receiptA } });
-    expect(changes.length).toBeGreaterThanOrEqual(3);
-    expect(changes.every((c) => c.via === "approval" && c.userId === ids.wi && c.submissionId === submissionId)).toBe(true);
-    // Only what the form added is applied; the vehicle number the gate recorded is untouched.
-    expect(changes.find((c) => c.label === "FICHE")).toMatchObject({ oldValue: null, newValue: "F-100" });
-    expect(changes.some((c) => c.label === "VEHICLE NO.")).toBe(false);
-
-    const last = r.timeline[r.timeline.length - 1];
-    expect(last.note).toMatch(/Approved/);
+    expect(r.stageData["n-qfs"]["Sample moisture (%)"]).toBe("9.1");
+    expect(r.lotNo ?? "").toBe(""); // approving readings never hands out a Lot: that happens on quality pass
+    const changes = await prisma.stageFieldChange.findMany({ where: { receiptId: receiptA, via: "approval" } });
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ label: "Sample moisture (%)", oldValue: null, newValue: "9.1", userId: ids.wi, submissionId });
+    expect(await prisma.stageFieldChange.count({ where: { receiptId: receiptA } })).toBe(before + 1);
+    expect(r.timeline[r.timeline.length - 1].note).toMatch(/Approved/);
     expect((await prisma.timelineEntry.findFirst({ where: { receiptId: receiptA }, orderBy: { id: "desc" } }))!.actorId).toBe(ids.wi);
   });
 
@@ -269,19 +254,20 @@ describe("Branch Manager submission → Warehouse Incharge approval", () => {
   });
 
   it("audits a Warehouse Incharge's direct correction", async () => {
-    const res = await as(P + "wi", "PATCH", `/api/receipts/${receiptA}/stages/n-verify`, { fields: { FICHE: "F-101" } });
-    expect(res.statusCode).toBe(200);
-    const c = await prisma.stageFieldChange.findFirst({ where: { receiptId: receiptA, via: "direct" } });
-    expect(c).toMatchObject({ label: "FICHE", oldValue: "F-100", newValue: "F-101" });
+    const res = await as(P + "wi", "PATCH", `/api/receipts/${receiptA}/stages/n-qfs`, { fields: { "Sample moisture (%)": "9.3" } });
+    expect(res.statusCode, res.body).toBe(200);
+    const c = await prisma.stageFieldChange.findFirst({ where: { receiptId: receiptA, via: "direct", label: "Sample moisture (%)" } });
+    expect(c).toMatchObject({ oldValue: "9.1", newValue: "9.3" });
   });
 
-  it("the Branch Manager's price goes straight onto the truck, audited as theirs", async () => {
+  it("Price Approval's price goes straight onto the truck, audited as theirs", async () => {
     // The price is the GRN's, and the GRN opens only after the phases before it.
     priced = await truckToGrn({ warehouse: "BOUAKE", actor: { id: ids.admin! }, bin: await ensureBin(prisma, "BOUAKE"), lbaCode: SUPPLIER, supplierName: "UM Test Supplier" });
     createdReceipts.push(priced);
-    expect((await as(P + "bm", "PUT", `/api/receipts/${priced}/price`, { price: "470" })).statusCode).toBe(200);
+    expect((await as(P + "bm", "PUT", `/api/receipts/${priced}/price`, { price: "470" })).statusCode).toBe(403);
+    expect((await as(P + "pa", "PUT", `/api/receipts/${priced}/price`, { price: "470" })).statusCode).toBe(200);
     const c = await prisma.stageFieldChange.findFirst({ where: { receiptId: priced, label: "PRICE" } });
-    expect(c).toMatchObject({ via: "direct", userId: ids.bm, newValue: "470" });
+    expect(c).toMatchObject({ via: "direct", userId: ids.pa, newValue: "470" });
   });
 
   it("field history shows every change to an admin, newest first, with who made it", async () => {
@@ -289,25 +275,22 @@ describe("Branch Manager submission → Warehouse Incharge approval", () => {
     expect(res.statusCode).toBe(200);
     const rows = res.json() as FieldChangeRecord[];
     const pricedRows = (await as(P + "admin", "GET", `/api/receipts/${priced}/field-changes`)).json() as FieldChangeRecord[];
-    expect(pricedRows.find((r) => r.label === "PRICE")).toMatchObject({ by: "bm", oldValue: null, newValue: "470", via: "direct" });
-    expect(rows.find((r) => r.label === "FICHE" && r.newValue === "F-101")).toMatchObject({ by: "wi", oldValue: "F-100", approvedBy: null });
+    expect(pricedRows.find((r) => r.label === "PRICE")).toMatchObject({ by: "pa", oldValue: null, newValue: "470", via: "direct" });
+    expect(rows.find((r) => r.newValue === "9.3")).toMatchObject({ by: "wi", oldValue: "9.1", approvedBy: null });
     // An approved form's values are the submitter's, not the approver's: the approver is named separately.
-    expect(rows.find((r) => r.label === "FICHE" && r.via === "approval")).toMatchObject({ by: "bm", approvedBy: "wi", via: "approval", newValue: "F-100" });
+    expect(rows.find((r) => r.via === "approval")).toMatchObject({ by: "qfs", approvedBy: "wi", newValue: "9.1" });
     expect(rows.map((r) => r.at)).toEqual([...rows.map((r) => r.at)].sort().reverse());
   });
 
   it("field history never shows the Warehouse Incharge a price or amount change", async () => {
-    const res = await as(P + "wi", "GET", `/api/receipts/${receiptA}/field-changes`);
+    const res = await as(P + "wi", "GET", `/api/receipts/${priced}/field-changes`);
     expect(res.statusCode).toBe(200);
     const rows = res.json() as FieldChangeRecord[];
-    expect(rows.some((r) => r.label === "FICHE")).toBe(true);
+    expect(rows.length).toBeGreaterThan(0);
     expect(rows.filter((r) => r.stageId === "n-grn" && (r.label === "PRICE" || r.label === "AMOUNT"))).toEqual([]);
     // The price must not surface under any other label either. Compared value by value, not by searching the body:
     // row ids and millisecond timestamps can contain "470" by chance.
     expect(rows.filter((r) => r.oldValue === "470" || r.newValue === "470")).toEqual([]);
-    const pricedRows = (await as(P + "wi", "GET", `/api/receipts/${priced}/field-changes`)).json() as FieldChangeRecord[];
-    expect(pricedRows.filter((r) => r.stageId === "n-grn" && (r.label === "PRICE" || r.label === "AMOUNT"))).toEqual([]);
-    expect(pricedRows.filter((r) => r.oldValue === "470" || r.newValue === "470")).toEqual([]);
   });
 
   it("field history is closed to the narrow roles and to another warehouse", async () => {

@@ -10,6 +10,7 @@ import { buildApp } from "../src/app.js";
 import { hashPassword } from "../src/auth/password.js";
 import { createTransferLot, deleteTransferLot, getTransferLot, sendTransferLotToQfs, updateTransferLot, weighTransferLot } from "../src/services/transferLots.js";
 import { createTransfer, dispatchTransfer, getTransfer, receiveTransfer } from "../src/services/transfers.js";
+import { editTransfer } from "../src/services/transferEdits.js";
 import { startTransferReceptions } from "../src/services/transferReceptions.js";
 import { createReceipt, finaliseBin, getReceipt, setBranch, setStageFields, type WriteOpts } from "../src/services/receipts.js";
 import { siteBinStock } from "../src/services/binStock.js";
@@ -28,6 +29,7 @@ const BIN_C = "TLTEST-C-BIN";
 const D = "2033-03-03";
 /** An origin of the master: a truck's origin typed in the app must be one. */
 const ORIGIN = "TLTEST-MANKONO";
+const ORIGIN_2 = "TLTEST-VAVOUA";
 const YEAR = new Date().getFullYear();
 const cookies: Record<string, string> = {};
 const as = (u: string, method: "GET" | "POST" | "PATCH" | "DELETE", url: string, payload?: unknown) =>
@@ -44,12 +46,12 @@ async function cleanup() {
   await prisma.user.deleteMany({ where: { username: { startsWith: "tltest-" } } });
   await prisma.bin.deleteMany({ where: { code: { in: [BIN_A, BIN_B, BIN_OTHER, BIN_C] } } });
   await prisma.warehouse.deleteMany({ where: { name: { in: all } } });
-  await prisma.origin.deleteMany({ where: { name: ORIGIN } });
+  await prisma.origin.deleteMany({ where: { name: { in: [ORIGIN, ORIGIN_2] } } });
 }
 
 /** A driver drives one truck at a time (24 Nov 2026): a fresh 10-digit phone each time it is spread. */
 let phoneSeq = 202030400;
-const CREW = { whReceiptNo: "9001", transporter: "KONE & FILS", driver: "Kone", get driverPhone() { return String(++phoneSeq).padStart(10, "0"); } };
+const CREW = { whReceiptNo: "9001", transporter: "KONE & FILS", driver: "Kone", get driverPhone() { return String(++phoneSeq).padStart(10, "0"); }, get transferFicheNo() { return String(88400000 + phoneSeq % 100000); } };
 
 /** A lot of 300 bags from BIN_A and 200 from BIN_B, weighed at 41,500 kg on the scale: 41,000 kg net. */
 async function weighedLot() {
@@ -75,7 +77,7 @@ beforeAll(async () => {
       { code: BIN_OTHER, warehouseName: U2, source: "test" }, { code: BIN_C, warehouseName: C, source: "test" },
     ],
   });
-  await prisma.origin.create({ data: { name: ORIGIN } });
+  await prisma.origin.createMany({ data: [{ name: ORIGIN }, { name: ORIGIN_2 }] });
   for (const [key, role, wh] of [["sender", "warehouse_incharge", U], ["receiver", "warehouse_incharge", C], ["other", "warehouse_incharge", U2], ["bm", "branch_manager", U], ["admin", "admin", null]] as const) {
     await prisma.user.create({ data: { username: `tltest-${key}`, displayName: key, role, warehouse: wh, passwordHash: hashPassword(PW) } });
     const res = await app.inject({ method: "POST", url: "/api/auth/login", payload: { username: `tltest-${key}`, password: PW } });
@@ -384,6 +386,35 @@ describe("over HTTP: each warehouse writes only its own half", () => {
 // 25 Nov 2026: once made, a BKT (and a lot on a truck) can be corrected by an Admin; 26 Nov 2026: and by the Warehouse Incharge,
 // for their own warehouse's half. What was worked out from it follows, and what a reception copied from it follows too —
 // unless that reception is closed.
+describe("a BKT's origin, picked as at reception (24 Dec 2026)", () => {
+  it("is one of Masters › Origins, can be corrected, and the Central warehouse sees it with everything else entered about the truck", async () => {
+    const make = async (origin?: string) => createTransfer({ transferDate: D, fromWarehouse: U, toWarehouse: C, origin, remarks: "Two tarpaulins", lines: [{ transferLotId: (await weighedLot()).id, bags: 100 }] });
+    await expect(make("TLTEST-NOWHERE")).rejects.toThrow(/isn't in Masters › Origins/);
+    expect((await make()).origin).toBeNull();
+    const t = await make(ORIGIN.toLowerCase());
+    expect(t.origin).toBe(ORIGIN);
+    await expect(editTransfer(t.id, { origin: "TLTEST-NOWHERE" })).rejects.toThrow(/isn't in Masters › Origins/);
+    await editTransfer(t.id, { origin: "" });
+    expect((await getTransfer(t.id))!.origin).toBeNull();
+    await editTransfer(t.id, { origin: ORIGIN });
+    await dispatchTransfer(t.id, { whReceiptNo: "9077", truckNo: "ORIGINRIG", transporter: "ELS", driver: "KOFFI ORIGIN", driverPhone: "0715347099", dispatchedGrossKg: 8100, transferFicheNo: "88499999" });
+    const [rid] = await startTransferReceptions(t.id);
+    expect((await getReceipt(rid!))!.transfer).toMatchObject({
+      origin: ORIGIN, truckNo: "ORIGINRIG", transporter: "ELS", driver: "KOFFI ORIGIN", dispatchWhReceiptNo: "9077", dispatchedGrossKg: 8100, remarks: "Two tarpaulins",
+    });
+    // Filled in at the Central warehouse; follows a correction of the BKT until someone there picks another, which then stands.
+    const there = async () => (await getReceipt(rid!))!.stageData["n-verify"]?.ORIGIN;
+    expect(await there()).toBe(ORIGIN);
+    await editTransfer(t.id, { origin: ORIGIN_2 });
+    expect(await there()).toBe(ORIGIN_2);
+    await setStageFields(rid!, "n-verify", { ORIGIN });
+    await editTransfer(t.id, { origin: "" });
+    expect(await there()).toBe(ORIGIN);
+    await editTransfer(t.id, { origin: ORIGIN_2 });
+    expect(await there()).toBe(ORIGIN);
+  });
+});
+
 describe("An Admin or the Incharge corrects a BKT and a lot on a truck", () => {
   const patch = (who: string, id: string, body: unknown) => as(who, "PATCH", `/api/transfers/${id}`, body);
 

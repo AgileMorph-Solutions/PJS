@@ -48,6 +48,15 @@ export function SearchSelect({ id, value, options, onChange, placeholder = "Choo
     if (picked !== value) onChange(picked);
   }, { openEmpty: Boolean(onCreate) });
 
+  /** Leaving the box: a name typed out in full is that answer, so it isn't thrown away for not being clicked. */
+  function leave() {
+    const typed = c.query.trim().toLowerCase();
+    const named = typed ? list.filter((o) => o.label.toLowerCase() === typed && !o.disabled) : [];
+    c.setOpen(false);
+    c.setQuery("");
+    if (named.length === 1 && named[0]!.value !== value) onChange(named[0]!.value);
+  }
+
   function create() {
     const typed = c.query.trim();
     c.setOpen(false);
@@ -69,10 +78,12 @@ export function SearchSelect({ id, value, options, onChange, placeholder = "Choo
         // Closed, the box shows the answer. Open, it is the search, with the answer kept as its placeholder.
         value={c.open ? c.query : current?.label ?? ""}
         placeholder={c.open && current ? current.label : placeholder}
-        className={`${inputClass} ${clearable && value ? "pr-16" : "pr-9"} ${disabled ? "cursor-default text-warmstone-600" : "cursor-pointer"}`}
+        // A label longer than its box ends in "…" and is read in full on hover.
+        title={c.open ? undefined : current?.label}
+        className={`${inputClass} text-ellipsis ${clearable && value ? "pr-16" : "pr-9"} ${disabled ? "cursor-default text-warmstone-600" : "cursor-pointer"}`}
         onChange={(e) => c.search(e.target.value)}
         onFocus={openAtCurrent} onClick={() => !c.open && openAtCurrent()}
-        onBlur={() => { c.setOpen(false); c.setQuery(""); }}
+        onBlur={leave}
       />
       {clearable && value && !disabled && (
         <button

@@ -6,6 +6,7 @@ import { Card, CardTitle } from "../ui/Card";
 import { DateInput } from "../ui/DateInput";
 import { Field, Input, inputClass } from "../ui/Input";
 import { lineLabel } from "./TransferPanel";
+import { TransferOriginField } from "./TransferOriginField";
 
 type Line = TransferRequest["lines"][number];
 const str = (x: number | string | null | undefined) => (x === null || x === undefined ? "" : String(x));
@@ -27,7 +28,7 @@ export function EditTransferForm({ t, saving, error, onSave, onCancel }: {
 }) {
   const left = t.status !== "requested";
   const head = {
-    transferDate: t.transferDate, remarks: str(t.remarks), truckNo: str(t.truckNo), transporter: str(t.transporter), driver: str(t.driver),
+    transferDate: t.transferDate, remarks: str(t.remarks), origin: str(t.origin), truckNo: str(t.truckNo), transporter: str(t.transporter), driver: str(t.driver),
     driverPhone: str(t.driverPhone), dispatchedGrossKg: str(t.dispatchedGrossKg), dispatchWhReceiptNo: str(t.dispatchWhReceiptNo),
   };
   const [d, setD] = useState(head);
@@ -75,7 +76,9 @@ export function EditTransferForm({ t, saving, error, onSave, onCancel }: {
           <Field label="Date" hint="Stays in the year of the BKT number.">
             <DateInput value={d.transferDate} onChange={(v) => setD({ ...d, transferDate: v })} className={inputClass} />
           </Field>
-          <div className="lg:col-span-3">{box("remarks", "Remarks")}</div>
+          {/* Before the truck leaves, its origin is on step 1 of the dispatch form, and only there (user, 24 Dec 2026). */}
+          {left && <TransferOriginField id="edit-origin" value={d.origin} onChange={(v) => setD({ ...d, origin: v })} />}
+          <div className="lg:col-span-2">{box("remarks", "Remarks")}</div>
         </div>
 
         {left && (

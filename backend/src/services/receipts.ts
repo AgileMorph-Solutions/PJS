@@ -27,6 +27,7 @@ import { dryingOnYard, dryingRoundsByLot, straightToProduction } from "./dryingR
 import { decisionGate, stageGate } from "@anagroci/contract/domain/phaseGate";
 import { supplierNameKey } from "@anagroci/contract/domain/supplierCode";
 import { prisma } from "../db.js";
+import { loadReceiptRows } from "./receiptRows.js";
 import { RECEIPT_INCLUDE, assembleStageData, toColumnPayload, STAGE_MODEL_DELEGATE } from "../stageStore.js";
 import { toReceiptRecord } from "../serialize.js";
 import { assertLotBeforeBin, assertRejectionHasReason, binWithoutWarehouseMessage, ForbiddenError, ValidationError } from "../domain/validation.js";
@@ -34,7 +35,7 @@ import { canChangeRecordedValue, canSeeField, canSetPrice, changesToRecorded, re
 import { lotNumberInUse, nextLotNumber, nextReceiptId, siteOf, siteTypeOf } from "./ids.js";
 import { planFitProblem } from "./receiptPlanInfo.js";
 import { assertKnownOrigin } from "./masters.js";
-import { assertFicheNotOnAnotherTruck, withChoiceValues } from "./stageValueRules.js";
+import { assertFicheNotDuplicate } from "./ficheNumbers.js";
 import { resolveSite } from "../domain/site.js";
 import { dayClosingStockAt, withDayStockOne } from "./dayStock.js";
 import { DAY_CLOSING_STOCK_LABEL, isDayClosingStock, withDayClosingStock } from "@anagroci/contract/domain/dayClosingStock";
@@ -97,11 +98,7 @@ export async function getReceiptActivities(id: string): Promise<ReceiptActivitie
 /** `site` is a resolved list of names (see domain/site.ts's resolveSite) — the caller expands the
  * site before calling in, so this stays a plain Prisma filter with no site-lookup of its own. */
 export async function listReceipts(site?: string[]) {
-  const rows = await prisma.receipt.findMany({
-    where: site ? { warehouse: { in: site } } : {},
-    include: RECEIPT_INCLUDE,
-    orderBy: { createdAt: "asc" },
-  });
+  const rows = await loadReceiptRows(site);
   // A warehouse's whole list holds every truck up to each of its days, so the closing stock needs no second query.
   return withDayClosingStock(rows.map(toReceiptRecord));
 }
@@ -235,10 +232,11 @@ export async function applyStageFields(
     const inApp = opts.actor?.via === "direct" || opts.actor?.via === "approval";
     const current = await assertCallerMayWrite(tx, id, stageId, fields, opts.actor?.role, inApp ? "app" : "upload");
     before = current;
-    // Once a value is recorded, only the Incharge or an Admin changes it (22 Nov 2026): a lower role writing directly — the
-    // Branch Manager's price — may fill an empty field, never rewrite one.
-    if (opts.actor?.via === "direct" && opts.actor.role && !canChangeRecordedValue(opts.actor.role)) {
-      const conflicts = changesToRecorded(current, { [stageId]: fields });
+    // Once a value is recorded, only its owner changes it (22 Nov 2026; contract canChangeRecordedValue): the Incharge or an
+    // Admin, and for a price Price Approval or an Admin.
+    if (opts.actor?.via === "direct" && opts.actor.role) {
+      const role = opts.actor.role;
+      const conflicts = changesToRecorded(current, { [stageId]: fields }).filter((c) => !canChangeRecordedValue(role, c.stageId, c.label));
       if (conflicts.length) throw new ValidationError(recordedValueMessage(conflicts));
     }
     const meta = await tx.receipt.findUnique({ where: { id }, select: { arrivalDate: true, lockedAt: true, warehouse: true, source: true, transferLineId: true } });
@@ -253,7 +251,12 @@ export async function applyStageFields(
     // A field the step carries but the person left blank fills itself (contract data/autoFields.ts), whatever route the write came by.
     if (AUTO_FIELDS[stageId]) fields = { ...fields, ...autoFill(stageId, fields, current[stageId], await autoFillContext(tx, meta, current, opts, stageId, fields)) };
     if (stageId === "n-gate") fields = await withWarehouseType(tx, fields, current["n-gate"]);
-    if (stageId === "n-verify") fields = await withLbaCode(tx, fields, current["n-verify"]);
+    if (stageId === "n-verify") {
+      fields = await withLbaCode(tx, fields, current["n-verify"]);
+      // One fiche, one truck (user, 24 Dec 2026): a number already used elsewhere isn't saved. A person's entry only; a
+      // workbook upload is reported, never refused.
+      if (opts.actor && opts.actor.via !== "import") await assertFicheNotDuplicate(tx, id, fields["FICHE"], current["n-verify"]?.["FICHE"]);
+    }
   }
   await writeStageFields(tx, id, stageId, fields, opts);
   if (!opts.bypassValidation) await syncReceiptColumns(tx, id, stageId, fields);
@@ -386,7 +389,7 @@ async function lockIfGrnComplete(tx: Tx, id: string, opts: WriteOpts) {
   // A truck from the Unit warehouse has no price: its GRN is complete with the quantity (contract recordLock).
   if (!row || row.lockedAt || !isGrnComplete(assembleStageData(row as Record<string, unknown>), !row.transferLineId)) return;
   // The truck goes into stock with its GRN (contract stockFillOnGrn): written as part of the same save, by the same person,
-  // straight to the stock step — whoever completed the GRN (the Branch Manager's price can) needn't be able to edit that step.
+  // straight to the stock step — whoever completed the GRN (Price Approval's price can) needn't be able to edit that step.
   const stock = stockFillOnGrn(assembleStageData(row as Record<string, unknown>), true);
   if (Object.keys(stock).length) {
     await writeStageFields(tx, id, "n-stock", stock, opts);
@@ -571,11 +574,11 @@ async function writeStageFields(
   }
 }
 
-export const PRICE_NOT_YOURS_MESSAGE = "The price is recorded by the Branch Manager (or an Admin); it isn't shown to the Warehouse Incharge.";
+export const PRICE_NOT_YOURS_MESSAGE = "The price is recorded by Price Approval (or an Admin).";
 
 /**
- * The negotiated price per kg, set directly by the Branch Manager who negotiated it (or an Admin), with no approval step: the
- * Warehouse Incharge, who approves the other reception details, may no longer see prices (Oct 2026). The amount follows by
+ * The negotiated price per kg, set directly by Price Approval (or an Admin), with no approval step: the Warehouse Incharge,
+ * who approves the QFS Officer's form, may not see prices (Oct 2026). The amount follows by
  * itself (price × paid weight), and a price that completes the GRN locks the record, exactly as any other GRN write.
  */
 export async function setPrice(id: string, price: unknown, actor: { id: string; role: Role }) {

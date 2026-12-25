@@ -11,7 +11,7 @@ import { buildApp } from "../src/app.js";
 import { hashPassword } from "../src/auth/password.js";
 import { createReceipt, getReceipt, setStageFields } from "../src/services/receipts.js";
 import { getFiche, rereadFiche, uploadFiche } from "../src/services/ficheDocuments.js";
-import { FicheReadError, type FicheReader } from "../src/services/ficheReader.js";
+import { FicheReadError, refusedRequestText, type FicheReader } from "../src/services/ficheReader.js";
 
 const prisma = new PrismaClient();
 const app = buildApp();
@@ -93,6 +93,14 @@ afterAll(async () => {
   await prisma.$disconnect();
 });
 
+describe("a request the reader refuses", () => {
+  it("is said in plain words, never the API's own answer", () => {
+    const said = refusedRequestText('400 {"type":"error","error":{"message":"Your credit balance is too low to access the Anthropic API."},"request_id":"req_1"}');
+    expect(said).toMatch(/out of credit/);
+    expect(said + refusedRequestText("400 {\"request_id\":\"req_2\"}")).not.toMatch(/[{}]|req_/);
+  });
+});
+
 describe("fiche upload", () => {
   it("fills the step from the fiche — the supplier found from the earlier truck, its LBA code with it, and the Origin", async () => {
     const view = await uploadFiche(truck, { fileName: "fiche.jpg", mimeType: "image/jpeg", data: JPEG }, await wi(), reads);
@@ -135,6 +143,19 @@ describe("fiche upload", () => {
     expect((await getFiche(truck)).replaced).toEqual({ FICHE: "77583" }); // still there when the page is opened again
     // Read again: nothing left to change, and what was replaced the first time isn't forgotten.
     expect((await rereadFiche(truck, await wi(), second))!.replaced).toEqual({ FICHE: "77583" });
+  });
+
+  // User, 24 Dec 2026: "if someone enters duplicate fiche it should not save and display a warning and invalid fiche".
+  it("refuses a fiche another truck already has: the kept file, its reading and the form stay as they were", async () => {
+    const duplicate = async () => ({ reading: { ...READING, ficheNumber: "0070001" }, model: "stub" });
+    await expect(uploadFiche(truck, { fileName: "dup.jpg", mimeType: "image/jpeg", data: JPEG }, await wi(), duplicate))
+      .rejects.toThrow(new RegExp(`Invalid fiche: 70001 is already on truck ${earlierTruck}`));
+    expect((await getFiche(truck)).document?.fileName).toBe("other.jpg");
+    expect((await getReceipt(truck))!.stageData["n-verify"]!.FICHE).toBe("99999");
+    // Read again from the kept file: nothing is filled, and the reason shows beside the file.
+    const again = await rereadFiche(truck, await wi(), duplicate);
+    expect(again!.document!.readError).toMatch(/Invalid fiche: 70001/);
+    expect((await getReceipt(truck))!.stageData["n-verify"]!.FICHE).toBe("99999");
   });
 
   it("keeps the file when it can't be read, and drops the earlier file's reading", async () => {

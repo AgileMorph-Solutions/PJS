@@ -18,9 +18,43 @@ export interface ComboOption {
   disabled?: boolean;
 }
 
-type Position = { left: number; width: number; top?: number; bottom?: number };
+type Position = { left: number; width: number; maxHeight: number; top?: number; bottom?: number };
 
-const PANEL_ROOM = 270; // max-h-64 plus the gap: below this much space under the box, the panel opens upward if there's more room there.
+const PANEL_HEIGHT = 256;
+const GAP = 6;
+const PANEL_ROOM = PANEL_HEIGHT + 2 * GAP; // Below this much space under the box, the panel opens upward if there's more room there.
+const MIN_WIDTH = 240; // A narrow box (a grid cell) still gets a list its labels can be read in.
+
+/** What can be seen of the page: on a phone, the part above the keyboard. */
+function visibleArea() {
+  const view = window.visualViewport;
+  const top = view?.offsetTop ?? 0;
+  return { top, bottom: top + (view?.height ?? window.innerHeight) };
+}
+
+function onScreen(box: HTMLElement): boolean {
+  const r = box.getBoundingClientRect();
+  const view = visibleArea();
+  return r.top >= view.top && r.bottom <= view.bottom;
+}
+
+/**
+ * Where the panel goes for a box as it stands now. What is on screen is the visual viewport: on a phone the keyboard covers the
+ * bottom of the window without making the window smaller, so the space under the box ends at the keyboard.
+ */
+function placeUnder(box: HTMLElement): Position {
+  const r = box.getBoundingClientRect();
+  const view = visibleArea();
+  const below = view.bottom - r.bottom;
+  const above = r.top - view.top;
+  const upward = below < PANEL_ROOM && above > below;
+  const width = Math.min(Math.max(r.width, MIN_WIDTH), window.innerWidth - 2 * GAP);
+  return {
+    left: Math.max(GAP, Math.min(r.left, window.innerWidth - GAP - width)), width,
+    maxHeight: Math.max(120, Math.min(PANEL_HEIGHT, (upward ? above : below) - 2 * GAP)),
+    ...(upward ? { bottom: window.innerHeight - r.top + GAP } : { top: r.bottom + GAP }),
+  };
+}
 
 /**
  * What MultiSelect and SearchSelect share: the typed search, the panel's place on screen and the keyboard.
@@ -45,16 +79,31 @@ export function useComboPanel<T extends ComboOption>(id: string, options: T[], o
       const target = e.target as Node;
       if (!panel.current?.contains(target) && !input.current?.contains(target)) setOpen(false);
     };
-    // The panel is placed once, so it closes when the page moves under it. Scrolling its own list doesn't count.
-    const scrolled = (e: Event) => { if (!panel.current?.contains(e.target as Node)) setOpen(false); };
-    const close = () => setOpen(false);
+    // The panel follows its box when the page moves. It used to close instead, and on a phone the keyboard opening both
+    // resizes and scrolls the page, so the list and what was being typed vanished at the first tap (24 Dec 2026).
+    let frame = 0;
+    const follow = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => { if (input.current) setPos(placeUnder(input.current)); });
+    };
+    // The keyboard can cover the box itself, and not every browser scrolls it back: typing must stay in sight.
+    const resized = () => {
+      if (input.current && !onScreen(input.current)) input.current.scrollIntoView({ block: "center" });
+      follow();
+    };
+    const scrolled = (e: Event) => { if (!panel.current?.contains(e.target as Node)) follow(); };
     document.addEventListener("mousedown", away);
     window.addEventListener("scroll", scrolled, true);
-    window.addEventListener("resize", close);
+    window.addEventListener("resize", resized);
+    window.visualViewport?.addEventListener("resize", resized);
+    window.visualViewport?.addEventListener("scroll", follow);
     return () => {
+      cancelAnimationFrame(frame);
       document.removeEventListener("mousedown", away);
       window.removeEventListener("scroll", scrolled, true);
-      window.removeEventListener("resize", close);
+      window.removeEventListener("resize", resized);
+      window.visualViewport?.removeEventListener("resize", resized);
+      window.visualViewport?.removeEventListener("scroll", follow);
     };
   }, [open]);
 
@@ -65,10 +114,7 @@ export function useComboPanel<T extends ComboOption>(id: string, options: T[], o
   function show(startAt = 0) {
     // An empty list has nothing to show, unless the panel offers to add to it (SearchSelect's onCreate).
     if (open || !input.current || (options.length === 0 && !opts.openEmpty)) return;
-    const r = input.current.getBoundingClientRect();
-    const below = window.innerHeight - r.bottom;
-    const upward = below < PANEL_ROOM && r.top > below;
-    setPos({ left: r.left, width: r.width, ...(upward ? { bottom: window.innerHeight - r.top + 6 } : { top: r.bottom + 6 }) });
+    setPos(placeUnder(input.current));
     setActive(startAt);
     setOpen(true);
   }
@@ -89,6 +135,7 @@ export function useComboPanel<T extends ComboOption>(id: string, options: T[], o
       if (open && shown[active] && !shown[active].disabled) onPick(shown[active].value);
     } else if (e.key === "Escape" && open) {
       setOpen(false);
+      setQuery(""); // Backing out: what was typed isn't an answer.
     } else if (e.key === "Tab") {
       setOpen(false);
     }

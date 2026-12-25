@@ -26,7 +26,7 @@ export const RECEIPT_INCLUDE = {
       id: true, bags: true, netWeightKg: true, moisture: true, kor: true, nutCount: true, binCode: true,
       transferLot: { select: { lotNo: true, grossWeightKg: true, moisture: true, kor: true, nutCount: true, bins: { select: { bags: true } } } },
       receipt: { select: { lot: { select: { lotNumber: true } } } },
-      transfer: { select: { id: true, fromWarehouse: true, truckNo: true, transporter: true, driver: true, driverPhone: true, dispatchedAt: true } },
+      transfer: { select: { id: true, fromWarehouse: true, truckNo: true, transporter: true, driver: true, driverPhone: true, dispatchedAt: true, origin: true, dispatchWhReceiptNo: true, dispatchedGrossKg: true, remarks: true } },
     },
   },
   ...Object.fromEntries(

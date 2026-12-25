@@ -188,7 +188,7 @@ export const SHEETS: SheetSpec[] = [
         bagsReceived: t.variance.bagsReceived, damagedBags: t.damagedBags, receivedGrossKg: t.receivedGrossKg,
         netAtArrivalKg: t.variance.netAtArrivalKg, korReceived: t.korReceived, moistureReceived: t.moistureReceived, nutCountReceived: t.nutCountReceived,
         receivedLotNoRaw: t.receivedLotNoRaw, receivedAt: t.receivedAt, bagVariance: t.variance.bagVariance, weightVarianceKg: t.variance.weightVarianceKg,
-        receivedComment: t.receivedComment, remarks: t.remarks,
+        receivedComment: t.receivedComment, remarks: t.remarks, origin: t.origin,
       })),
   },
   // Sending to the Central warehouse by Excel (3 Dec 2026): the Dispatch page's steps, written through its services. Lots first,

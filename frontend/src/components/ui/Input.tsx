@@ -2,7 +2,7 @@ import type { InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react
 
 /** For a control that takes its own class, such as DateInput. */
 export const inputClass =
-  "w-full px-3 py-2 rounded-xl border border-warmstone-200 bg-warmstone-50 text-[13px] text-warmstone-900 placeholder-warmstone-400 outline-none transition-all focus:border-brand-700 focus:bg-white focus:ring-1 focus:ring-brand-700";
+  "w-full px-3 py-2 rounded-xl border border-warmstone-200 bg-warmstone-50 text-[13px] text-warmstone-900 placeholder-warmstone-400 outline-none transition-all focus:border-brand-700 focus:bg-white focus:ring-1 focus:ring-brand-700 aria-[invalid=true]:border-danger-600 aria-[invalid=true]:focus:ring-danger-600";
 
 /** A text box. `numeric` lines the digits up and asks for a number keypad. `lead` is shown inside it, before the value (a currency). */
 export function Input({ numeric, lead, ...rest }: InputHTMLAttributes<HTMLInputElement> & { numeric?: boolean; lead?: string }) {

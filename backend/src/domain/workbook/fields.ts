@@ -268,6 +268,7 @@ const BKT: Pair[] = [
   ["netAtArrivalKg", "Net Weight at Arrival (kg)"], ["korReceived", "KOR Received"], ["moistureReceived", "Moisture Received (%)"],
   ["nutCountReceived", "Nut Count at Arrival"], ["receivedLotNoRaw", "Receiving Lot No (as written)"], ["receivedAt", "Received At"],
   ["bagVariance", "Bag Variance"], ["weightVarianceKg", "Weight Variance (kg)"], ["receivedComment", "Comment"], ["remarks", "Remarks"],
+  ["origin", "Origin"],
 ];
 
 const same = (pairs: Pair[]) => () => defs(pairs);
@@ -289,7 +290,7 @@ export const BKT_LOADING_SHEET: Pair[] = [
   ["bkt", "BKT"], ["transferDate", "Date"], ["toWarehouse", "To Warehouse"], ["lotNo", "Lot No"], ["bags", "Bags on Truck"],
   ["netWeightKg", "Net Weight (kg)"], ["truckNo", "Truck No"], ["transporter", "Transporter"], ["driver", "Driver"],
   ["driverPhone", "Driver Phone"], ["dispatchedGrossKg", "Loaded Truck Weight (kg)"], ["whReceiptNo", "Warehouse Receipt No"],
-  ["remarks", "Remarks"], ["state", "Transfer Status"],
+  ["remarks", "Remarks"], ["origin", "Origin"], ["state", "Transfer Status"],
 ];
 
 /** Keyed by the internal sheet id (the table name, or "Receipt"). Order = the order sheets appear in the file. */

@@ -50,7 +50,7 @@ export function MySuppliersPage() {
 
   return (
     <div className="space-y-5">
-      <PageHeader kicker="Branch Manager" title="My suppliers" lede="You can report on receipts for these suppliers only." />
+      <PageHeader kicker="Branch Manager" title="My suppliers" lede="The suppliers you look after. You see every truck at your warehouse, whoever its supplier is." />
       <FilterBar>
         <input placeholder="Search LBA code or supplier name…" value={search.q} onChange={(e) => search.setQ(e.target.value)} className="w-full sm:w-72" />
       </FilterBar>

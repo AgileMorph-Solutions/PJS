@@ -10,6 +10,7 @@ import type { UserView } from "../types/user";
 import { api, ApiError, UNAUTHORIZED_EVENT } from "../repository/api";
 import { CENTRAL_ONLY_ROLES, canAccessProduction, canRecordIntake, canRunProduction, canWeighLoads, canSeeFactory, canTakeFactoryChecks, canReadProductionLogs, canWriteStageDirectly, type Role } from "../data/roles";
 import { warehouseSlug } from "../config/sites";
+import { clearLastSeen } from "../repository/lastSeen";
 
 type Status = "loading" | "anonymous" | "authenticated";
 
@@ -34,7 +35,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Any API call that comes back 401 (expired/revoked session) drops us back to the login form.
   useEffect(() => {
-    const onUnauthorized = () => { setMe(null); setStatus("anonymous"); };
+    const onUnauthorized = () => { setMe(null); setStatus("anonymous"); void clearLastSeen(); };
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
   }, []);
@@ -62,6 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // left is this browser: remembered site, drafts, and every cached record in memory. A full
     // reload drops the in-memory state in one go, so the next person to sign in on this machine
     // starts from nothing of the previous user's.
+    await clearLastSeen();
     try { localStorage.clear(); sessionStorage.clear(); } catch { /* storage blocked - nothing to clear */ }
     window.location.replace("/");
   }, []);
@@ -131,11 +133,11 @@ export function useProductionPermissions() {
   };
 }
 
-/** Where this user lands: admin sees the dashboard; the factory's roles go to Production; everyone else goes to their own
- * warehouse's Reception (a Branch Manager / QFS Officer has no dashboard access). */
+/** Where this user lands: Admin and the Branch Manager, who monitors, on the dashboard; the factory's roles in Production;
+ * everyone else on their own warehouse's Reception. */
 export function homePathFor(me: UserView): string {
   const site = me.site ?? me.warehouse;
-  if (me.role === "admin" || !site) return "/";
+  if (me.role === "admin" || me.role === "branch_manager" || !site) return "/";
   if (CENTRAL_ONLY_ROLES.includes(me.role)) return "/production/runs";
   // The QFS Officer starts from their list of quality checks, every section's (26 Nov 2026).
   if (me.role === "qfs_officer") return `/${warehouseSlug(site)}/quality-checks`;

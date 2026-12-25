@@ -70,6 +70,11 @@ export interface TransferOrigin {
   driver: string | null;
   driverPhone: string | null;
   dispatchedAt: string | null;
+  /** The town the Unit warehouse gave for the truck, its receipt number, the loaded truck's weight and its remarks. */
+  origin: string | null;
+  dispatchWhReceiptNo: string | null;
+  dispatchedGrossKg: number | null;
+  remarks: string | null;
   sent: { bags: number | null; netKg: number | null; moisture: number | null; kor: number | null; nutCount: number | null };
 }
 
@@ -378,6 +383,8 @@ export interface TransferRequest {
   /** The step: requested → dispatched → received. `state` is what a person reads. */
   status: TransferStatus;
   remarks: string | null;
+  /** The town its RCN comes from (Masters › Origins); null when not given. */
+  origin: string | null;
   lines: TransferLine[];
 
   /** The warehouse receipt number of the dispatch and of the receiving; null before they were required. */

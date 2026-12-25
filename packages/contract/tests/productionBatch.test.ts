@@ -39,15 +39,17 @@ describe("warehouse bin stock, as procurement left it", () => {
     const stock = warehouseBinStock([
       receipt("A", { "n-bin": { "Bin Number": "bin-03b" }, ...grn("30000") }, { lotNo: "LOT-YAK-2026-0001" }),
       receipt("B", { "n-bin": { "Bin Number": "BIN-03B" }, ...grn("12000.5") }),
-      // GRN quantity without a price: the record isn't complete yet, so the Lot isn't stock.
+      // GRN weight without a price yet: in stock all the same (24 Dec 2026), or production waits for a price it doesn't need.
       receipt("C", { "n-bin": { "Bin Number": "BIN-03B" }, "n-grn": { [GRN_QUANTITY_LABEL]: "999" } }),
+      // A price without a GRN weight: nothing recognised into stock yet.
+      receipt("C2", { "n-bin": { "Bin Number": "BIN-03B" }, "n-grn": { PRICE: "470" } }),
       receipt("D", { "n-bin": { "Bin Number": "BIN-03B" }, ...grn("500") }, { branches: { ...READY, "n-qfs": "fail" } }),
       // All of it left on a dispatched BKT.
       receipt("E", { "n-bin": { "Bin Number": "BIN-03B" }, ...grn("500") }, { branches: { ...READY, "n-xferdec": "transfer" } }),
     ], [], new Map(), [], [], new Map([["E", { kg: 500, unknown: false }]]));
     expect([...stock.keys()]).toEqual(["BIN-03B"]);
-    expect(stock.get("BIN-03B")!.kg).toBe(42000.5);
-    expect(stock.get("BIN-03B")!.lots.map((l) => l.receiptId)).toEqual(["A", "B"]);
+    expect(stock.get("BIN-03B")!.kg).toBe(42999.5);
+    expect(stock.get("BIN-03B")!.lots.map((l) => l.receiptId)).toEqual(["A", "B", "C"]);
     expect(stock.get("BIN-03B")!.lots[0]!.lotNo).toBe("LOT-YAK-2026-0001");
   });
 
@@ -225,7 +227,7 @@ describe("Lots that arrived on a BKT", () => {
   });
   const bkt = (id: string, status: TransferRequest["status"], lines: TransferRequest["lines"]): TransferRequest => ({
     id, transferDate: "2026-07-01", fromWarehouse: "BOUAKE", toWarehouse: "YAKRO FACTORY", toStore: null, status, remarks: null, lines,
-    dispatchWhReceiptNo: "D", receiveWhReceiptNo: "R", truckNo: "T", transporter: null, driver: null, driverPhone: null,
+    origin: null, dispatchWhReceiptNo: "D", receiveWhReceiptNo: "R", truckNo: "T", transporter: null, driver: null, driverPhone: null,
     dispatchedGrossKg: 10100 * lines.length, dispatchedAt: null, dispatchedBy: null,
     bagsReceived: 100 * lines.length, damagedBags: null, receivedGrossKg: 10050 * lines.length, korReceived: null, moistureReceived: null,
     nutCountReceived: null, receivedComment: null, receivedLotNoRaw: null, receivedAt: "2026-07-03T09:00:00.000Z", receivedBy: null,

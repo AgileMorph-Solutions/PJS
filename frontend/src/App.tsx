@@ -1,5 +1,8 @@
+import { Suspense, useEffect, useState } from "react";
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useParams } from "react-router-dom";
 import { AuthProvider, useAuth, homePathFor } from "./state/AuthContext";
+import { formatDateTime } from "@anagroci/contract/domain/dateFormat";
+import { Button } from "./components/ui/Button";
 import { RequireRole } from "./components/RequireRole";
 import { LoginPage } from "./pages/LoginPage";
 import { UsersPage } from "./pages/admin/UsersPage";
@@ -9,7 +12,7 @@ import { LogsPage } from "./pages/warehouse/LogsPage";
 import { SupplierAssignmentPage } from "./pages/masters/SupplierAssignmentPage";
 import { MySuppliersPage } from "./pages/MySuppliersPage";
 import { MySubmissionsPage } from "./pages/MySubmissionsPage";
-import { QUALITY_CHECK_VIEWERS, canOpenProductionPages, canReadProductionLogs, canSeeFactory, type Role } from "./data/roles";
+import { canReadDashboard, canReadWarehouseFeeds, QUALITY_CHECK_VIEWERS, canOpenProductionPages, canReadProductionLogs, canSeeFactory, type Role } from "./data/roles";
 import { Layout } from "./components/Layout";
 import { TrackingProvider, useTracking } from "./state/TrackingContext";
 import { PendingApprovalsProvider } from "./state/PendingApprovals";
@@ -72,7 +75,7 @@ import { BinDetailPage } from "./pages/masters/BinDetailPage";
 import { OriginsPage } from "./pages/masters/OriginsPage";
 import { QualityChecksPage } from "./pages/warehouse/QualityChecksPage";
 
-/** Everything a Branch Manager / QFS Officer can't reach; the API refuses it for them too. */
+/** Everything only the people who enter the warehouse's records reach; the API refuses it for the rest too. */
 const REVIEWERS: Role[] = ["admin", "warehouse_incharge"];
 
 /** /production/batches/:code from before production runs were renamed. */
@@ -81,45 +84,79 @@ function OldBatchLink() {
   return <Navigate to={`/production/runs/${encodeURIComponent(code)}`} replace />;
 }
 
-/** Dashboard for admin / Warehouse Incharge; everyone else lands on their own Reception. */
+/** Dashboard for the roles that read it (contract canReadDashboard); everyone else lands on their own page. */
 function HomeRoute() {
   const { me } = useAuth();
   if (!me) return null;
-  return REVIEWERS.includes(me.role) ? <DashboardPage /> : <Navigate to={homePathFor(me)} replace />;
+  return canReadDashboard(me.role) ? <DashboardPage /> : <Navigate to={homePathFor(me)} replace />;
 }
 
-/** Holds the first render until the initial load finishes, so pages never flash an empty dataset.
- * /production/* is exempted: those pages fetch their own data independently (useBtmIntakes,
- * useProductionBins, ...), so a slow or erroring procurement load has no reason to block them. */
+/** Hands what others change to the trucks on screen. */
+function Live({ children }: { children: React.ReactNode }) {
+  const { reloadTrucks } = useTracking();
+  return <LiveUpdatesProvider onTrucks={reloadTrucks}>{children}</LiveUpdatesProvider>;
+}
+
+/** Says the page still shows the last visit's data: once the wait is long enough to notice, or at once when the server can't be reached. */
+function StaleNotice({ savedAt }: { savedAt: string }) {
+  const { loading, error, refresh } = useTracking();
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setSlow(true), 700); return () => clearTimeout(t); }, []);
+  const failed = !loading && error;
+  if (!slow && !failed) return null;
+  return (
+    <div role="status" className="fixed inset-x-4 bottom-4 z-40 mx-auto flex w-fit items-center lg:left-76 gap-3 rounded-xl border border-ambernut-200 bg-ambernut-50 px-4 py-2.5 text-[13px] text-ambernut-900 shadow-xl">
+      <span aria-hidden="true" className={`material-symbols-outlined text-[18px] ${failed ? "" : "animate-spin"}`}>{failed ? "cloud_off" : "progress_activity"}</span>
+      <span>{failed ? `${error} This is what you saw on ${formatDateTime(savedAt)}; it can't be changed until the server answers.` : `Updating… This is from ${formatDateTime(savedAt)}.`}</span>
+      {failed && <span className="shrink-0"><Button variant="secondary" onClick={() => void refresh()}>Try again</Button></span>}
+    </div>
+  );
+}
+
+function PageLoading() {
+  return (
+    <div className="p-10 space-y-4 animate-pulse" role="status" aria-label="Loading">
+      <div className="h-8 w-64 bg-warmstone-200 rounded-lg" />
+      <div className="h-4 w-96 max-w-full bg-warmstone-100 rounded-lg" />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 pt-4">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="h-24 bg-warmstone-100 rounded-2xl" />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Holds a page only for what it needs, so none flashes an empty dataset: every address needs the masters (the warehouse
+ * sections are built from them), and a page that reads the trucks or the jute ledgers waits for those by itself — it
+ * suspends (state/TrackingContext.tsx) and the Suspense here shows the loading page. The rest open at once.
+ * /production/* waits for nothing here: those pages fetch their own data (useBtmIntakes, useProductionBins, ...), so a
+ * slow or erroring procurement load has no reason to block them. */
 function LoadGate({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation();
-  const { loading, error, receipts } = useTracking();
-  if (pathname.startsWith("/production")) return <>{children}</>;
-  if (loading && receipts.length === 0) {
-    return (
-      <div className="p-10 space-y-4 animate-pulse">
-        <div className="h-8 w-64 bg-warmstone-200 rounded-lg" />
-        <div className="h-4 w-96 bg-warmstone-100 rounded-lg" />
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 pt-4">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-24 bg-warmstone-100 rounded-2xl" />
-          ))}
-        </div>
-      </div>
-    );
-  }
-  if (error && receipts.length === 0) {
+  const { error, mastersReady, firstLoadFailed, stale, freshStart } = useTracking();
+  const page = <Suspense fallback={<PageLoading />}>{children}</Suspense>;
+  if (pathname.startsWith("/production")) return page;
+  if (firstLoadFailed) {
     return (
       <div className="p-10 max-w-md">
         <div className="w-11 h-11 rounded-2xl bg-danger-100 text-danger-700 flex items-center justify-center mb-4">
           <span className="material-symbols-outlined">cloud_off</span>
         </div>
-        <h2 className="text-lg font-bold text-warmstone-900 mb-1.5">Can't reach the server</h2>
+        <h2 className="text-[17px] font-bold text-warmstone-900 mb-1.5">Can't reach the server</h2>
         <p className="text-sm text-warmstone-500 leading-relaxed">{error}</p>
       </div>
     );
   }
-  return <>{children}</>;
+  if (!mastersReady) return <PageLoading />;
+  // The last visit's data can be read but not worked on until the server's is in (`inert`): nobody saves over a newer value
+  // they were never shown.
+  return (
+    <>
+      <div key={freshStart} className="contents" inert={stale !== null}>{page}</div>
+      {stale && <StaleNotice savedAt={stale} />}
+    </>
+  );
 }
 
 function AppRoutes() {
@@ -143,16 +180,19 @@ function AppRoutes() {
               <Route element={<RequireRole roles={[...QUALITY_CHECK_VIEWERS]} />}>
                 <Route path="quality-checks" element={<QualityChecksPage />} />
               </Route>
+              {/* Read by the Branch Manager and Price Approval too (24 Dec 2026); each page offers only what its reader may do. */}
+              <Route element={<RequireRole allow={(me) => canReadWarehouseFeeds(me.role)} />}>
+                {/* Reception at a Central warehouse: trucks from the Unit warehouse (24 Nov 2026). Static, so it wins over receipts/:id. */}
+                <Route path="receipts/from-unit" element={<FromUnitReceptionPage />} />
+                <Route path="delivery-plans" element={<DeliveryPlansPage />} />
+                <Route path="delivery-plans/:id" element={<OneWarehouseOnly><DeliveryPlanDetailPage /></OneWarehouseOnly>} />
+              </Route>
               <Route element={<RequireRole roles={REVIEWERS} />}>
                 {/* Static, so it wins over the open `receipts/:id` above - "batch" is never an id. */}
                 <Route path="receipts/batch" element={<OneWarehouseOnly><BatchEntryPage /></OneWarehouseOnly>} />
                 <Route path="receipts/new/:id/:stageId" element={<OneWarehouseOnly><IntakeWizardPage /></OneWarehouseOnly>} />
-                {/* Reception at a Central warehouse: trucks from the Unit warehouse (24 Nov 2026). Static, so it wins over receipts/:id. */}
-                <Route path="receipts/from-unit" element={<FromUnitReceptionPage />} />
                 <Route path="stock" element={<OneWarehouseOnly><StockPage /></OneWarehouseOnly>} />
                 <Route path="drying" element={<OneWarehouseOnly><DryingJobsPage /></OneWarehouseOnly>} />
-                <Route path="delivery-plans" element={<DeliveryPlansPage />} />
-                <Route path="delivery-plans/:id" element={<OneWarehouseOnly><DeliveryPlanDetailPage /></OneWarehouseOnly>} />
                 <Route path="warehouse-activities" element={<WarehouseActivitiesPage />} />
                 <Route path="warehouse-activities/:binCode" element={<OneWarehouseOnly><WarehouseActivityDetailPage /></OneWarehouseOnly>} />
                 <Route path="warehouse-activities/:binCode/activities" element={<OneWarehouseOnly><WarehouseActivityDetailPage tab="activities" /></OneWarehouseOnly>} />
@@ -167,6 +207,12 @@ function AppRoutes() {
               </Route>
             </Route>
 
+            {/* Where the dashboard's figures link to (see DashboardPage), so for everyone who reads it. */}
+            <Route element={<RequireRole allow={(me) => canReadDashboard(me.role)} />}>
+              <Route path="/procurement/receipts" element={<LegacyListRedirect leaf="receipts" />} />
+              <Route path="/procurement/receipts/:id" element={<LegacyReceiptDetailRedirect />} />
+            </Route>
+
             <Route element={<RequireRole roles={REVIEWERS} />}>
               {/* No site dimension on this table at all (see IssuedToProductionPage's own header
                   comment) - deliberately outside the /:site/* tree, unlike dispatches above. */}
@@ -176,9 +222,7 @@ function AppRoutes() {
                   resolves a site to redirect into. No "Receiving"/"Warehouse Receiving" legacy route
                   existed pre-split (that page didn't exist yet), so there's nothing to redirect for
                   it. */}
-              <Route path="/procurement/receipts" element={<LegacyListRedirect leaf="receipts" />} />
               <Route path="/procurement/receipts/new/:id/:stageId" element={<LegacyIntakeRedirect />} />
-              <Route path="/procurement/receipts/:id" element={<LegacyReceiptDetailRedirect />} />
               <Route path="/procurement/stock" element={<LegacyListRedirect leaf="stock" />} />
               <Route path="/procurement/drying" element={<LegacyListRedirect leaf="drying" />} />
 
@@ -258,7 +302,7 @@ function AppRoutes() {
             <Route element={<RequireRole roles={["branch_manager"]} />}>
               <Route path="/my-suppliers" element={<MySuppliersPage />} />
             </Route>
-            <Route element={<RequireRole roles={["branch_manager", "qfs_officer"]} />}>
+            <Route element={<RequireRole roles={["qfs_officer"]} />}>
               <Route path="/my-submissions" element={<MySubmissionsPage />} />
             </Route>
             <Route element={<RequireRole roles={["admin"]} />}>
@@ -279,7 +323,7 @@ function AuthGate() {
   if (status === "anonymous" || !me) return <LoginPage />;
   return (
     <TrackingProvider key={me.id}>
-      <LiveUpdatesProvider>
+      <Live>
         <PendingApprovalsProvider>
           <Layout>
             <LoadGate>
@@ -287,7 +331,7 @@ function AuthGate() {
             </LoadGate>
           </Layout>
         </PendingApprovalsProvider>
-      </LiveUpdatesProvider>
+      </Live>
     </TrackingProvider>
   );
 }

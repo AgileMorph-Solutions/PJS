@@ -1,8 +1,8 @@
 /**
  * Client change, Oct 2026: "Hide price/amount fields from the Warehouse In-Charge and show them to the Branch Manager."
  * What must hold: nothing the Incharge receives carries a price or an amount (truck, list, approvals, export); the Incharge can't
- * write them by any route (form, stage write, upload); the Branch Manager sets the price directly, without approval, and only on
- * their own suppliers' trucks; Admin keeps seeing everything; and the GRN lock still waits for the price the Incharge can't see.
+ * write them by any route (form, stage write, upload); Price Approval sets the price directly, without approval (24 Dec 2026: no
+ * longer the Branch Manager, who still sees it); Admin keeps seeing everything; and the GRN lock still waits for the price the Incharge can't see.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import ExcelJS from "exceljs";
@@ -11,6 +11,7 @@ import { buildApp } from "../src/app.js";
 import { hashPassword } from "../src/auth/password.js";
 import { setStageFields } from "../src/services/receipts.js";
 import { ensureBin, truckToGrn } from "./helpers/truckToGrn.js";
+import { siteBinStock } from "../src/services/binStock.js";
 import { downloadWorkbook, previewWorkbook, sectionFor } from "../src/services/workbook.js";
 
 const prisma = new PrismaClient();
@@ -57,8 +58,8 @@ beforeAll(async () => {
   await login("admin", "admin", null);
   await login("wi", "warehouse_incharge", SITE);
   await login("bm", "branch_manager", SITE);
+  await login("pa", "price_approver", SITE);
   bin = await ensureBin(prisma, SITE);
-  await prisma.branchManagerSupplier.create({ data: { userId: ids.bm!, supplierCode: MINE, assignedById: ids.admin! } });
   mine = await truck(MINE);
   notMine = await truck(NOT_MINE);
 });
@@ -68,36 +69,37 @@ afterAll(async () => {
   await app.close();
 });
 
-describe("the Branch Manager sets the price", () => {
+describe("Price Approval sets the price", () => {
   it("directly, with no approval; the amount follows (price × paid weight)", async () => {
-    const res = await call("bm", "PUT", `/api/receipts/${mine}/price`, { price: "470" });
+    const res = await call("pa", "PUT", `/api/receipts/${mine}/price`, { price: "470" });
     expect(res.statusCode).toBe(200);
     expect(res.json().data.stageData["n-grn"]).toMatchObject({ PRICE: "470", AMOUNT: "19158140" });
     expect(await prisma.formSubmission.count({ where: { receiptId: mine } })).toBe(0);
   });
 
-  it("only on their own suppliers' trucks, and only as a real price", async () => {
-    expect((await call("bm", "PUT", `/api/receipts/${notMine}/price`, { price: "470" })).statusCode).toBe(403);
-    const bad = await call("bm", "PUT", `/api/receipts/${mine}/price`, { price: "abc" });
+  it("and nobody else but an Admin; and only as a real price", async () => {
+    for (const who of ["bm", "wi"]) expect((await call(who, "PUT", `/api/receipts/${notMine}/price`, { price: "470" })).statusCode, who).toBe(403);
+    const bad = await call("pa", "PUT", `/api/receipts/${mine}/price`, { price: "abc" });
     expect(bad.statusCode).toBe(422);
     expect(bad.json().error).toMatch(/number above 0/);
   });
 
-  it("no longer through the approval form", async () => {
-    const res = await call("bm", "POST", `/api/receipts/${mine}/submissions`, { values: { "n-grn": { PRICE: "480" } } });
-    expect(res.statusCode).toBe(422);
+  it("neither they nor the Branch Manager have a form to submit", async () => {
+    for (const who of ["bm", "pa"]) {
+      expect((await call(who, "POST", `/api/receipts/${mine}/submissions`, { values: { "n-gate": { "VEHICLE NO.": "X" } } })).statusCode, who).toBe(403);
+    }
   });
 });
 
 describe("the Warehouse Incharge never sees or writes a price", () => {
-  it("not on the truck, not in the list, not in the truck's links; Admin and the Branch Manager still do", async () => {
+  it("not on the truck, not in the list, not in the truck's links; Admin, Price Approval and the Branch Manager do", async () => {
     const one = (await call("wi", "GET", `/api/receipts/${mine}`)).json();
     expect(hasMoney(one.data?.stageData ?? one.stageData)).toBe(false);
     const list = (await call("wi", "GET", "/api/receipts")).json();
     const rows = (list.data ?? list) as { id: string; stageData: Record<string, Record<string, string>> }[];
     expect(rows.find((r) => r.id === mine)).toBeTruthy();
     expect(rows.some((r) => hasMoney(r.stageData))).toBe(false);
-    for (const who of ["admin", "bm"]) {
+    for (const who of ["admin", "bm", "pa"]) {
       const r = (await call(who, "GET", `/api/receipts/${mine}`)).json();
       expect((r.data ?? r).stageData["n-grn"]).toMatchObject({ PRICE: "470", AMOUNT: "19158140" });
     }
@@ -138,16 +140,19 @@ describe("the Warehouse Incharge never sees or writes a price", () => {
 });
 
 describe("the GRN lock", () => {
-  it("still waits for the price: the Incharge's GRN quantity locks a truck whose price the Branch Manager set", async () => {
+  it("still waits for the price: the Incharge's GRN quantity locks a truck whose price Price Approval set", async () => {
     expect((await prisma.receipt.findUniqueOrThrow({ where: { id: mine } })).lockedAt).toBeNull();
     const res = await call("wi", "PATCH", `/api/receipts/${mine}/stages/n-grn`, { fields: { [GRN]: "40762" } });
     expect(res.statusCode).toBe(200);
     expect((await prisma.receipt.findUniqueOrThrow({ where: { id: mine } })).lockedAt).not.toBeNull();
-    const late = await call("bm", "PUT", `/api/receipts/${mine}/price`, { price: "480" });
+    const late = await call("pa", "PUT", `/api/receipts/${mine}/price`, { price: "480" });
     expect(late.statusCode).toBe(422);
   });
 
-  it("does not lock a truck with a GRN quantity and no price", async () => {
+  // User, 24 Dec 2026: the Bin must show in production once the GRN is done, not after every reception step.
+  it("a GRN weight with no price puts the Lot in its Bin's stock, and leaves the record open", async () => {
+    const stock = await siteBinStock([SITE]);
+    expect(stock.get(bin)?.lots.map((l) => l.receiptId)).toEqual(expect.arrayContaining([mine, notMine]));
     expect((await prisma.receipt.findUniqueOrThrow({ where: { id: notMine } })).lockedAt).toBeNull();
   });
 });

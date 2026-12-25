@@ -355,8 +355,8 @@ describe("phase order: a phase opens only when the one before is complete", () =
     expect(stageGate({ stageData: finals, branches: { "n-qfs": "pass" } }, "n-grn").open).toBe(true);
   });
 
-  it("Other activities, the ledger, transfer and the stock update wait for a complete GRN", () => {
-    for (const s of ["n-otheract", "n-ledger", "n-xferdec", "n-stock"]) {
+  it("Other activities, the ledger and the stock update wait for a complete GRN", () => {
+    for (const s of ["n-otheract", "n-ledger", "n-stock"]) {
       expect(stageGate({ stageData: {}, branches: {} }, s).message).toMatch(/locked until the GRN is complete/);
       expect(stageGate({ stageData: { "n-grn": { PRICE: "470", "GRN Weight (kept separate from Gross/Net/Paid)": "40822" } }, branches: {} }, s).open).toBe(true);
     }

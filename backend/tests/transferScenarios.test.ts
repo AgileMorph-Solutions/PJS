@@ -51,7 +51,7 @@ async function truck(pieces: { lotId: number; bags: number }[], truckNo: string)
   const t = await ok("sender", "POST", "/api/transfers", { transferDate: TODAY, fromWarehouse: U, toWarehouse: C, lines: pieces.map((p) => ({ transferLotId: p.lotId, bags: p.bags })) });
   const gross = (t.lines as { netWeightKg: number; bags: number }[]).reduce((a, l) => a + l.netWeightKg + l.bags, 0);
   return ok("sender", "POST", `/api/transfers/${t.id}/dispatch`, {
-    whReceiptNo: "9101", truckNo, transporter: "KONE & FILS", driver: "Kone", driverPhone: String(++phone).padStart(10, "0"), dispatchedGrossKg: gross,
+    whReceiptNo: "9101", truckNo, transporter: "KONE & FILS", driver: "Kone", driverPhone: String(++phone).padStart(10, "0"), transferFicheNo: String(88700000 + phone % 100000), dispatchedGrossKg: gross,
   });
 }
 

@@ -35,7 +35,7 @@ async function truck(lotId: number, bags: number, truckNo: string, dispatch = tr
   const t = await createTransfer({ transferDate: today, fromWarehouse: U, toWarehouse: C, lines: [{ transferLotId: lotId, bags }] });
   if (!dispatch) return t;
   const gross = t.lines.reduce((a, l) => a + (l.netWeightKg ?? 0) + (l.bags ?? 0), 0);
-  return dispatchTransfer(t.id, { ...CREW, driverPhone: String(++phone).padStart(10, "0"), truckNo, dispatchedGrossKg: gross });
+  return dispatchTransfer(t.id, { ...CREW, driverPhone: String(++phone).padStart(10, "0"), transferFicheNo: String(88500000 + phone % 100000), truckNo, dispatchedGrossKg: gross });
 }
 
 const stock = () => rcnClosingStockAt([U]);
@@ -68,7 +68,7 @@ describe("RCN closing stock at a Unit warehouse: it leaves when its truck does",
     expect((await stock()).totalKg).toBe(0);
 
     // Dispatched: the warehouse is 24,600 kg lighter, and the truck says so.
-    const first = await dispatchTransfer(waitingTruck.id, { ...CREW, driverPhone: String(++phone).padStart(10, "0"), truckNo: "RCS-1", dispatchedGrossKg: 24_900 });
+    const first = await dispatchTransfer(waitingTruck.id, { ...CREW, driverPhone: String(++phone).padStart(10, "0"), transferFicheNo: String(88500000 + phone % 100000), truckNo: "RCS-1", dispatchedGrossKg: 24_900 });
     s = await stock();
     expect(s.totalKg).toBe(-24_600);
     expect(s.waiting).toEqual([{ warehouse: U, lotId: lot.id, lotNo: lot.lotNo, bags: 200, kg: 16_400 }]);

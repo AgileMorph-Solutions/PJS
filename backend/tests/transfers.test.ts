@@ -51,7 +51,9 @@ async function cleanup() {
 /** Who drives it: required to dispatch, and the same on every test truck. */
 /** A driver drives one truck at a time (24 Nov 2026), so each test truck gets its own: a fresh 10-digit phone each time it is spread. */
 let phoneSeq = 102030400;
-const CREW = { transporter: "KONE & FILS", driver: "Kone", get driverPhone() { return String(++phoneSeq).padStart(10, "0"); } };
+/** So does its new transfer fiche, whose number a truck can't leave without (24 Dec 2026). */
+let ficheSeq = 88300000;
+const CREW = { transporter: "KONE & FILS", driver: "Kone", get driverPhone() { return String(++phoneSeq).padStart(10, "0"); }, get transferFicheNo() { return String(++ficheSeq); } };
 
 /**
  * Dispatch with the crew filled in, and — unless the test gives one — a loaded weight of 1 kg per bag (0 kg of RCN), which
@@ -285,7 +287,7 @@ describe("RCN moves one way: Unit to Central", () => {
   });
 
   it("a Lot can only be marked ready once nothing is open, and says what is missing", async () => {
-    await expect(setBranch(await centralLot(false), "n-xferdec", "production")).rejects.toThrow(/allocate a Bin, complete the GRN .*, answer the Drying step/);
+    await expect(setBranch(await centralLot(false), "n-xferdec", "production")).rejects.toThrow(/allocate a Bin, record the GRN weight, answer the Drying step/);
     const ready = await setBranch(await centralLot(), "n-xferdec", "production");
     expect(ready.status).toBe("ready_for_production");
   });
@@ -355,6 +357,27 @@ describe("each warehouse writes only its own half", () => {
     expect((await as("sender", "POST", `/api/transfers/${id}/dispatch`, body)).statusCode).toBe(200);
   });
 
+  it("a truck leaves only with its new transfer fiche's number, a free one, and saves nothing when refused", async () => {
+    const lines = [{ receiptId: await lot(), bags: 10 }];
+    const t = await createTransfer({ transferDate: D, fromWarehouse: A, toWarehouse: B, lines });
+    const taken = (await prisma.transferRequest.findUniqueOrThrow({ where: { id } })).transferFicheNo!;
+    const send = (more: object) => as("sender", "POST", `/api/transfers/${t.id}/dispatch`, { whReceiptNo: "9001", truckNo: "FICHE-RIG", dispatchedGrossKg: 10, ...CREW, ...more });
+    for (const [more, why] of [
+      [{ transferFicheNo: "" }, /number of the new transfer fiche/],
+      [{ transferFicheNo: "12B" }, /Numbers only/],
+      [{ transferFicheNo: taken }, new RegExp(`Invalid fiche: ${taken} is already on ${id}`)],
+      [{ transferFicheNo: "88399001", sourceFicheNo: "88399001" }, /Invalid fiche: 88399001/],
+      [{ transferFicheNo: "88399001", origin: "NO SUCH TOWN" }, /NO SUCH TOWN/i],
+    ] as const) {
+      const res = await send(more);
+      expect(res.statusCode, String(why)).toBe(422);
+      expect(res.json().error).toMatch(why);
+    }
+    expect(await prisma.transferRequest.findUniqueOrThrow({ where: { id: t.id } })).toMatchObject({ status: "requested", sourceFicheNo: null, transferFicheNo: null });
+    expect((await send({ transferFicheNo: "0088399001", sourceFicheNo: "88399002" })).statusCode).toBe(200);
+    expect(await prisma.transferRequest.findUniqueOrThrow({ where: { id: t.id } })).toMatchObject({ status: "dispatched", sourceFicheNo: "88399002", transferFicheNo: "88399001" });
+  });
+
   it("only the destination records the arrival — the sender can't fill in what 'arrived'", async () => {
     const body = { whReceiptNo: "8001", bagsReceived: 574, receivedGrossKg: 48820, receivedComment: "16 bags short", lines: await bins(id) };
     expect((await as("sender", "POST", `/api/transfers/${id}/receive`, body)).statusCode).toBe(403);
@@ -379,12 +402,13 @@ describe("each warehouse writes only its own half", () => {
     expect((await as("stranger", "GET", "/api/transfers")).json()).toEqual([]);
   });
 
-  it("an admin can do either half, and a Branch Manager can't touch transfers at all", async () => {
+  it("an admin can do either half, and a Branch Manager only reads which trucks are on the road", async () => {
     const r = await as("admin", "POST", "/api/transfers", { transferDate: D, fromWarehouse: A, toWarehouse: B, lines: [{ receiptId: await lot(), bags: 5 }] });
     const t = r.json().id;
     expect((await as("admin", "POST", `/api/transfers/${t}/dispatch`, { whReceiptNo: "9001", truckNo: "ADMIN-RIG", dispatchedGrossKg: 5, ...CREW })).statusCode).toBe(200);
     expect((await as("admin", "POST", `/api/transfers/${t}/receive`, { whReceiptNo: "8001", bagsReceived: 5, receivedGrossKg: 5, lines: await bins(t) })).statusCode).toBe(200);
-    expect((await as("bm", "GET", "/api/transfers")).statusCode).toBe(403);
+    expect((await as("bm", "GET", "/api/transfers")).statusCode).toBe(200);
+    expect((await as("bm", "GET", `/api/transfers/${t}`)).statusCode).toBe(403);
     expect((await as("bm", "POST", `/api/transfers/${t}/dispatch`, { whReceiptNo: "9001", truckNo: "X" })).statusCode).toBe(403);
   });
 

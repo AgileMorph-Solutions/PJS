@@ -113,5 +113,5 @@ not a `reply.code(...)` scattered inline in a route, which is how the codes drif
 `auth/plugin.ts`'s `registerAuth(app)` must be called **before** the route registrations in `app.ts`
 (its hook only covers routes added after it). New site-scoped reads use `scopedSite(req, warehouse)`,
 never `resolveSite` directly; new writes for Warehouse Incharge/admin only need nothing extra, and a
-route a Branch Manager / QFS Officer should reach must be added to `auth/policy.ts`. Route tests
+route a Branch Manager / Price Approval / QFS Officer should reach must be added to `auth/policy.ts`. Route tests
 that need a session use `buildApp().inject()` — see `tests/userManagement.test.ts`.

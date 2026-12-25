@@ -6,13 +6,13 @@ import { useBranchManagers } from "../../state/userManagement";
 import { api } from "../../repository/api";
 import type { BranchManagerView } from "../../types/user";
 
-/** Warehouse Incharge assigns which suppliers each Branch Manager may report for. Edited as a
+/** Which suppliers each Branch Manager looks after. It no longer limits what they see (24 Dec 2026). Edited as a
  * checklist and saved as the BM's whole set. */
 export function SupplierAssignmentPage() {
   const bms = useBranchManagers();
   return (
     <div className="space-y-5">
-      <PageHeader kicker="Masters" title="Supplier assignment" lede="A Branch Manager can only see receipts and submit forms for the suppliers assigned to them here." />
+      <PageHeader kicker="Masters" title="Supplier assignment" lede="The suppliers each Branch Manager looks after, listed on their My suppliers page. They see every truck at their warehouse either way." />
       {bms.rows.length === 0 && <EmptyState title={bms.loading ? "Loading…" : "No Branch Managers yet"} hint="An admin creates Branch Manager accounts under Users." />}
       {bms.rows.map((bm) => <BranchManagerCard key={bm.id} bm={bm} onSaved={() => void bms.refetch()} />)}
     </div>

@@ -22,7 +22,7 @@ export function InfoCard({
         <span className="w-8 h-8 rounded-lg bg-brand-50 text-brand-700 flex items-center justify-center shrink-0">
           <span className="material-symbols-outlined text-[18px]">{icon}</span>
         </span>
-        <h3 className="text-[14px] font-bold text-warmstone-900 flex-1">{title}</h3>
+        <h3 className="text-[15px] font-bold text-warmstone-900 flex-1">{title}</h3>
         {badge}
       </header>
       <dl className="px-5 pb-4 space-y-2 flex-1">{children}</dl>

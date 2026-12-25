@@ -28,7 +28,7 @@ const Ctx = createContext<ProductionFactory>({ factory: undefined, factories: []
 
 export function ProductionFactoryLayout({ children }: { children?: ReactNode }) {
   const isAdmin = useMe().role === "admin";
-  const { masters, loading } = useTracking();
+  const { masters, loading, mastersReady } = useTracking();
   const [chosen, setChosen] = useState<string | null>(() => localStorage.getItem(STORAGE_KEY));
 
   // Production runs at a Central warehouse site — the type set in Masters › Warehouses, the same rule that opens
@@ -51,7 +51,7 @@ export function ProductionFactoryLayout({ children }: { children?: ReactNode }) 
   };
 
   // Until the masters arrive an admin has no factory to send, and the pages' first read would be refused.
-  if (isAdmin && !factory && loading) return null;
+  if (isAdmin && !factory && loading && !mastersReady) return null;
   return <Ctx.Provider value={{ factory, factories, choose }}>{children ?? <Outlet />}</Ctx.Provider>;
 }
 

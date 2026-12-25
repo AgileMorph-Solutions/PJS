@@ -23,17 +23,21 @@
 import { Prisma } from "@prisma/client";
 import { yearOf } from "@anagroci/contract/domain/ids";
 import type { ReceiptRecord, TransferRequest, TransferStatus } from "@anagroci/contract/types/receipt";
+import { normalizeOriginName } from "@anagroci/contract/domain/origin";
+import { assertKnownOrigin } from "./masters.js";
 import { canTransferBetween, driverPhoneProblem, normalizeName, normalizePhone, normalizeTruckNo, sameDriver, transferFieldProblem, formatLotPiece, lotPieceProblem, pieceChanged, suggestedPiece, TRANSFER_DIRECTION_MESSAGE, transferDestinationGroups, transferState, transferVariance, type TransferDestination, type TransferValueKind } from "@anagroci/contract/domain/transfers";
 import { parseQty } from "@anagroci/contract/domain/receiptMath";
 import { lotLeft, lotNetKg, lotPieceProblem as transferLotPieceProblem, pieceNetKg, pieceWeightProblem, readNumber } from "@anagroci/contract/domain/transferLot";
 import { isGrnComplete } from "@anagroci/contract/domain/recordLock";
 import { deriveStatus } from "@anagroci/contract/domain/receiptStatus";
 import { canCorrectRecords } from "@anagroci/contract/data/roles";
+import { TRANSFER_FICHE_MISSING } from "@anagroci/contract/domain/transferDocuments";
 import { prisma } from "../db.js";
 import { binWithoutWarehouseMessage, ValidationError } from "../domain/validation.js";
 import { toReceiptRecord } from "../serialize.js";
 import { nextTransferId, siteOf, siteTypeOf } from "./ids.js";
 import { applyBranch, loadReceiptRow, type WriteOpts } from "./receipts.js";
+import { setTransferFicheNumbers } from "./ficheNumbers.js";
 import { resolveSite } from "../domain/site.js";
 
 type Tx = Prisma.TransactionClient;
@@ -64,6 +68,8 @@ export interface TransferInput {
   fromWarehouse?: string;
   toWarehouse?: string;
   remarks?: string | null;
+  /** One of Masters › Origins, or blank. */
+  origin?: string | null;
   lines?: TransferLineInput[];
 }
 
@@ -75,6 +81,10 @@ export interface DispatchLineQuality extends LineRef {
 }
 
 export interface DispatchInput {
+  /** Its two CCA fiches' numbers, and its origin: step 1 of the dispatch (24 Dec 2026). One left out stays as it is on the BKT. */
+  sourceFicheNo?: string | null;
+  transferFicheNo?: string | null;
+  origin?: string | null;
   /** The warehouse receipt number this dispatch is recorded against (required). */
   whReceiptNo?: string | null;
   /** Quality per Lot. A Lot left out here takes its own quality check's moisture, KOR and nut count. */
@@ -205,6 +215,7 @@ export function toWire(t: TransferRow): TransferRequest {
     toStore: t.toStore,
     status: facts.status,
     remarks: t.remarks,
+    origin: t.origin,
     lines,
     dispatchWhReceiptNo: t.dispatchWhReceiptNo,
     receiveWhReceiptNo: t.receiveWhReceiptNo,
@@ -424,9 +435,10 @@ export async function createTransferIn(tx: Tx, input: TransferInput, opts: Write
   const named = await tx.warehouse.findUnique({ where: { name: input.toWarehouse!.trim() }, select: { name: true, site: true } });
   const toStore = named?.site ? named.name : null;
 
+  await assertKnownOrigin(tx, input.origin);
   const id = await nextTransferId(tx, date);
   await tx.transferRequest.create({
-    data: { id, transferDate: date, fromWarehouse: from, toWarehouse: to, toStore, remarks: input.remarks?.trim() || null },
+    data: { id, transferDate: date, fromWarehouse: from, toWarehouse: to, toStore, remarks: input.remarks?.trim() || null, origin: normalizeOriginName(input.origin) || null },
   });
   await addLines(tx, id, from, input.lines!, opts);
   return id;
@@ -597,10 +609,13 @@ export async function dispatchTransferIn(tx: Tx, id: string, input: DispatchInpu
   }
 
   await assertTruckAndDriverFree(tx, id, t.fromWarehouse, truckNo, driver);
+  await setTransferFicheNumbers(tx, id, { source: input.sourceFicheNo, transfer: input.transferFicheNo });
+  if (input.origin !== undefined) await assertKnownOrigin(tx, input.origin);
 
   await tx.transferRequest.update({
     where: { id },
     data: {
+      ...(input.origin === undefined ? {} : { origin: normalizeOriginName(input.origin) || null }),
       status: "dispatched", truckNo, transporter: normalizeName(input.transporter) || null, ...driver,
       dispatchedGrossKg: gross, dispatchWhReceiptNo: whReceiptNo, dispatchedAt: new Date(), dispatchedBy: opts.actor?.id ?? null,
     },
@@ -612,7 +627,10 @@ export async function dispatchTransferIn(tx: Tx, id: string, input: DispatchInpu
 export async function dispatchTransfer(id: string, input: DispatchInput, opts: WriteOpts = {}) {
   const row = await prisma.$transaction(async (tx) => {
     await dispatchTransferIn(tx, id, input, opts);
-    return tx.transferRequest.findUniqueOrThrow({ where: { id }, include: INCLUDE });
+    const sent = await tx.transferRequest.findUniqueOrThrow({ where: { id }, include: INCLUDE });
+    // Not in dispatchTransferIn: the workbook upload uses that too, and its BKT Loading sheet has no fiche column.
+    if (!sent.transferFicheNo) throw new ValidationError(TRANSFER_FICHE_MISSING);
+    return sent;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   return toWire(row);
 }

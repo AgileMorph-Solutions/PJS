@@ -7,7 +7,7 @@ import { useSubmissions } from "../../state/userManagement";
 import { isSupplierLinkedField } from "@anagroci/contract/domain/supplierCode";
 
 /**
- * A Branch Manager's / QFS Officer's form, filled in on the same stage cards everyone else uses (team, 23 Nov 2026: "the form
+ * A QFS Officer's form, filled in on the same stage cards everyone else uses (team, 23 Nov 2026: "the form
  * should be the same for everyone"). Their fields are typed into a draft here, never saved field by field; the whole draft is
  * submitted for the Warehouse Incharge to approve. Shared by every stage card of the page, since one form spans several stages
  * (the QFS Officer's: Quality analysis and Unloading).

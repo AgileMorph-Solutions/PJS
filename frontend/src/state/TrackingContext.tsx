@@ -4,6 +4,9 @@ import {
 import type { ReceiptRecord } from "../types/receipt";
 import { deriveStatus } from "../domain/receiptStatus";
 import { api, ApiError } from "../repository/api";
+import { markLastSeenInUse, readLastSeen, saveLastSeen, type LastSeen } from "../repository/lastSeen";
+import { mergeFreshTrucks } from "./freshTrucks";
+import { useRefetchOnLive } from "./LiveUpdates";
 import { useLoaded } from "./useLoaded";
 import { useMe } from "./AuthContext";
 import { canReadWarehouseFeeds } from "@anagroci/contract/data/roles";
@@ -18,6 +21,15 @@ import type { Masters, Supplier } from "../repository/mastersRepo";
  * consumer keeps reading `receipts` / `masters` / `ledgerEntries` synchronously and none of the
  * pages had to change. Mutations apply optimistically and reconcile with the server's response —
  * which matters because the server owns the derived status and the timeline.
+ *
+ * The trucks, the jute ledgers and the masters each arrive on their own (24 Dec 2026: every page used to wait for all three).
+ * A component that reads `receipts` / `getReceipt` / `ledgerEntries` before their first load has finished SUSPENDS there
+ * (it throws the promise, which React's Suspense waits for), and App.tsx's LoadGate shows the loading page; one that doesn't read them opens at once. So no page can
+ * show an unloaded list as an empty one, and none has to say what it waits for.
+ *
+ * A refresh first shows what this person last saw (repository/lastSeen.ts), marked `stale`, and swaps in the server's copy when
+ * it lands. What others save arrives through `reloadTrucks` (state/LiveUpdates.tsx). Neither ever replaces a truck being typed
+ * in or saved here (`isMine`).
  *
  * Only `createReceipt` had to become async: it returns a server-assigned id that both call sites
  * immediately navigate to, and a provisional client-side id would 404 on reload.
@@ -57,6 +69,16 @@ interface TrackingApi {
   /** Sends a step's unsaved edits now; resolves once the server has them (callers that don't need to wait ignore it). */
   flushStage: (id: string, stageId: string) => Promise<void>;
   loading: boolean;
+  /** The masters' first load has finished: the warehouse sections, and so every address in the app, come from them. */
+  mastersReady: boolean;
+  /** Something in the first load didn't arrive and hasn't since: there is no page to show, only `error`. */
+  firstLoadFailed: boolean;
+  /** When the data on screen was saved, while it is still the last visit's and the server's hasn't arrived; null otherwise. */
+  stale: string | null;
+  /** Moves when the record on screen turned out to have changed since the last visit: its page starts again from the new one. */
+  freshStart: number;
+  /** Others changed these trucks (null: any of them). Read again quietly; nothing goes back to loading. */
+  reloadTrucks: (ids: string[] | null) => void;
   error: string | null;
   /** Data-quality warnings from the most recent write, if any. */
   warnings: string[];
@@ -67,17 +89,47 @@ interface TrackingApi {
   resetAll: () => void;
 }
 
-const TrackingCtx = createContext<TrackingApi | null>(null);
+/** Handed down as a function: React's dev tools read every field of an object they are given, and reading `receipts` before it
+ * has loaded throws (see the header). */
+const TrackingCtx = createContext<(() => TrackingApi) | null>(null);
 const EMPTY_MASTERS: Masters = { suppliers: [], warehouses: [], bins: [], origins: [] };
 const FLUSH_MS = 400;
+/** The least time between two re-reads of every truck, however busy the warehouse is. */
+const RELOAD_ALL_MS = 5000;
+/** More trucks than this changed at once: one read of the list, not one each. */
+const ONE_BY_ONE = 5;
+/** How long the data must be still before it is remembered for the next visit. */
+const REMEMBER_MS = 1500;
+
+/** The page on screen is about one of these trucks (or a BKT, which shows its trucks' readings). */
+const pageShows = (changed: string[]) => {
+  const at = decodeURIComponent(window.location.pathname);
+  return changed.some((id) => at.includes(id)) || (changed.length > 0 && /\/transfers\/BKT-/.test(at));
+};
+
+/** Settles once, when the first load of one part has finished, whether or not it worked (`error` says so). */
+function firstLoad() {
+  let settle!: () => void;
+  const promise = new Promise<void>((resolve) => { settle = resolve; });
+  return { promise, settle };
+}
+
 /** The least time between two masters re-reads: opening several dropdowns in a row costs one request, not one each. */
 const MASTERS_FRESH_MS = 5000;
 
 export function TrackingProvider({ children }: { children: ReactNode }) {
+  const userId = useMe().id;
   const [receipts, setReceipts] = useState<ReceiptRecord[]>([]);
   const [ledgerEntries, setLedgerEntries] = useState<LedgerEntries>({});
   const [masters, setMasters] = useState<Masters>(EMPTY_MASTERS);
   const [loading, setLoading] = useState(true);
+  const [mastersReady, setMastersReady] = useState(false);
+  const [receiptsReady, setReceiptsReady] = useState(false);
+  const [ledgersReady, setLedgersReady] = useState(false);
+  const [firstLoadFailed, setFirstLoadFailed] = useState(false);
+  const everLoaded = useRef(false);
+  const [firstReceipts] = useState(firstLoad);
+  const [firstLedgers] = useState(firstLoad);
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [savedRevision, setSavedRevision] = useState(0);
@@ -91,10 +143,47 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
   // When the masters were last read, so dropdowns opening one after another share one re-read.
   const mastersReadAt = useRef(0);
 
+  // The trucks as they stand, for work that runs outside a render.
+  const shownTrucks = useRef<ReceiptRecord[]>([]);
+  useEffect(() => { shownTrucks.current = receipts; }, [receipts]);
+  // When each truck was last changed here, and which are being saved: a read that began before that is older than the screen.
+  const touchedAt = useRef(new Map<string, number>());
+  const saving = useRef(new Map<string, number>());
+  const touch = useCallback((id: string) => { touchedAt.current.set(id, performance.now()); }, []);
+  const whileSaving = useCallback(<T,>(id: string, save: Promise<T>): Promise<T> => {
+    saving.current.set(id, (saving.current.get(id) ?? 0) + 1);
+    return save.finally(() => { saving.current.set(id, (saving.current.get(id) ?? 1) - 1); });
+  }, []);
+  const isMine = useCallback((id: string, readBegan: number) =>
+    (touchedAt.current.get(id) ?? -1) >= readBegan || (saving.current.get(id) ?? 0) > 0
+    || [...dirty.current.keys()].some((k) => k.startsWith(`${id}\u0000`)), []);
+
+  // The last visit's data, while it is what the screen shows.
+  const [stale, setStale] = useState<string | null>(null);
+  const [freshStart, setFreshStart] = useState(0);
+  const remembered = useRef<LastSeen | null>(null);
+  /** Trucks found to differ from the remembered ones, until the page has been told. */
+  const changedSince = useRef<string[]>([]);
+  const anythingFresh = useRef(false);
+  // A read of the list that began earlier never replaces one that began later.
+  const newestList = useRef(-1);
+
+  /** Puts a read of every truck on screen; the ids that changed by it. */
+  const takeTrucks = useCallback((fresh: ReceiptRecord[], readBegan: number): string[] => {
+    if (readBegan < newestList.current) return [];
+    newestList.current = readBegan;
+    const { trucks, changed } = mergeFreshTrucks(shownTrucks.current, fresh, (id) => isMine(id, readBegan));
+    // Again inside the update: something may have been typed between the two.
+    setReceipts((prev) => (prev === shownTrucks.current ? trucks : mergeFreshTrucks(prev, fresh, (id) => isMine(id, readBegan)).trucks));
+    if (changed.length) setSavedRevision((n) => n + 1);
+    return changed;
+  }, [isMine]);
+
   const mergeReceipt = useCallback((r: ReceiptRecord) => {
+    touch(r.id);
     setReceipts((prev) => (prev.some((x) => x.id === r.id) ? prev.map((x) => (x.id === r.id ? r : x)) : [...prev, r]));
     setSavedRevision((n) => n + 1);
-  }, []);
+  }, [touch]);
 
   const fail = useCallback((e: unknown) => {
     const msg = e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e);
@@ -103,8 +192,9 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     setLoading(true);
+    const began = performance.now();
     try {
-      // Branch Managers and QFS Officers aren't allowed the jute ledgers (403). That's "no access", not
+      // Branch Managers, Price Approval and QFS Officers aren't allowed the jute ledgers (403). That's "no access", not
       // a failed load, so it must not blank the receipts they CAN see.
       const ledgersOrNone = api.listLedgers().catch((e) => {
         if (e instanceof ApiError && e.status === 403) return {} as LedgerEntries;
@@ -115,19 +205,92 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
         if (e instanceof ApiError && e.status === 403) return [];
         throw e;
       });
-      const [rs, ls, ms] = await Promise.all([receiptsOrNone, ledgersOrNone, api.masters()]);
-      setReceipts(rs);
-      setSavedRevision((n) => n + 1);
-      setLedgerEntries(ls);
-      setMasters(ms);
-      mastersReadAt.current = Date.now();
+      // Each is shown as soon as it is here; the error is only cleared once all three are.
+      await Promise.all([
+        receiptsOrNone.then((rs) => { anythingFresh.current = true; changedSince.current.push(...takeTrucks(rs, began)); setSavedRevision((n) => n + 1); })
+          .finally(() => { setReceiptsReady(true); firstReceipts.settle(); }),
+        ledgersOrNone.then((ls) => { anythingFresh.current = true; setLedgerEntries(ls); })
+          .finally(() => { setLedgersReady(true); firstLedgers.settle(); }),
+        api.masters().then((ms) => { anythingFresh.current = true; setMasters(ms); setMastersReady(true); mastersReadAt.current = Date.now(); }),
+      ]);
+      everLoaded.current = true;
+      if (remembered.current) {
+        remembered.current = null;
+        markLastSeenInUse(false);
+        if (pageShows(changedSince.current)) setFreshStart((n) => n + 1);
+        setStale(null);
+      }
+      changedSince.current = [];
+      setFirstLoadFailed(false);
       setError(null);
     } catch (e) {
+      if (!everLoaded.current && !remembered.current) setFirstLoadFailed(true);
       fail(e);
     } finally {
       setLoading(false);
     }
-  }, [fail]);
+  }, [fail, firstReceipts, firstLedgers, takeTrucks]);
+
+  /** The last visit's data, on screen until the server's: only if none of that has arrived first. */
+  const showLastSeen = useCallback(async () => {
+    const seen = await readLastSeen(userId);
+    if (!seen || anythingFresh.current || remembered.current) return;
+    remembered.current = seen;
+    markLastSeenInUse(true);
+    shownTrucks.current = seen.receipts;
+    setReceipts(seen.receipts);
+    setLedgerEntries(seen.ledgers);
+    setMasters(seen.masters);
+    setStale(seen.savedAt);
+    setFirstLoadFailed(false);
+    setReceiptsReady(true);
+    setLedgersReady(true);
+    setMastersReady(true);
+    firstReceipts.settle();
+    firstLedgers.settle();
+  }, [userId, firstReceipts, firstLedgers]);
+
+  // Remember what is on screen for the next visit, once it is the server's and has stopped moving.
+  useEffect(() => {
+    if (loading || stale || !everLoaded.current) return;
+    const t = setTimeout(() => void saveLastSeen(userId, { receipts, ledgers: ledgerEntries, masters }), REMEMBER_MS);
+    return () => clearTimeout(t);
+  }, [loading, stale, userId, receipts, ledgerEntries, masters]);
+
+  // Others' changes, read when this tab is in view and no more often than RELOAD_ALL_MS for the whole list.
+  const waiting = useRef({ ids: new Set<string>(), all: false, lastAll: -Infinity, timer: undefined as ReturnType<typeof setTimeout> | undefined });
+  const readWaiting = useCallback(async () => {
+    const w = waiting.current;
+    clearTimeout(w.timer);
+    if (document.visibilityState !== "visible" || !everLoaded.current || (!w.all && !w.ids.size)) return;
+    const began = performance.now();
+    if (w.all || w.ids.size > ONE_BY_ONE) {
+      const wait = w.lastAll + RELOAD_ALL_MS - began;
+      if (wait > 0) { w.all = true; w.timer = setTimeout(() => void readWaiting(), wait); return; }
+      Object.assign(w, { all: false, ids: new Set<string>(), lastAll: began });
+      // Quiet on failure (no connection, or a role with no trucks): what is on screen stays, and the next change asks again.
+      await api.listReceipts().then((rs) => takeTrucks(rs, began), () => {});
+      return;
+    }
+    const ids = [...w.ids];
+    w.ids = new Set();
+    await Promise.all(ids.map((id) => api.getReceipt(id).then((r) => {
+      if (isMine(r.id, began)) return;
+      setReceipts((prev) => mergeFreshTrucks(prev, prev.some((x) => x.id === r.id) ? prev.map((x) => (x.id === r.id ? r : x)) : [...prev, r], () => false).trucks);
+      setSavedRevision((n) => n + 1);
+    }, () => {})));
+  }, [takeTrucks, isMine]);
+  const reloadTrucks = useCallback((ids: string[] | null) => {
+    if (ids) ids.forEach((id) => waiting.current.ids.add(id));
+    else waiting.current.all = true;
+    void readWaiting();
+  }, [readWaiting]);
+  useEffect(() => {
+    const w = waiting.current;
+    const onVisible = () => void readWaiting();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { document.removeEventListener("visibilitychange", onVisible); clearTimeout(w.timer); };
+  }, [readWaiting]);
 
   const refreshMasters = useCallback(() => {
     const now = Date.now();
@@ -148,7 +311,8 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
     // the server on first load, silently.
     removeKey(LEGACY_STATE_KEY);
     void refresh();
-  }, [refresh]);
+    void showLastSeen();
+  }, [refresh, showLastSeen]);
 
   const flushKey = useCallback(
     async (key: string) => {
@@ -161,7 +325,7 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
       const [id, stageId] = key.split("\u0000");
       const at = seq.current.get(key) ?? 0;
       try {
-        const { data, warnings: w } = await api.patchStage(id, stageId, pending);
+        const { data, warnings: w } = await whileSaving(id, api.patchStage(id, stageId, pending));
         // Only accept the server's copy if nothing was typed while the request was in flight.
         if ((seq.current.get(key) ?? 0) === at) mergeReceipt(data);
         else setSavedRevision((n) => n + 1); // saved even though newer typing keeps the local copy
@@ -172,7 +336,7 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
         void refresh(); // the optimistic edit was rejected — resync rather than keep a lie on screen
       }
     },
-    [mergeReceipt, fail, refresh]
+    [mergeReceipt, fail, refresh, whileSaving]
   );
 
   const flushAll = useCallback(() => {
@@ -190,8 +354,16 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
 
   const api_: TrackingApi = useMemo(
     () => ({
-      receipts,
-      getReceipt: (id) => receipts.find((r) => r.id === id) ?? receipts.find((r) => r.legacyId === id),
+      // Getters, so that only what reads them waits (see the header). Not React's `use`: it must run on every render once it
+      // has run on one, and hot reload turns a getter that calls a hook into a plain function.
+      get receipts() {
+        if (!receiptsReady) throw firstReceipts.promise;
+        return receipts;
+      },
+      getReceipt: (id) => {
+        if (!receiptsReady) throw firstReceipts.promise;
+        return receipts.find((r) => r.id === id) ?? receipts.find((r) => r.legacyId === id);
+      },
 
       createReceipt: async (warehouse, opts) => {
         const created = await api.createReceipt(warehouse, opts);
@@ -200,13 +372,15 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
       },
 
       updateReceiptField: (id, patch) => {
+        touch(id);
         setReceipts((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
-        api.patchReceipt(id, patch)
+        whileSaving(id, api.patchReceipt(id, patch))
           .then(({ data, warnings: w }) => { mergeReceipt(data); setWarnings(w); })
           .catch((e) => { fail(e); void refresh(); });
       },
 
       setStageField: (id, stageId, fieldName, value) => {
+        touch(id);
         // Optimistic: the input stays responsive and the status pill updates immediately.
         setReceipts((prev) =>
           prev.map((r) =>
@@ -224,6 +398,7 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
       },
 
       setBranch: (id, stageId, branchId, reason) => {
+        touch(id);
         // Optimistic status + timeline, mirroring what the server will do, so the UI doesn't lag.
         setReceipts((prev) =>
           prev.map((r) => {
@@ -233,12 +408,15 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
             return { ...updated, timeline: [...r.timeline, { status: deriveStatus(updated), at: new Date().toISOString() }] };
           })
         );
-        api.setBranch(id, stageId, branchId, reason)
+        whileSaving(id, api.setBranch(id, stageId, branchId, reason))
           .then(({ data, warnings: w }) => { mergeReceipt(data); setWarnings(w); setError(null); })
           .catch((e) => { fail(e); void refresh(); });
       },
 
-      ledgerEntries,
+      get ledgerEntries() {
+        if (!ledgersReady) throw firstLedgers.promise;
+        return ledgerEntries;
+      },
       addLedgerEntry: async (ledgerId, row) => {
         const { data, warnings: w } = await api.addLedgerEntry(ledgerId, row);
         // The server assigns the serial number and computes the running balance, so the row it
@@ -262,22 +440,29 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
 
       flushStage: (id, stageId) => flushKey(`${id}\u0000${stageId}`),
       loading,
+      mastersReady,
+      firstLoadFailed,
+      stale,
+      freshStart,
+      reloadTrucks,
       error,
       warnings,
       savedRevision,
       refresh,
       resetAll: () => void refresh(),
     }),
-    [receipts, ledgerEntries, masters, loading, error, warnings, savedRevision, mergeReceipt, fail, refresh, refreshMasters, flushKey]
+    [receipts, receiptsReady, firstReceipts, ledgerEntries, ledgersReady, firstLedgers, masters, mastersReady, firstLoadFailed, stale, freshStart, reloadTrucks, touch, whileSaving, loading, error, warnings, savedRevision, mergeReceipt, fail, refresh, refreshMasters, flushKey]
   );
 
-  return <TrackingCtx.Provider value={api_}>{children}</TrackingCtx.Provider>;
+  const read = useCallback(() => api_, [api_]);
+
+  return <TrackingCtx.Provider value={read}>{children}</TrackingCtx.Provider>;
 }
 
 export function useTracking(): TrackingApi {
-  const ctx = useContext(TrackingCtx);
-  if (!ctx) throw new Error("useTracking must be used within a TrackingProvider");
-  return ctx;
+  const read = useContext(TrackingCtx);
+  if (!read) throw new Error("useTracking must be used within a TrackingProvider");
+  return read();
 }
 
 /**
@@ -312,9 +497,10 @@ export function useDryingJobs(warehouse?: string) {
 export function useDeliveryPlans(warehouse?: string) {
   const [plans, setPlans] = useState<import("@anagroci/contract/types/receipt").DeliveryPlan[]>([]);
   const [loading, setLoading] = useState(true);
-  // A role that may not read plans (Branch Manager, QFS Officer) doesn't ask: the answer would only be a 403.
+  // A role that may not read plans (QFS Officer) doesn't ask: the answer would only be a 403.
   const allowed = canReadWarehouseFeeds(useMe().role);
   const refetch = useCallback(() => (allowed ? api.listDeliveryPlans(warehouse).then(setPlans).catch(() => {}) : Promise.resolve()), [warehouse, allowed]);
+  useRefetchOnLive(refetch);
   useEffect(() => {
     setLoading(true);
     void refetch().finally(() => setLoading(false));
@@ -326,6 +512,7 @@ export function useTransfers(warehouse?: string) {
   const [transfers, setTransfers] = useState<import("@anagroci/contract/types/receipt").TransferRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const refetch = useCallback(() => api.listTransfers(warehouse).then(setTransfers).catch(() => {}), [warehouse]);
+  useRefetchOnLive(refetch);
   useEffect(() => {
     setLoading(true);
     void refetch().finally(() => setLoading(false));
@@ -338,6 +525,7 @@ export function useTransferLots(warehouse?: string) {
   const [lots, setLots] = useState<import("@anagroci/contract/types/receipt").TransferLot[]>([]);
   const [loading, setLoading] = useState(true);
   const refetch = useCallback(() => api.listTransferLots(warehouse).then(setLots).catch(() => {}), [warehouse]);
+  useRefetchOnLive(refetch);
   useEffect(() => {
     setLoading(true);
     void refetch().finally(() => setLoading(false));
@@ -492,6 +680,7 @@ export function useDownstreamStatus(warehouse?: string) {
       .then((rows) => setStatus(new Map(rows.map((r) => [r.receiptId, r]))))
       .catch(() => {});
   }, [warehouse]);
+  useRefetchOnLive(refetch);
   useEffect(() => {
     setLoading(true);
     void refetch().finally(() => setLoading(false));
@@ -512,6 +701,7 @@ export function useReceiptPlanInfo(warehouse: string | undefined, enabled: boole
       .then((rows) => setInfo(new Map(rows.map((r) => [r.receiptId, r]))))
       .catch(() => {});
   }, [warehouse, enabled]);
+  useRefetchOnLive(refetch);
   useEffect(() => { void refetch(); }, [refetch]);
   return { info, refetch };
 }

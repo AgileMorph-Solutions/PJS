@@ -33,26 +33,3 @@ export function withChoiceValues(
   }
   return out;
 }
-
-/**
- * The FICHE is the number that travels with a truck's load across the drying report, the transfer ledger and the
- * warehouse receiving sheet (it backs the "linked records" on the truck page), so two trucks at a warehouse can't share one:
- * records found by the fiche would then show on both.
- */
-export async function assertFicheNotOnAnotherTruck(
-  tx: Tx,
-  receiptId: string,
-  warehouse: string | undefined,
-  fields: Record<string, string>,
-  stored: Record<string, string> | undefined,
-): Promise<void> {
-  const fiche = (fields["FICHE"] ?? "").trim();
-  if (!warehouse || !fiche || fiche === (stored?.["FICHE"] ?? "").trim()) return;
-  const other = await tx.stageVerifyDocs.findFirst({
-    where: { fiche: { equals: fiche, mode: "insensitive" }, receipt: { warehouse, NOT: { id: receiptId } } },
-    select: { receiptId: true },
-  });
-  if (other) {
-    throw new ValidationError(`FICHE ${fiche} is already on truck ${other.receiptId}. Each truck has its own fiche: check the number.`, { receiptId: other.receiptId });
-  }
-}
