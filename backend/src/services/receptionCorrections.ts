@@ -11,7 +11,7 @@ import type { FormSubmission, User } from "@prisma/client";
 import type { Role } from "@anagroci/contract/data/roles";
 import {
   CORRECTION_FORM_ID, CORRECTION_STAGES, canRequestCorrection, correctionBlocker, correctionChanges, correctionStale,
-  correctionStops, isCorrectableField, recordedBefore, type StageValues,
+  correctionOnEmpty, correctionStops, isCorrectableField, recordedBefore, type StageValues,
 } from "@anagroci/contract/domain/receptionCorrection";
 import { fieldApplies } from "@anagroci/contract/domain/transferReception";
 import { derivedRuleInForce } from "@anagroci/contract/domain/receiptMath";
@@ -50,6 +50,9 @@ export async function requestCorrection(user: User & { role: Role }, receiptId: 
 
   const changes = correctionChanges(current, values);
   if (!changes.length) throw new ValidationError("Nothing to correct: every value sent is already recorded on the truck.");
+  // Only a recorded value is corrected; an empty field is the Incharge's to fill in.
+  const empty = correctionOnEmpty(changes);
+  if (empty.length) throw new ValidationError(empty.join(" "));
   // A value that can't be right under the reception's field rules is refused here, before it waits for approval.
   const stops = correctionStops(changes);
   if (stops.length) throw new ValidationError(stops.join(" "));

@@ -47,7 +47,7 @@ export function CorrectionCard({ correction }: { correction: CorrectionDraft }) 
         ) : editing ? (
           <>
             <p className="text-[13px] text-warmstone-800">
-              Change the values in the steps below: arrival, documents, weighing, unloading, net weight and GRN. The price is set on its own, in the GRN step.
+              Change the recorded values in the steps below: arrival, documents, weighing, unloading, net weight and GRN. An empty field can't be filled in here: the Warehouse Incharge enters it. The price is set on its own, in the GRN step.
             </p>
             {changes.length > 0
               ? <CorrectionChanges changes={changes} issues={issues} />

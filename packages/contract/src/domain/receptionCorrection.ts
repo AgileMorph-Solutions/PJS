@@ -112,3 +112,16 @@ export function correctionIssues(current: StageValues, changes: readonly Correct
   const touched = (stageId: string, label: string) => changes.some((c) => c.stageId === stageId && c.label === label);
   return recordIssues(after, ctx).filter((i) => i.involves.some(([s, l]) => touched(s, l)));
 }
+
+/**
+ * Whether a field has a value on the truck. Price Approval corrects what is recorded, never fills what isn't (user, 25 Dec
+ * 2026: "he could change the existing values only"): an empty field is the Warehouse Incharge's to fill in. The price is
+ * apart, set on its own and empty until they set it.
+ */
+export const isRecorded = (current: Partial<StageValues>, stageId: string, label: string): boolean => read(current, stageId, label) !== "";
+
+/** The changes to a field with nothing recorded yet: a correction can't carry them (see isRecorded). */
+export function correctionOnEmpty(changes: readonly CorrectionChange[]): string[] {
+  return changes.filter((c) => c.from === "").map((c) =>
+    `${c.label} isn't recorded on this truck yet: a correction changes a recorded value only. The Warehouse Incharge fills it in.`);
+}

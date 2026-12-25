@@ -6,7 +6,7 @@ import { useSubmissions } from "../../state/userManagement";
 import { stageById } from "../../data/stages";
 import { fieldApplies } from "@anagroci/contract/domain/transferReception";
 import {
-  CORRECTION_STAGES, correctionBlocker, correctionChanges, correctionIssues, correctionStops, isCorrectableField, isCorrection,
+  CORRECTION_STAGES, correctionBlocker, correctionChanges, correctionIssues, correctionStops, isCorrectableField, isCorrection, isRecorded,
   type StageValues,
 } from "@anagroci/contract/domain/receptionCorrection";
 import type { StageDraft } from "./useSubmissionDraft";
@@ -48,10 +48,11 @@ export function useCorrectionDraft(receipt: ReceiptRecord | undefined, enabled: 
   );
   const stops = useMemo(() => correctionStops(changes), [changes]);
 
-  /** The fields of a stage open to the correction: correctable, used on this truck, and not a calculation in force. */
+  /** The fields of a stage open to the correction: correctable, recorded on the truck, used on it, and not a calculation in force. */
   const editableIn = (stageId: string) => (active && receipt
     ? (stageById[stageId]?.fields ?? []).map((f) => f.n).filter((label) =>
-      isCorrectableField(stageId, label) && fieldApplies(receipt, stageId, label) && !derivedRuleInForce(values, stageId, label))
+      isCorrectableField(stageId, label) && isRecorded(stageData, stageId, label) && fieldApplies(receipt, stageId, label)
+      && !derivedRuleInForce(values, stageId, label))
     : []);
 
   const setField = useCallback((stageId: string, label: string, value: string) => {

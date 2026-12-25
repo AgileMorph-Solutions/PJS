@@ -17,6 +17,7 @@ const PW = "test-password-1";
 const SITE = "RCX";
 const OTHER = "RCX-OTHER";
 const LOADED = "Loaded truck weight (kg)";
+const VEHICLE = "VEHICLE NO.";
 const cookies: Record<string, string> = {};
 const ids: Record<string, string> = {};
 
@@ -68,7 +69,8 @@ afterAll(async () => {
 describe("sending a correction", () => {
   it("is kept for the Incharge with the reason and what was recorded, and changes nothing on the truck", async () => {
     const id = await truck();
-    const res = await correct("pa", id, { "n-gross": { [LOADED]: "57300" }, "n-gate": { REMARKS: "Weighbridge ticket retyped" } }, "Ticket shows 57,300 kg");
+    const plate = (await stageData(id))["n-gate"]![VEHICLE]!;
+    const res = await correct("pa", id, { "n-gross": { [LOADED]: "57300" }, "n-gate": { [VEHICLE]: "827KT01" } }, "Ticket shows 57,300 kg");
     expect(res.statusCode).toBe(201);
     expect((await stageData(id))["n-gross"]![LOADED]).toBe("56300");
 
@@ -76,8 +78,8 @@ describe("sending a correction", () => {
     const [sub] = (list.data ?? list) as { formId: string; message: string; values: unknown; previousValues: unknown; submittedBy: string }[];
     expect(sub).toMatchObject({
       formId: "reception-correction", message: "Ticket shows 57,300 kg", submittedBy: "pa",
-      values: { "n-gross": { [LOADED]: "57300" }, "n-gate": { REMARKS: "Weighbridge ticket retyped" } },
-      previousValues: { "n-gross": { [LOADED]: "56300" }, "n-gate": { REMARKS: "" } },
+      values: { "n-gross": { [LOADED]: "57300" }, "n-gate": { [VEHICLE]: "827KT01" } },
+      previousValues: { "n-gross": { [LOADED]: "56300" }, "n-gate": { [VEHICLE]: plate } },
     });
   });
 
@@ -88,7 +90,14 @@ describe("sending a correction", () => {
     for (const values of [{ "n-grn": { PRICE: "500" } }, { "n-verify": { "LBA CODE": "X" } }, { "n-gross": { "GROSS WT KGS": "1" } }, { "n-qfs": { KOR: "50" } }]) {
       expect((await correct("pa", id, values, "why")).statusCode, JSON.stringify(values)).toBe(422);
     }
-    expect((await correct("pa", id, { "n-gate": { REMARKS: "  " } }, "why")).statusCode).toBe(422);
+    expect((await correct("pa", id, { "n-gate": { [VEHICLE]: "  " } }, "why")).statusCode).toBe(422);
+  });
+
+  it("changes a recorded value only: an empty field is the Incharge's to fill in", async () => {
+    const id = await truck();
+    const res = await correct("pa", id, { "n-gate": { REMARKS: "Gate note" } }, "why");
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error).toMatch(/isn't recorded on this truck yet/);
   });
 
   it("refuses a value the reception's field rules say can't be right, and takes one that is only unusual", async () => {
@@ -103,13 +112,13 @@ describe("sending a correction", () => {
 
   it("one at a time per truck", async () => {
     const id = await truck();
-    expect((await correct("pa", id, { "n-gate": { REMARKS: "a" } }, "first")).statusCode).toBe(201);
-    expect((await correct("pa", id, { "n-gate": { REMARKS: "b" } }, "second")).json().error).toMatch(/already waiting/);
+    expect((await correct("pa", id, { "n-gate": { [VEHICLE]: "827KT01" } }, "first")).statusCode).toBe(201);
+    expect((await correct("pa", id, { "n-gate": { [VEHICLE]: "AA459KL03" } }, "second")).json().error).toMatch(/already waiting/);
   });
 
   it("is Price Approval's, at the truck's own warehouse", async () => {
     const id = await truck();
-    for (const who of ["wi", "bm", "otherpa"]) expect((await correct(who, id, { "n-gate": { REMARKS: "x" } }, "why")).statusCode, who).toBe(403);
+    for (const who of ["wi", "bm", "otherpa"]) expect((await correct(who, id, { "n-gate": { [VEHICLE]: "827KT01" } }, "why")).statusCode, who).toBe(403);
   });
 });
 
@@ -139,10 +148,10 @@ describe("the Warehouse Incharge decides", () => {
     // The Incharge's own direct edit is still refused by the lock.
     expect((await call("wi", "PATCH", `/api/receipts/${id}/stages/n-gate`, { fields: { REMARKS: "x" } })).statusCode).toBe(422);
 
-    await correct("pa", id, { "n-gate": { REMARKS: "Second weighing" } }, "Supplier's note was left out");
+    await correct("pa", id, { "n-gate": { [VEHICLE]: "827KT01" } }, "The plate was mistyped");
     const [sub] = await prisma.formSubmission.findMany({ where: { receiptId: id } });
     expect((await call("wi", "POST", `/api/submissions/${sub!.id}/approve`)).statusCode).toBe(200);
-    expect((await stageData(id))["n-gate"]!.REMARKS).toBe("Second weighing");
+    expect((await stageData(id))["n-gate"]![VEHICLE]).toBe("827KT01");
     expect((await prisma.receipt.findUniqueOrThrow({ where: { id } })).lockedAt).not.toBeNull();
   });
 
@@ -159,11 +168,12 @@ describe("the Warehouse Incharge decides", () => {
 
   it("rejecting needs a reason and leaves the truck as it was; another correction may follow", async () => {
     const id = await truck();
-    await correct("pa", id, { "n-gate": { REMARKS: "x" } }, "why");
+    const plate = (await stageData(id))["n-gate"]![VEHICLE]!;
+    await correct("pa", id, { "n-gate": { [VEHICLE]: "827KT01" } }, "why");
     const [sub] = await prisma.formSubmission.findMany({ where: { receiptId: id } });
     expect((await call("wi", "POST", `/api/submissions/${sub!.id}/reject`, {})).statusCode).toBe(422);
     expect((await call("wi", "POST", `/api/submissions/${sub!.id}/reject`, { reason: "The ticket is right" })).statusCode).toBe(200);
-    expect((await stageData(id))["n-gate"]!.REMARKS ?? "").toBe("");
-    expect((await correct("pa", id, { "n-gate": { REMARKS: "y" } }, "again")).statusCode).toBe(201);
+    expect((await stageData(id))["n-gate"]![VEHICLE]).toBe(plate);
+    expect((await correct("pa", id, { "n-gate": { [VEHICLE]: "AA459KL03" } }, "again")).statusCode).toBe(201);
   });
 });

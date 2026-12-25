@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CORRECTION_FORM_ID, CORRECTION_STAGES, canRequestCorrection, correctionBlocker, correctionChanges, correctionStale,
-  correctionIssues, correctionStops, isCorrectableField, recordedBefore,
+  correctionIssues, correctionOnEmpty, correctionStops, isCorrectableField, isRecorded, recordedBefore,
 } from "../src/domain/receptionCorrection";
 import { ROLES } from "../src/data/roles";
 import { stageById } from "../src/data/stages";
@@ -97,5 +97,21 @@ describe("a correction is held to the reception's field rules", () => {
     expect(issues.some((i) => i.involves.some(([s, l]) => s === "n-gross" && l === LOADED))).toBe(true);
     // The truck number's own warning is not about this correction.
     expect(issues.some((i) => i.label === "VEHICLE NO.")).toBe(false);
+  });
+});
+
+describe("a correction changes recorded values only", () => {
+  it("knows a field with a value from one without", () => {
+    const truck = { "n-gate": { "VEHICLE NO.": "827KT01", REMARKS: "  " } };
+    expect(isRecorded(truck, "n-gate", "VEHICLE NO.")).toBe(true);
+    expect(isRecorded(truck, "n-gate", "REMARKS")).toBe(false);
+    expect(isRecorded(truck, "n-gross", "Loaded truck weight (kg)")).toBe(false);
+  });
+
+  it("refuses filling an empty field, not changing a recorded one", () => {
+    const changes = correctionChanges({ "n-gate": { "VEHICLE NO.": "827KT01" } }, { "n-gate": { "VEHICLE NO.": "AA459KL03", REMARKS: "Gate note" } });
+    const refused = correctionOnEmpty(changes);
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toMatch(/^REMARKS isn't recorded/);
   });
 });
