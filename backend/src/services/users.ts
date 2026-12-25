@@ -52,7 +52,7 @@ export interface NewUser { username: string; password: string; displayName?: str
 export async function createUser(input: NewUser): Promise<UserView> {
   const username = input.username?.trim();
   if (!username) throw new ValidationError("username is required.");
-  if (!input.password || input.password.length < 8) throw new ValidationError("Password must be at least 8 characters.");
+  if (!input.password) throw new ValidationError("Password is required.");
   if (!isRole(input.role)) throw new ValidationError(`Unknown role "${input.role}".`);
   const warehouse = input.role === "admin" ? null : input.warehouse ?? null;
   await assertAssignableWarehouse(input.role, warehouse);
@@ -71,7 +71,7 @@ export async function updateUser(id: string, patch: UserPatch): Promise<UserView
   if (!isRole(role)) throw new ValidationError(`Unknown role "${role}".`);
   const warehouse = role === "admin" ? null : patch.warehouse !== undefined ? patch.warehouse : current.warehouse;
   if (role !== current.role || warehouse !== current.warehouse) await assertAssignableWarehouse(role, warehouse);
-  if (patch.password !== undefined && patch.password.length < 8) throw new ValidationError("Password must be at least 8 characters.");
+  if (patch.password !== undefined && !patch.password) throw new ValidationError("Password can't be empty.");
 
   const u = await prisma.user.update({
     where: { id },

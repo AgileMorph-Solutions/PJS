@@ -108,7 +108,7 @@ export function UsersPage() {
       render: (u) => (
         <div className="flex gap-3 justify-end">
           <button type="button" className="text-[12px] font-semibold text-brand-700 hover:text-brand-800"
-            onClick={() => { const pw = window.prompt(`New password for ${u.username} (min 8 characters)`); if (pw) void patch(u, { password: pw }); }}>
+            onClick={() => { const pw = window.prompt(`New password for ${u.username}`); if (pw) void patch(u, { password: pw }); }}>
             Reset password
           </button>
           <button type="button" className="text-[12px] font-semibold text-warmstone-600 hover:text-warmstone-900"
@@ -129,8 +129,8 @@ export function UsersPage() {
             <input id="u-username" required value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className={inputCls} /></div>
           <div><label className="block text-[12.5px] font-semibold text-warmstone-700 mb-1.5" htmlFor="u-name">Display name</label>
             <input id="u-name" value={form.displayName} onChange={(e) => setForm({ ...form, displayName: e.target.value })} className={inputCls} /></div>
-          <div><label className="block text-[12.5px] font-semibold text-warmstone-700 mb-1.5" htmlFor="u-pw">Password (min 8)</label>
-            <input id="u-pw" type="password" required minLength={8} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className={inputCls} /></div>
+          <div><label className="block text-[12.5px] font-semibold text-warmstone-700 mb-1.5" htmlFor="u-pw">Password</label>
+            <input id="u-pw" type="password" required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className={inputCls} /></div>
           <div><label className="block text-[12.5px] font-semibold text-warmstone-700 mb-1.5" htmlFor="u-role">Role</label>
             <select id="u-role" value={form.role} onChange={(e) => {
               // A warehouse picked for the previous role may not fit this one (a Unit warehouse for a Production Incharge).
