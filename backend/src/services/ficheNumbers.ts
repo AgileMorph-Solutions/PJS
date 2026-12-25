@@ -3,7 +3,7 @@
  * fiches (TransferRequest's sourceFicheNo / transferFicheNo). Every fiche number is checked against every other, at every warehouse; a duplicate isn't saved
  * (user, 24 Dec 2026), except where two records share one paper by design (contract blockingFicheUses), which only warns.
  */
-import { ficheKey, ficheNumberProblem, invalidFicheMessage, numberOnFiche, sameFicheNumber, TRANSFER_DOCUMENT_TEXT, type FicheNumberUse, type TransferDocumentKind } from "@anagroci/contract/domain/transferDocuments";
+import { ficheKey, ficheNumberProblem, invalidFicheMessage, numberOnFiche, sameFicheNumber, TRANSFER_DOCUMENT_KINDS, TRANSFER_DOCUMENT_TEXT, type FicheNumberUse, type TransferDocumentKind } from "@anagroci/contract/domain/transferDocuments";
 import { normalizeFicheNumber, type FicheReading } from "@anagroci/contract/domain/fiche";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
@@ -31,10 +31,13 @@ export interface FicheUseExclusions {
 export async function ficheNumberUses(raw: string | null | undefined, ex: FicheUseExclusions = {}, db: Db = prisma): Promise<FicheNumberUse[]> {
   const key = ficheKey(raw);
   if (!key) return [];
+  // Stored as typed: "00076601", "76 601" and "76601" are the same fiche, so the match is narrowed in the database with the spaces
+  // taken out, as the key has them, and decided below.
+  const candidates = await db.$queryRaw<{ receiptId: string }[]>`
+    SELECT "receiptId" FROM "StageVerifyDocs" WHERE strpos(lower(regexp_replace("fiche", '\\s+', '', 'g')), ${key}) > 0`;
   const [trucks, transfers] = await Promise.all([
-    // Stored as typed: "00076601" and "76601" are the same fiche, so the match is narrowed in the database and decided here.
     db.stageVerifyDocs.findMany({
-      where: { fiche: { contains: key, mode: "insensitive" }, ...(ex.receiptId ? { receiptId: { not: ex.receiptId } } : {}) },
+      where: { receiptId: { in: candidates.map((c) => c.receiptId).filter((id) => id !== ex.receiptId) } },
       select: { receiptId: true, fiche: true, receipt: { select: { warehouse: true, transferLine: { select: { transferId: true } } } } },
     }),
     // Always stored without leading zeros (setTransferFicheNumbers), which is what the key is.
@@ -55,6 +58,16 @@ export async function ficheNumberUses(raw: string | null | undefined, ex: FicheU
   return uses;
 }
 
+/**
+ * Makes saves of the same fiche number take turns until the transaction ends: two people saving it at the same moment would
+ * otherwise each check before the other's is there, and both be kept. In one order, so two saves of two numbers can't block each other.
+ */
+async function lockFicheNumbers(db: Db, numbers: readonly (string | null | undefined)[]): Promise<void> {
+  for (const key of [...new Set(numbers.map(ficheKey).filter(Boolean))].sort()) {
+    await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`fiche:${key}`}))`;
+  }
+}
+
 /** For a truck's FICHE: a reception from the Unit warehouse shares its truck's transfer fiche, which isn't a repeat. */
 export async function ficheUsesForReceipt(receiptId: string, number: string, db: Db = prisma): Promise<FicheNumberUse[]> {
   const r = await db.receipt.findUnique({ where: { id: receiptId }, select: { transferLine: { select: { transferId: true } } } });
@@ -68,6 +81,7 @@ export async function ficheUsesForReceipt(receiptId: string, number: string, db:
  */
 export async function assertFicheNotDuplicate(db: Db, receiptId: string, number: string | undefined, stored?: string): Promise<void> {
   if (!number?.trim() || sameFicheNumber(number, stored)) return;
+  await lockFicheNumbers(db, [number]);
   const message = invalidFicheMessage("truck", number, await ficheUsesForReceipt(receiptId, number, db));
   if (message) throw new ValidationError(message);
 }
@@ -91,10 +105,15 @@ export async function setTransferFicheNumbers(tx: Prisma.TransactionClient, tran
     const problem = ficheNumberProblem(raw);
     if (problem) throw new ValidationError(`${TRANSFER_DOCUMENT_TEXT[kind].title} "${raw}": ${problem}`);
   }
+  await lockFicheNumbers(tx, given.map(([, raw]) => raw));
   await tx.transferRequest.update({ where: { id: transferId }, data: Object.fromEntries(given.map(([kind, raw]) => [FICHE_COLUMN[kind], normalizeFicheNumber(raw) || null])) });
   for (const [kind, raw] of given) {
     const number = normalizeFicheNumber(raw);
-    const refusal = number && invalidFicheMessage(kind, number, await ficheUsesForTransferDocument(transferId, kind, number, tx));
+    if (!number) continue;
+    // A dispatch is a serializable transaction: it can't see a number saved while it waited for the lock, so what is committed by
+    // now is read outside it too (this BKT's own two numbers aside, which only the transaction knows).
+    const refusal = invalidFicheMessage(kind, number, await ficheUsesForTransferDocument(transferId, kind, number, tx))
+      ?? invalidFicheMessage(kind, number, await ficheNumberUses(number, { transferId, transferKinds: TRANSFER_DOCUMENT_KINDS, skipReceptions: kind === "transfer" }));
     if (refusal) throw new ValidationError(refusal);
   }
 }

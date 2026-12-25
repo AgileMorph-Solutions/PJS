@@ -29,7 +29,8 @@ export function toReceiptRecord(row: AnyRow): ReceiptRecord & { status: ReceiptS
     lbaCode: row.lbaCode,
     vehicleNo: row.vehicleNo,
     warehouse: row.warehouse,
-    origin: row.origin ?? undefined,
+    // What the person typed on the documents step; the receipt's own column was not filled by the app before 25 Dec 2026.
+    origin: row.verify?.origin?.trim() || row.origin || undefined,
     lotNo: lotNo || undefined,
     binNo: binNo || undefined,
     ...(row.legacyId ? { legacyId: row.legacyId as string } : {}),

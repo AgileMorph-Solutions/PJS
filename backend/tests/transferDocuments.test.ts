@@ -127,6 +127,25 @@ describe("a BKT's two fiches", () => {
   });
 });
 
+describe("a duplicate can't get past the check (25 Dec 2026)", () => {
+  it("by being recorded with a space in it", async () => {
+    const asPerson = { actor: { ...(await actor()), via: "direct" as const } };
+    const other = (await createReceipt(UNIT, "2031-03-02")).id;
+    await setStageFields(other, "n-verify", { FICHE: "9997 0033" }, { bypassValidation: true });
+    await expect(setStageFields(supplierTruck, "n-verify", { FICHE: "99970033" }, asPerson)).rejects.toThrow(/Invalid fiche: 99970033/);
+    await expect(saveTransferFicheNumber(OTHER_BKT, "transfer", "99970033")).rejects.toThrow(/Invalid fiche: 99970033/);
+  });
+
+  it("by being saved by two people at the same moment", async () => {
+    const asPerson = { actor: { ...(await actor()), via: "direct" as const } };
+    const trucks = await Promise.all(["2031-03-03", "2031-03-04"].map(async (d, i) => (await createReceipt(i ? OUTSIDE : UNIT, d)).id));
+    for (let n = 0; n < 5; n++) {
+      const saves = await Promise.allSettled(trucks.map((id) => setStageFields(id, "n-verify", { FICHE: String(99970060 + n) }, asPerson)));
+      expect(saves.map((s) => s.status).sort()).toEqual(["fulfilled", "rejected"]);
+    }
+  });
+});
+
 describe("a fiche number typed by hand (24 Dec 2026)", () => {
   const T = "BKT-TDOCTEST-3";
   const numbers = async () => Object.fromEntries((await getTransferDocuments(T)).documents.map((d) => [d.kind, d.ficheNumber]));

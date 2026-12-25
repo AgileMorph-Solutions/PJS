@@ -22,6 +22,7 @@ import { ForbiddenError, ValidationError } from "../domain/validation.js";
 import { assembleStageData } from "../stageStore.js";
 import { toReceiptRecord } from "../serialize.js";
 import { applyStageFields, loadReceiptRow } from "./receipts.js";
+import { assertFicheNotDuplicate } from "./ficheNumbers.js";
 
 /** The correctable fields only, trimmed; a blank is refused rather than read as "clear it", which the Incharge does directly. */
 function cleanCorrection(raw: unknown): StageValues {
@@ -67,6 +68,8 @@ export async function requestCorrection(user: User & { role: Role }, receiptId: 
     const rule = derivedRuleInForce(after, c.stageId, c.label);
     if (rule) throw new ValidationError(`${c.label} is calculated (${rule.formula}): correct the values it is calculated from instead.`);
   }
+
+  await assertFicheNotDuplicate(prisma, receiptId, changed["n-verify"]?.["FICHE"], current["n-verify"]?.["FICHE"]);
 
   const earlier = await prisma.formSubmission.findMany({ where: { receiptId }, select: { formId: true, status: true } });
   const blocked = correctionBlocker(earlier);

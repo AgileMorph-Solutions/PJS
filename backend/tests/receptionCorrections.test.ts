@@ -110,6 +110,14 @@ describe("sending a correction", () => {
     expect((await correct("pa", id, { "n-gross": { [LOADED]: "90000" } }, "the ticket says so")).statusCode).toBe(201);
   });
 
+  it("refuses a fiche number another truck has, when it is sent rather than at approval", async () => {
+    const [id, other] = [await truck(), await truck()];
+    const taken = (await stageData(other))["n-verify"]!.FICHE!;
+    const res = await correct("pa", id, { "n-verify": { FICHE: taken } }, "why");
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error).toMatch(/Invalid fiche/);
+  });
+
   it("one at a time per truck", async () => {
     const id = await truck();
     expect((await correct("pa", id, { "n-gate": { [VEHICLE]: "827KT01" } }, "first")).statusCode).toBe(201);

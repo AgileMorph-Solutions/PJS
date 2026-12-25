@@ -14,8 +14,8 @@ let person: { id: string; via: "direct" };
 let upload: { id: string; via: "import" };
 
 const ARRIVAL_GATE = { "DATE OF ARRIVAL": "2026-11-10", "CREDIT/CASH": "CASH", "WH LOCATION": W, "VEHICLE NO.": "827KT01" };
-// A fiche belongs to one truck at a warehouse, so each truck that arrives gets its own.
-let ficheSeq = 72515;
+// A fiche belongs to one truck, so each truck that arrives gets its own, away from the numbers real trucks carry.
+let ficheSeq = 99072515;
 const arrivalVerify = () => ({ "SUPPLIERS NAME": "GATE SUPPLIER", "LBA CODE": "", "FICHE CODE": "0401-0007", FICHE: String(ficheSeq++), ORIGIN: "DIANRA" });
 
 async function cleanup() {

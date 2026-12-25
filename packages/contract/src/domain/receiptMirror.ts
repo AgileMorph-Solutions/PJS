@@ -8,6 +8,7 @@ export const RECEIPT_STAGE_MIRRORS: Readonly<Record<string, readonly [stageId: s
   supplierName: ["n-verify", "SUPPLIERS NAME"],
   lbaCode: ["n-verify", "LBA CODE"],
   vehicleNo: ["n-gate", "VEHICLE NO."],
+  origin: ["n-verify", "ORIGIN"],
 };
 
 /**
@@ -15,4 +16,4 @@ export const RECEIPT_STAGE_MIRRORS: Readonly<Record<string, readonly [stageId: s
  * the year in the Receipt ID and Lot is the arrival date's, so it only changes through the receipt
  * itself, never as a side effect of editing the gate form.
  */
-export const STAGE_TO_RECEIPT_COLUMNS = ["supplierName", "lbaCode", "vehicleNo"] as const;
+export const STAGE_TO_RECEIPT_COLUMNS = ["supplierName", "lbaCode", "vehicleNo", "origin"] as const;

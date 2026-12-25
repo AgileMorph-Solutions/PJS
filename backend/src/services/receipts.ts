@@ -35,6 +35,7 @@ import { canChangeRecordedValue, canSeeField, canSetPrice, changesToRecorded, re
 import { lotNumberInUse, nextLotNumber, nextReceiptId, siteOf, siteTypeOf } from "./ids.js";
 import { planFitProblem } from "./receiptPlanInfo.js";
 import { assertKnownOrigin } from "./masters.js";
+import { normalizeOriginName } from "@anagroci/contract/domain/origin";
 import { assertFicheNotDuplicate } from "./ficheNumbers.js";
 import { resolveSite } from "../domain/site.js";
 import { dayClosingStockAt, withDayStockOne } from "./dayStock.js";
@@ -415,10 +416,14 @@ async function lockIfGrnComplete(tx: Tx, id: string, opts: WriteOpts) {
  * Imports and the seeder (bypassValidation) keep what the workbook recorded.
  */
 async function syncReceiptColumns(tx: Tx, id: string, stageId: string, fields: Record<string, string>) {
-  const data: Record<string, string> = {};
+  const data: Record<string, string | null> = {};
   for (const col of STAGE_TO_RECEIPT_COLUMNS) {
     const [mirrorStage, label] = RECEIPT_STAGE_MIRRORS[col]!;
     if (mirrorStage === stageId && label in fields) data[col] = fields[label]!.trim();
+  }
+  // Receipt.origin points at the Origins master, so it holds the master's spelling, or nothing when the step is blank.
+  if (typeof data.origin === "string") {
+    data.origin = (await tx.origin.findUnique({ where: { name: normalizeOriginName(data.origin) } }))?.name ?? null;
   }
   if (Object.keys(data).length) await tx.receipt.update({ where: { id }, data });
 }

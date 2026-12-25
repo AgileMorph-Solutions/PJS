@@ -27,7 +27,7 @@ const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46,
 /** A village no Origin has yet: added from the fiche panel (26 Nov 2026). */
 const NEW_TOWN = "FICHETEST-NEWTOWN";
 const READING = {
-  isCcaTransferFiche: true, ficheNumber: "00076601", buyerCode: "9901-0004 LT-NOVAREA", storeName: "NOVAREA PF3",
+  isCcaTransferFiche: true, ficheNumber: "0009976601", buyerCode: "9901-0004 LT-NOVAREA", storeName: "NOVAREA PF3",
   subPrefecture: "FICHETEST-SP", department: "FICHETEST-DEPT", village: "FICHETEST-VILLE", unclear: "",
 };
 const ORIGIN = "FICHETEST-VILLE";
@@ -105,7 +105,7 @@ describe("fiche upload", () => {
   it("fills the step from the fiche — the supplier found from the earlier truck, its LBA code with it, and the Origin", async () => {
     const view = await uploadFiche(truck, { fileName: "fiche.jpg", mimeType: "image/jpeg", data: JPEG }, await wi(), reads);
     expect(view.suggestions).toEqual({
-      FICHE: { value: "76601", from: "the fiche" },
+      FICHE: { value: "9976601", from: "the fiche" },
       "FICHE CODE": { value: "9901-0004", from: "the fiche" },
       "SUPPLIERS NAME": { value: "FICHETEST NOVAREA", from: "CCA supplier code 9901-0004 on earlier trucks" },
     });
@@ -113,7 +113,7 @@ describe("fiche upload", () => {
     expect(view.replaced).toEqual({}); // the form was empty: nothing replaced
     expect(view.document).toMatchObject({ fileName: "fiche.jpg", mimeType: "image/jpeg", sizeBytes: JPEG.length, uploadedBy: "wi", readError: null });
     const verify = (await getReceipt(truck))!.stageData["n-verify"]!;
-    expect(verify).toMatchObject({ FICHE: "76601", "FICHE CODE": "9901-0004", "SUPPLIERS NAME": "FICHETEST NOVAREA", "LBA CODE": SUPPLIER.code });
+    expect(verify).toMatchObject({ FICHE: "9976601", "FICHE CODE": "9901-0004", "SUPPLIERS NAME": "FICHETEST NOVAREA", "LBA CODE": SUPPLIER.code });
     // The sub-prefecture is a town in Origins, so it is the Origin; REF. stays the person's.
     expect(verify.ORIGIN).toBe(ORIGIN);
     expect(verify["REF."] ?? "").toBe("");
@@ -134,15 +134,15 @@ describe("fiche upload", () => {
 
   // Team, 23 Nov 2026: the form follows the fiche; what it held before is kept so the difference shows and can be put back.
   it("puts the fiche's value over what the form had, and keeps the old value with the fiche", async () => {
-    await setStageFields(truck, "n-verify", { FICHE: "77583" }, { actor: { id: (await wi()).id, via: "direct" } });
+    await setStageFields(truck, "n-verify", { FICHE: "9977583" }, { actor: { id: (await wi()).id, via: "direct" } });
     const second = async () => ({ reading: { ...READING, ficheNumber: "00099999" }, model: "stub" });
     const view = await uploadFiche(truck, { fileName: "other.jpg", mimeType: "image/jpeg", data: JPEG }, await wi(), second);
     expect(view.filled).toEqual(["FICHE"]);
-    expect(view.replaced).toEqual({ FICHE: "77583" });
+    expect(view.replaced).toEqual({ FICHE: "9977583" });
     expect((await getReceipt(truck))!.stageData["n-verify"]!.FICHE).toBe("99999");
-    expect((await getFiche(truck)).replaced).toEqual({ FICHE: "77583" }); // still there when the page is opened again
+    expect((await getFiche(truck)).replaced).toEqual({ FICHE: "9977583" }); // still there when the page is opened again
     // Read again: nothing left to change, and what was replaced the first time isn't forgotten.
-    expect((await rereadFiche(truck, await wi(), second))!.replaced).toEqual({ FICHE: "77583" });
+    expect((await rereadFiche(truck, await wi(), second))!.replaced).toEqual({ FICHE: "9977583" });
   });
 
   // User, 24 Dec 2026: "if someone enters duplicate fiche it should not save and display a warning and invalid fiche".
