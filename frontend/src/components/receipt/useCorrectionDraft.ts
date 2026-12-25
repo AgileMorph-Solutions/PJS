@@ -6,9 +6,11 @@ import { useSubmissions } from "../../state/userManagement";
 import { stageById } from "../../data/stages";
 import { fieldApplies } from "@anagroci/contract/domain/transferReception";
 import {
-  CORRECTION_STAGES, correctionBlocker, correctionChanges, isCorrectableField, isCorrection, type StageValues,
+  CORRECTION_STAGES, correctionBlocker, correctionChanges, correctionIssues, correctionStops, isCorrectableField, isCorrection,
+  type StageValues,
 } from "@anagroci/contract/domain/receptionCorrection";
 import type { StageDraft } from "./useSubmissionDraft";
+import { todayIso } from "@anagroci/contract/domain/dateFormat";
 
 /**
  * Price Approval's correction to a truck's reception details (25 Dec 2026), typed in the same stage cards everyone uses: they
@@ -38,6 +40,13 @@ export function useCorrectionDraft(receipt: ReceiptRecord | undefined, enabled: 
   }, [stageData, draft, active]);
   const derived = useMemo(() => computeDerivedFields(values), [values]);
   const changes = useMemo(() => (active ? correctionChanges(stageData, draft) : []), [active, stageData, draft]);
+  // The reception's own field rules on what is typed: warnings as at reception, and the values that can't be right, which
+  // can't be sent (contract correctionStops; the server refuses them too).
+  const issues = useMemo(
+    () => correctionIssues(stageData, changes, { arrivalDate: receipt?.arrivalDate, today: todayIso() }),
+    [stageData, changes, receipt?.arrivalDate],
+  );
+  const stops = useMemo(() => correctionStops(changes), [changes]);
 
   /** The fields of a stage open to the correction: correctable, used on this truck, and not a calculation in force. */
   const editableIn = (stageId: string) => (active && receipt
@@ -54,7 +63,7 @@ export function useCorrectionDraft(receipt: ReceiptRecord | undefined, enabled: 
 
   /** Sends what changed with the reason; true when the server took it. */
   async function send(message: string): Promise<boolean> {
-    if (!receipt || !changes.length) return false;
+    if (!receipt || !changes.length || stops.length) return false;
     setBusy(true);
     setError(null);
     try {
@@ -82,7 +91,10 @@ export function useCorrectionDraft(receipt: ReceiptRecord | undefined, enabled: 
   };
 
   return {
-    enabled, editing: active, start: () => setEditing(true), cancel, send, changes, sent, latest: sent[0], waiting, blocker, busy, error,
+    enabled, editing: active, start: () => setEditing(true), cancel, send, changes, issues, stops, sent, latest: sent[0], waiting, blocker, busy, error,
+    /** Who approves it: the Incharge of the truck's own warehouse, or an Admin (both have the Approvals page). */
+    approver: `the ${receipt?.warehouse ?? "warehouse's"} Warehouse Incharge or an Admin`,
+    warehouse: receipt?.warehouse ?? "",
     stageDraft,
   };
 }

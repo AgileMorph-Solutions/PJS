@@ -92,6 +92,13 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
   const lockedMessage = canEdit && !gate.open ? gate.message : undefined;
   // Price Approval fills the GRN's PRICE box itself, saved on its own (usePriceField); an Admin edits it like any field.
   const price = usePriceField(receipt, stage.id === "n-grn" && canSetPrice(me.role) && !canEdit && !mine, gate.open ? undefined : gate.message, refresh);
+  // The field rules judge what is on screen: a draft (a QFS Officer's form, Price Approval's correction) or a price being
+  // typed is checked as typed, with the truck's other values, as the reception's own fields are (25 Dec 2026, user).
+  const typed: Record<string, Record<string, string>> | undefined = mine ? draft.values : price.active ? { "n-grn": { PRICE: price.value } } : undefined;
+  const issues = typed
+    ? rules.issuesOfValues(Object.fromEntries([...new Set([...Object.keys(receipt.stageData), ...Object.keys(typed)])]
+      .map((s) => [s, { ...receipt.stageData[s], ...typed[s] }])), stage.id)
+    : rules.issuesOf(stage.id);
   const readinessGaps = stage.id === "n-xferdec" && siteType === "CENTRAL" ? productionReadinessGaps(receipt, links?.dryingBatches) : [];
   const binFinalised = (receipt.stageData["n-bin"]?.["Bin allocation date"] ?? "").trim() !== "";
   // Bin Number is a dropdown of this site's Bins: one Bin per Lot, and a Bin that already holds Lots stays in the list.
@@ -260,7 +267,7 @@ export function StageCard({ receipt, ctx, stage: rawStage, done, isActive, open,
               suggestions={suggestions}
               choices={{ ...(stage.id === "n-bin" ? { "Bin Number": binOptions } : {}), ...warehouseFieldChoices(stage.id, masters.warehouses), ...stockFieldChoices(stage.id, receipt.warehouse, masters), ...otherActivityChoices(stage.id, binOptions, masters.warehouses), ...arrivalFieldChoices(stage.id, values, masters), ...originFieldProps(stage.id, values, masters.origins).choices }}
               onChoicesOpen={refreshMasters}
-              issues={rules.issuesOf(stage.id)}
+              issues={issues}
               lockedMessage={lockedMessage}
               warnings={stage.id === "n-bin"
                 ? (binWarning ? { "Bin Number": binWarning } : undefined)

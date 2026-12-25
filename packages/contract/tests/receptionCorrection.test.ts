@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CORRECTION_FORM_ID, CORRECTION_STAGES, canRequestCorrection, correctionBlocker, correctionChanges, correctionStale,
-  isCorrectableField, recordedBefore,
+  correctionIssues, correctionStops, isCorrectableField, recordedBefore,
 } from "../src/domain/receptionCorrection";
 import { ROLES } from "../src/data/roles";
 import { stageById } from "../src/data/stages";
@@ -69,5 +69,33 @@ describe("what a correction changes", () => {
     expect(correctionBlocker([])).toBeUndefined();
     expect(correctionBlocker([{ formId: CORRECTION_FORM_ID, status: "approved" }, { formId: "qfs-jute-check", status: "submitted" }])).toBeUndefined();
     expect(correctionBlocker([{ formId: CORRECTION_FORM_ID, status: "submitted" }])).toMatch(/already waiting/);
+  });
+});
+
+describe("a correction is held to the reception's field rules", () => {
+  const LOADED = "Loaded truck weight (kg)";
+  const TARE = "Tare / empty truck weight (kg)";
+  const change = (stageId: string, label: string, to: string, from = "") => ({ stageId, label, from, to });
+
+  it("can't send a value that can't be right", () => {
+    expect(correctionStops([change("n-gross", LOADED, "abc")])[0]).toMatch(/must be a number/);
+    expect(correctionStops([change("n-gross", LOADED, "0")])[0]).toMatch(/more than 0/);
+    expect(correctionStops([change("n-gross", LOADED, "-5")])).toHaveLength(1);
+  });
+
+  it("only warns about a value outside the usual range, or one that doesn't look right", () => {
+    expect(correctionStops([change("n-gross", LOADED, "900000")])).toEqual([]);
+    expect(correctionStops([change("n-gate", "VEHICLE NO.", "hello")])).toEqual([]);
+    const issues = correctionIssues({}, [change("n-gross", LOADED, "900000")], { today: "2026-12-25" });
+    expect(issues.map((i) => i.message).join(" ")).toMatch(/usual range/);
+  });
+
+  it("checks the corrected value against the truck's others, and only issues a change is part of", () => {
+    const truck = { "n-gross": { [LOADED]: "40000", [TARE]: "15000" }, "n-gate": { "VEHICLE NO.": "hello" } };
+    // An empty truck corrected to weigh more than the loaded one.
+    const issues = correctionIssues(truck, [change("n-gross", TARE, "45000", "15000")], { today: "2026-12-25" });
+    expect(issues.some((i) => i.involves.some(([s, l]) => s === "n-gross" && l === LOADED))).toBe(true);
+    // The truck number's own warning is not about this correction.
+    expect(issues.some((i) => i.label === "VEHICLE NO.")).toBe(false);
   });
 });

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api } from "../../repository/api";
 import type { ReceiptRecord } from "../../types/receipt";
+import { valueProblem } from "@anagroci/contract/domain/fieldRules";
 
 /**
  * Price Approval types the truck's price straight into the GRN form's PRICE box (25 Dec 2026, user: "the price approval will
@@ -20,6 +21,9 @@ export function usePriceField(receipt: ReceiptRecord, active: boolean, waiting: 
   const commit = async () => {
     if (typed === null || typed.trim() === stored.trim()) return setTyped(null);
     if (!typed.trim()) return setError("Type a price. A recorded price can be changed, not emptied.");
+    // A price that can't be right (not a number, 0 or less) isn't saved; one outside the usual range is, with its warning.
+    const problem = valueProblem("n-grn", "PRICE", typed);
+    if (problem && !problem.soft) return setError(problem.message);
     setBusy(true); setError(null);
     try {
       await api.setPrice(receipt.id, typed);

@@ -249,19 +249,27 @@ export function fieldShortLabel(stageId: string, label: string): string {
 
 /** The issue with one value on its own, or undefined when it is fine (or blank: blank is "not recorded yet", never wrong). */
 export function checkValue(stageId: string, label: string, raw: string | undefined): Omit<FieldIssue, "involves"> | undefined {
+  const problem = valueProblem(stageId, label, raw);
+  return problem ? { stageId, label, message: problem.message } : undefined;
+}
+
+/**
+ * checkValue's problem with how sure it is: `soft` for what is likely a slip but can be real (a plate that doesn't look
+ * Ivorian, a number outside the usual range), not soft for a number that can't be right (not a number, not whole, 0 or
+ * less, outside what is possible). A screen that can't be looked at again before the value is used refuses the second kind.
+ */
+export function valueProblem(stageId: string, label: string, raw: string | undefined): FieldProblem | undefined {
   const value = (raw ?? "").trim();
   const rule = fieldRule(stageId, label);
   if (!rule || value === "") return undefined;
-  const at = (message: string) => ({ stageId, label, message });
   const name = fieldName(stageId, label);
 
   if ("format" in rule) {
     const f = rule.format;
     if (f.pattern.test(value)) return undefined;
-    return at(`${name} "${value}" doesn't look right. It should look like ${f.example}.`);
+    return { message: `${name} "${value}" doesn't look right. It should look like ${f.example}.`, soft: true };
   }
-  const problem = numberProblem(rule.number, value, name);
-  return problem ? at(problem.message) : undefined;
+  return numberProblem(rule.number, value, name);
 }
 
 /**

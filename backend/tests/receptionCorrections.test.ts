@@ -91,6 +91,16 @@ describe("sending a correction", () => {
     expect((await correct("pa", id, { "n-gate": { REMARKS: "  " } }, "why")).statusCode).toBe(422);
   });
 
+  it("refuses a value the reception's field rules say can't be right, and takes one that is only unusual", async () => {
+    const id = await truck();
+    const bad = await correct("pa", id, { "n-gross": { [LOADED]: "abc" } }, "why");
+    expect(bad.statusCode).toBe(422);
+    expect(bad.json().error).toMatch(/must be a number/);
+    expect((await correct("pa", id, { "n-gross": { [LOADED]: "0" } }, "why")).statusCode).toBe(422);
+    // Outside the usual range warns at reception, so it can be sent: the Incharge sees the warning.
+    expect((await correct("pa", id, { "n-gross": { [LOADED]: "90000" } }, "the ticket says so")).statusCode).toBe(201);
+  });
+
   it("one at a time per truck", async () => {
     const id = await truck();
     expect((await correct("pa", id, { "n-gate": { REMARKS: "a" } }, "first")).statusCode).toBe(201);

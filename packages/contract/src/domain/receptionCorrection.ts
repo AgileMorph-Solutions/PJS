@@ -12,6 +12,7 @@ import { PRICE_FIELDS, type Role } from "../data/roles.js";
 import { stageById } from "../data/stages.js";
 import { derivedRuleFor } from "./receiptMath.js";
 import { isSupplierLinkedField } from "./supplierCode.js";
+import { recordIssues, valueProblem, type CheckContext, type FieldIssue } from "./fieldRules.js";
 
 export const CORRECTION_FORM_ID = "reception-correction";
 export const CORRECTION_TITLE = "Price Approval — reception correction";
@@ -83,4 +84,31 @@ export function correctionBlocker(earlier: readonly { formId: string; status: st
   return earlier.some((s) => isCorrection(s.formId) && s.status === "submitted")
     ? "A correction for this truck is already waiting for the Warehouse Incharge. Once it is decided you can send another."
     : undefined;
+}
+
+/**
+ * The corrected values that can't be right under the reception's own field rules (domain/fieldRules.ts): not a number, not
+ * whole, 0 or less, outside what is possible. Price Approval can't send these (user, 25 Dec 2026: "there should be a
+ * validation as well when values are put by price approval, as we have in reception fields"); the server refuses them too.
+ * A value outside the usual range only warns, as it does at reception: see correctionIssues.
+ */
+export function correctionStops(changes: readonly CorrectionChange[]): string[] {
+  return changes.flatMap((c) => {
+    const problem = valueProblem(c.stageId, c.label, c.to);
+    return problem && !problem.soft ? [problem.message] : [];
+  });
+}
+
+/**
+ * What the field rules say about the truck with the correction on it, kept to the issues a corrected field is part of: its
+ * own value, and the values it must agree with (an empty truck heavier than the loaded one). Shown to Price Approval as they
+ * type and to the Warehouse Incharge beside each change they approve.
+ */
+export function correctionIssues(current: StageValues, changes: readonly CorrectionChange[], ctx: CheckContext): FieldIssue[] {
+  if (!changes.length) return [];
+  const after: StageValues = {};
+  for (const [stageId, fields] of Object.entries(current)) after[stageId] = { ...fields };
+  for (const c of changes) after[c.stageId] = { ...after[c.stageId], [c.label]: c.to };
+  const touched = (stageId: string, label: string) => changes.some((c) => c.stageId === stageId && c.label === label);
+  return recordIssues(after, ctx).filter((i) => i.involves.some(([s, l]) => touched(s, l)));
 }

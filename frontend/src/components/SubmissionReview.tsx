@@ -7,7 +7,8 @@ import { api } from "../repository/api";
 import { useTracking } from "../state/TrackingContext";
 import { usePendingApprovals } from "../state/PendingApprovals";
 import { formatDateTime } from "@anagroci/contract/domain/dateFormat";
-import { CORRECTION_TITLE, correctionChanges, isCorrection } from "@anagroci/contract/domain/receptionCorrection";
+import { CORRECTION_TITLE, correctionChanges, correctionIssues, isCorrection } from "@anagroci/contract/domain/receptionCorrection";
+import { todayIso } from "@anagroci/contract/domain/dateFormat";
 import { CorrectionChanges } from "./receipt/CorrectionChanges";
 
 /** One submission as a current → submitted diff, with Approve / Reject (reason required). Shared by
@@ -66,7 +67,14 @@ export function SubmissionReview({
               <span className="font-semibold">Reason:</span> {submission.message}
             </p>
           )}
-          <CorrectionChanges changes={correctionChanges(submission.previousValues ?? {}, submission.values)} now={pending ? receipt?.stageData : undefined} />
+          <CorrectionChanges
+            changes={correctionChanges(submission.previousValues ?? {}, submission.values)}
+            now={pending ? receipt?.stageData : undefined}
+            // The reception's field rules on the corrected values, so the Incharge sees a value outside its usual range.
+            issues={pending && receipt
+              ? correctionIssues(receipt.stageData, correctionChanges(submission.previousValues ?? {}, submission.values), { arrivalDate: receipt.arrivalDate, today: todayIso() })
+              : undefined}
+          />
         </div>
       )}
       {!correction && <table className="w-full text-[12.5px]">
