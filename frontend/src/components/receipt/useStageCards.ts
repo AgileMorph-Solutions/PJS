@@ -10,7 +10,9 @@ import { computeDerivedFields } from "../../domain/receiptMath";
 import { binsAtSite } from "@anagroci/contract/domain/binNumber";
 import { siteTypeOf } from "@anagroci/contract/domain/siteType";
 import { useFieldRules } from "./useFieldRules";
-import { useSubmissionDraft } from "./useSubmissionDraft";
+import { formStageDraft, useSubmissionDraft } from "./useSubmissionDraft";
+import { useCorrectionDraft } from "./useCorrectionDraft";
+import { canRequestCorrection } from "@anagroci/contract/domain/receptionCorrection";
 import { onDryingYard, wentStraightToProduction } from "@anagroci/contract/domain/sunDrying";
 
 /**
@@ -69,12 +71,16 @@ export function useStageCards(receipt: ReceiptRecord | undefined, { withFiche }:
   const ficheField = useFicheField(receipt?.id, receipt?.stageData["n-verify"]?.["FICHE"], canEdit && withFiche, (id, value) => setStageField(id, "n-verify", "FICHE", value));
   // A QFS Officer fills their form in these same cards, as a draft submitted for approval.
   const submission = useSubmissionDraft(receipt, me.role, !canEdit);
+  // Price Approval corrects the reception details in these same cards, as a draft the Warehouse Incharge approves (25 Dec 2026).
+  const correction = useCorrectionDraft(receipt, !canEdit && canRequestCorrection(me.role));
+  // What the cards type into: the correction while one is being written, otherwise the QFS Officer's form (or nothing).
+  const draft = correction.editing ? correction.stageDraft : formStageDraft(submission);
   // The receipt's own site decides its last question, whichever section it is viewed from.
   const siteType = siteTypeOf(masters.warehouses, masters.aliases, receipt?.warehouse ?? "");
 
   return {
     tracking, me, canEdit, fieldLog, changesByStage, plans, plan, derived, links, linksLoading, refetchLinks,
-    dryTypes, storeNames, binOptions, rules, fiche, transferDocs, ficheField, siteType, straightToProduction, submission,
+    dryTypes, storeNames, binOptions, rules, fiche, transferDocs, ficheField, siteType, straightToProduction, submission, correction, draft,
   };
 }
 

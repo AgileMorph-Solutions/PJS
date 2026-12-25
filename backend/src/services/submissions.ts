@@ -21,6 +21,8 @@ import { derivedRuleInForce } from "@anagroci/contract/domain/receiptMath";
 import { loadReceiptRow, applyStageFields } from "./receipts.js";
 import { assembleStageData } from "../stageStore.js";
 import { toReceiptRecord } from "../serialize.js";
+import { isCorrection } from "@anagroci/contract/domain/receptionCorrection";
+import { approveCorrection } from "./receptionCorrections.js";
 
 export type SubmissionValues = Record<string, Record<string, string>>;
 
@@ -100,6 +102,7 @@ export async function listSubmissions(f: SubmissionFilter) {
     submittedBy: r.submittedBy.displayName, submittedAt: r.createdAt.toISOString(),
     reviewedBy: r.reviewedBy?.displayName ?? null, reviewedAt: r.reviewedAt?.toISOString() ?? null,
     rejectReason: r.rejectReason, warehouse: r.receipt.warehouse,
+    message: r.message, previousValues: (r.previousValues as SubmissionValues | null) ?? null,
   }));
 }
 
@@ -119,6 +122,8 @@ export async function submissionWarehouse(id: string): Promise<string> {
 
 export async function approveSubmission(reviewer: User, id: string) {
   const sub = await loadOpen(id);
+  // Price Approval's correction changes recorded values on purpose, so it has its own approval (services/receptionCorrections.ts).
+  if (isCorrection(sub.formId)) return approveCorrection(reviewer, sub);
   const values = sub.values as SubmissionValues;
   const form = formById(sub.formId);
 

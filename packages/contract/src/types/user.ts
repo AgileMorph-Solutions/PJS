@@ -30,6 +30,10 @@ export interface SubmissionView {
   reviewedAt: string | null;
   rejectReason: string | null;
   warehouse: string;
+  /** A reception correction's reason (contract domain/receptionCorrection.ts); null on a form. */
+  message: string | null;
+  /** A correction's values as recorded when it was sent, same shape as `values`; null on a form. */
+  previousValues: Record<string, Record<string, string>> | null;
 }
 
 export interface BranchManagerView {

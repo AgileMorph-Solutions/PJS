@@ -4,12 +4,13 @@
  * any {stageId, label} entry the caller's role may not see from every response, so this can't forget to.
  */
 import type { FieldChangeRecord, SiteFieldChangeRecord } from "@anagroci/contract/types/receipt";
+import { isCorrection } from "@anagroci/contract/domain/receptionCorrection";
 import { prisma } from "../db.js";
 
 const SELECT = {
   id: true, stageId: true, label: true, oldValue: true, newValue: true, at: true, via: true,
   user: { select: { displayName: true } },
-  submission: { select: { submittedBy: { select: { displayName: true } } } },
+  submission: { select: { formId: true, message: true, submittedBy: { select: { displayName: true } } } },
 } as const;
 // Newest first; id breaks ties between fields saved in the same write.
 const NEWEST_FIRST = [{ at: "desc" as const }, { id: "desc" as const }];
@@ -47,8 +48,10 @@ function toRecord(r: Row): FieldChangeRecord {
   // before the submission link have no submitter on record, so they still name the approver, with approvedBy left null.
   return {
     id: r.id, stageId: r.stageId, label: r.label, oldValue: r.oldValue, newValue: r.newValue,
-    at: r.at.toISOString(), via: r.via as FieldChangeRecord["via"],
+    at: r.at.toISOString(),
+    via: r.submission && isCorrection(r.submission.formId) ? "correction" : r.via as FieldChangeRecord["via"],
     by: r.submission?.submittedBy.displayName ?? r.user.displayName,
     approvedBy: r.submission ? r.user.displayName : null,
+    reason: r.submission?.message ?? null,
   };
 }

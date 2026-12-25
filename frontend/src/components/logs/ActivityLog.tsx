@@ -11,7 +11,7 @@ import { FilterBar } from "../ui/FilterBar";
 import { Pill } from "../ui/Pill";
 import { Avatar } from "../ui/Avatar";
 import { useTableSearch } from "../ui/useTableSearch";
-import { Value, VIA } from "../receipt/FieldHistory";
+import { Value, VIA, ViaCell } from "../receipt/FieldHistory";
 
 const STAGES = new Map([...stages, rejectStage].map((s) => [s.id, s]));
 
@@ -22,6 +22,8 @@ interface Row {
   by: string;
   approvedBy: string | null;
   via: keyof typeof VIA;
+  /** Why it was changed: a reception correction's reason. */
+  reason?: string | null;
   area: string;
   record: string;
   recordSub?: string;
@@ -63,7 +65,7 @@ function fromTruck(c: SiteFieldChangeRecord, siteSlug: string): Row {
   const issue = checkValue(c.stageId, c.label, c.newValue ?? "");
   const field = STAGES.get(c.stageId)?.fields.find((f) => f.n === c.label);
   return {
-    key: `t${c.id}`, at: c.at, by: c.by, approvedBy: c.approvedBy, via: c.via, area: "Truck steps",
+    key: `t${c.id}`, at: c.at, by: c.by, approvedBy: c.approvedBy, via: c.via, reason: c.reason, area: "Truck steps",
     record: c.receiptId, recordSub: c.vehicleNo, href: `/${siteSlug}/receipts/${encodeURIComponent(c.receiptId)}`,
     field: c.label, fieldSub: STAGES.get(c.stageId)?.title ?? c.stageId, oldValue: c.oldValue, newValue: c.newValue,
     format: isMoneyField(c.stageId, c.label) ? "money" : field?.format === "date" || field?.format === "datetime" ? field.format : undefined, check: issue?.message,
@@ -151,7 +153,7 @@ export function ActivityLog({ truck = [], other, loading, error, siteSlug = "", 
     },
     {
       label: "How", nowrap: true, filter: { value: (r) => VIA[r.via]?.label ?? r.via, kind: "select" },
-      render: (r) => <Pill tone={VIA[r.via]?.tone ?? "system"} label={VIA[r.via]?.label ?? r.via} />,
+      render: (r) => <ViaCell via={r.via} reason={r.reason} />,
     },
     {
       label: "Check", filter: { value: (r) => (r.check ? "Saved with a warning" : "Within the rules"), kind: "select" },

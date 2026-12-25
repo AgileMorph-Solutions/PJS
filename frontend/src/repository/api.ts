@@ -215,6 +215,9 @@ export const api = {
 
   submitForm: (receiptId: string, values: Record<string, Record<string, string>>) =>
     request<{ id: string }>(`/receipts/${encodeURIComponent(receiptId)}/submissions`, { method: "POST", body: JSON.stringify({ values }) }),
+  /** Price Approval's corrected reception details and the reason, for the Warehouse Incharge to approve (contract domain/receptionCorrection.ts). */
+  requestCorrection: (receiptId: string, values: Record<string, Record<string, string>>, message: string) =>
+    request<{ id: string }>(`/receipts/${encodeURIComponent(receiptId)}/corrections`, { method: "POST", body: JSON.stringify({ values, message }) }),
   listSubmissions: (q: { status?: string; receiptId?: string } = {}) => {
     const p = new URLSearchParams();
     if (q.status) p.set("status", q.status);

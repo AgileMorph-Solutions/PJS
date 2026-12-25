@@ -3150,6 +3150,10 @@ model FormSubmission {
   reviewedBy    User?              @relation("SubmissionReviewer", fields: [reviewedById], references: [id])
   reviewedAt    DateTime?
   rejectReason  String?
+  /// A reception correction's reason, written by Price Approval (contract domain/receptionCorrection.ts). Null on a form.
+  message       String?
+  /// A correction's values as recorded when it was sent, same shape as `values`. Null on a form.
+  previousValues Json?
   createdAt     DateTime           @default(now())
   fieldChanges  StageFieldChange[]
 

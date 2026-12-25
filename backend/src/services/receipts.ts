@@ -50,6 +50,12 @@ export interface WriteOpts {
     /** For "approval": the submission being applied, so the change log can name who typed the values, not just who approved them. */
     submissionId?: string;
   };
+  /**
+   * An approved reception correction (contract domain/receptionCorrection.ts): its values apply inside a locked record. The
+   * Warehouse Incharge approving it is who may reopen that record anyway, and Price Approval's reason goes on the timeline.
+   * The record stays locked.
+   */
+  correction?: boolean;
 }
 
 /** The receipt as it is sent to the screen: the stored record plus what is worked out across trucks (the closing stock). */
@@ -240,7 +246,7 @@ export async function applyStageFields(
       if (conflicts.length) throw new ValidationError(recordedValueMessage(conflicts));
     }
     const meta = await tx.receipt.findUnique({ where: { id }, select: { arrivalDate: true, lockedAt: true, warehouse: true, source: true, transferLineId: true } });
-    if (meta?.lockedAt && LOCKED_STAGES.has(stageId)) throw new ValidationError(LOCKED_MESSAGE);
+    if (meta?.lockedAt && LOCKED_STAGES.has(stageId) && !opts.correction) throw new ValidationError(LOCKED_MESSAGE);
     if (stageId === "n-bin" && (current["n-bin"]?.["Bin allocation date"] ?? "").trim()) throw new ValidationError(BIN_FINALISED_MESSAGE);
     const ruled = isPersonEdit(opts, meta?.source);
     // A truck sent from the drying yard straight to production never gets a Bin: its GRN doesn't wait for one.

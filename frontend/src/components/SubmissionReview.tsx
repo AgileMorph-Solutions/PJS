@@ -7,9 +7,12 @@ import { api } from "../repository/api";
 import { useTracking } from "../state/TrackingContext";
 import { usePendingApprovals } from "../state/PendingApprovals";
 import { formatDateTime } from "@anagroci/contract/domain/dateFormat";
+import { CORRECTION_TITLE, correctionChanges, isCorrection } from "@anagroci/contract/domain/receptionCorrection";
+import { CorrectionChanges } from "./receipt/CorrectionChanges";
 
 /** One submission as a current → submitted diff, with Approve / Reject (reason required). Shared by
- * the receipt page (its own submissions) and the Approvals queue (all pending ones). */
+ * the receipt page (its own submissions) and the Approvals queue (all pending ones). A Price Approval correction shows its
+ * reason and what was recorded when it was sent, and marks a value changed since (approving it would then be refused). */
 export function SubmissionReview({
   submission, receipt, onDone,
 }: { submission: SubmissionView; receipt?: ReceiptRecord; onDone?: () => void }) {
@@ -20,6 +23,7 @@ export function SubmissionReview({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pending = submission.status === "submitted";
+  const correction = isCorrection(submission.formId);
 
   // Shown at once; taken back if the server refuses (14 Dec 2026, user: approval should be instant). The lists are read again
   // behind it, not waited for: the trucks' list is the whole warehouse's and took seconds.
@@ -50,12 +54,22 @@ export function SubmissionReview({
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-3 flex-wrap text-[12.5px]">
-        <span className="font-semibold text-warmstone-900">{formById(submission.formId)?.title ?? submission.formId}</span>
+        <span className="font-semibold text-warmstone-900">{correction ? CORRECTION_TITLE : formById(submission.formId)?.title ?? submission.formId}</span>
         <span className="text-warmstone-500">
           {submission.submittedBy} · {formatDateTime(submission.submittedAt)}
         </span>
       </div>
-      <table className="w-full text-[12.5px]">
+      {correction && (
+        <div className="space-y-3">
+          {submission.message && (
+            <p className="rounded-xl border border-ambernut-200 bg-ambernut-50 px-3 py-2 text-[13px] text-ambernut-900">
+              <span className="font-semibold">Reason:</span> {submission.message}
+            </p>
+          )}
+          <CorrectionChanges changes={correctionChanges(submission.previousValues ?? {}, submission.values)} now={pending ? receipt?.stageData : undefined} />
+        </div>
+      )}
+      {!correction && <table className="w-full text-[12.5px]">
         <thead>
           <tr className="text-left text-[11px] uppercase tracking-wider text-warmstone-500">
             <th className="py-1 pr-3">Field</th>
@@ -72,7 +86,7 @@ export function SubmissionReview({
             </tr>
           ))}
         </tbody>
-      </table>
+      </table>}
       {!pending && (
         <p className="text-[12.5px] text-warmstone-500">
           {submission.status === "approved" ? "Approved" : "Rejected"} by {submission.reviewedBy}
@@ -116,7 +130,11 @@ export function SubmissionReview({
               Cancel
             </button>
           </div>
-          <p className="text-[11.5px] text-warmstone-500">Rejection is final - the submitter can't resubmit. You can correct the receipt directly afterwards.</p>
+          <p className="text-[12px] text-warmstone-500">
+            {correction
+              ? "Price Approval sees your reason and can send a new correction."
+              : "Rejection is final - the submitter can't resubmit. You can correct the receipt directly afterwards."}
+          </p>
         </div>
       )}
     </div>
